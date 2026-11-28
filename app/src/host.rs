@@ -5581,7 +5581,7 @@ mod tests {
     /// drop the line.
     // box: in env/r4.6_py3.13-release (1.2.3) but not a record of the R set
     // yet - the Shiny-with-box starter needs it (referral #796).
-    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[("r", "box", "referral #796")];
+    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[];
 
     fn manifest_records(set: &str) -> Option<Vec<(String, bool)>> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ndexr.ndexr.io/crate/assets/stack-kit/manifest/manifests");
