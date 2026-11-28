@@ -5579,8 +5579,7 @@ mod tests {
     /// as records of their own: present today, but nothing keeps them there.
     /// Each waits on the referral named; when it lands, this test says to
     /// drop the line.
-    // box: in env/r4.6_py3.13-release (1.2.3) but not a record of the R set
-    // yet - the Shiny-with-box starter needs it (referral #796).
+    // box was one until referral #796 landed (2026-11-28).
     const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[];
 
     fn manifest_records(set: &str) -> Option<Vec<(String, bool)>> {
