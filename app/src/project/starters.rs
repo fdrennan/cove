@@ -65,6 +65,22 @@ const fn waiting(lang: &'static str, framework: &'static str, app: &'static str)
 pub const SHINY_CHAOS: &str = "shiny-chaos";
 pub const SHINY_BLANK: &str = "shiny-blank";
 pub const RUST_APP: &str = "rust";
+/// Chaos Lab as an app on its own server (templates/starters/r-shiny-chaos).
+pub const SHINY_CHAOS_PORT: &str = "r-shiny-chaos";
+
+/// The starter a Cove without ndexr's platform lays for `starter`. Chaos Lab
+/// and the Shiny module are module.r files only the platform's R serves; on a
+/// person's own server or a desktop they were laid all the same, and the
+/// project waited on an address nothing would ever answer (cove.ndexr.dev,
+/// 2026-11-28: "Bringing ijijij.localhost live - http://localhost:/ is not
+/// live"). There they are the same app on its own port.
+pub fn off_platform(starter: &str) -> &str {
+    match starter {
+        SHINY_CHAOS => SHINY_CHAOS_PORT,
+        SHINY_BLANK => "r-blank-shiny",
+        s => s,
+    }
+}
 /// What a person's own site starts as (operator, 2026-10-30): Cove's first
 /// decision is what to build, and it is made watching this page change.
 pub const NODE_SITE: &str = "node-site";
@@ -128,6 +144,7 @@ pub const FOLDER_STARTERS: &[&str] = &[
     "r-blank-rmarkdown",
     "r-blank-interactive",
     "r-blank-shiny",
+    SHINY_CHAOS_PORT,
     "r-blank-shiny-box",
     "r-blank-quarto",
     "r-inlet-ide",

@@ -8016,6 +8016,10 @@ impl Ide {
     fn kind_chooser(&mut self, ctx: &egui::Context) {
         use crate::project::starters::{ready_count, CATEGORIES};
         let Some(mut c) = self.choosing.clone() else { return };
+        // Off the platform the Shiny module is the plain Shiny row under
+        // another name (starters.rs off_platform): not offered twice.
+        let plat = self.on_platform();
+        let offered = |w: &crate::project::starters::Way| plat || w.starter != Some(crate::project::starters::SHINY_BLANK);
         // The explorer wants room for three columns of worlds; a category's
         // page keeps the narrower width it reads best at.
         // The width is the screen less the modal's own frame: on a phone the
@@ -8106,7 +8110,7 @@ impl Ide {
                             for (i, cat) in CATEGORIES.iter().enumerate() {
                                 for (j, way) in cat.ways.iter().enumerate() {
                                     let hay = format!("{} {} {} {} {}", cat.title, cat.what, way.lang, way.framework, way.app).to_lowercase();
-                                    if way.starter.is_none() || !find.split_whitespace().all(|t| hay.contains(t)) {
+                                    if way.starter.is_none() || !offered(way) || !find.split_whitespace().all(|t| hay.contains(t)) {
                                         continue;
                                     }
                                     any = true;
@@ -8178,7 +8182,7 @@ impl Ide {
                     ui.label(RichText::new(cat.what).size(14.5).color(theme::text()));
                     ui.add_space(10.0);
                     egui::ScrollArea::vertical().max_height(max_h - 60.0).min_scrolled_height(max_h - 60.0).max_width(w).auto_shrink([true, false]).show(ui, |ui| {
-                        for (j, way) in cat.ways.iter().enumerate() {
+                        for (j, way) in cat.ways.iter().enumerate().filter(|(_, w)| offered(w)) {
                             let can = way.starter.is_some();
                             let on = c.way == Some(j);
                             let accent = lang_color(way.lang);

@@ -158,6 +158,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
                 "" => crate::project::starters::SHINY_CHAOS,
                 s => s,
             };
+            let starter = if crate::server::has_platform() { starter } else { crate::project::starters::off_platform(starter) };
             // The host decides, not the client's guess (`parent`, the folder
             // of the open project): every new project goes to one folder.
             let _ = parent;
