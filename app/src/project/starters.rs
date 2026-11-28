@@ -141,6 +141,10 @@ pub const FOLDER_STARTERS: &[&str] = &[
     "r-blank-interactive",
     "r-blank-shiny",
     "python-chaos-dash",
+    "r-map-ambulance",
+    "python-map-wind",
+    "node-map-routes",
+    "julia-map-quakes",
     "r-blank-shiny-box",
     "r-blank-quarto",
     "r-inlet-ide",
@@ -171,6 +175,22 @@ pub const CATEGORIES: &[Category] = &[
         ways: &[
             ready("R", "Shiny", "Epidemic Lab: an SIR model with R0, recovery and vaccination", "shiny-epidemic"),
             ready("Python", "FastAPI and SciPy", "Outbreak Simulator: 2,000 people on a map, households and hubs; close schools, distance, vaccinate, test mid-run", "python-outbreak"),
+        ],
+    },
+    // Maps across industries (operator, 2026-11-28: "cove needs map based
+    // default projects too, trying to incorporate many industries"): each in
+    // a different framework, all on one layout - the map filling the window,
+    // the controls in a card that folds to its title.
+    Category {
+        title: "Maps & Places",
+        world: World::Discover,
+        what: "Where things are and what follows from it: ambulances, wind farms, deliveries, earthquakes and outbreaks on a live map.",
+        ways: &[
+            ready("R", "Shiny and leaflet", "Ambulance Reach: place stations across a city of 6,000 households and see who an ambulance reaches in 8 minutes - healthcare", "r-map-ambulance"),
+            ready("Python", "Streamlit and pydeck", "Wind Farm Siting: turbines on a panhandle wind field, Weibull winds through a power curve to energy, homes and CO₂ - energy", "python-map-wind"),
+            ready("Node", "Node.js and Leaflet", "Delivery Routes: one van through London's stops, nearest neighbour then 2-opt, and when it needs a second van - logistics", "node-map-routes"),
+            ready("Julia", "HTTP.jl and Leaflet", "Quake Watch: the world's earthquakes live from USGS, Gutenberg-Richter fitted, how often a big one comes - geoscience and insurance", "julia-map-quakes"),
+            ready("Python", "FastAPI and SciPy", "Outbreak Simulator: 2,000 people on a map, households and hubs; close schools, distance, vaccinate, test mid-run - public health", "python-outbreak"),
         ],
     },
     Category {

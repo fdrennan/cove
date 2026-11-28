@@ -5626,7 +5626,9 @@ mod tests {
     /// Each waits on the referral named; when it lands, this test says to
     /// drop the line.
     // box was one until referral #796 landed (2026-11-28).
-    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[];
+    // pydeck: in env/Python/3.13.15 (0.9.3) as streamlit's dependency, not a
+    // record - Wind Farm Siting needs it (referral #908).
+    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[("python", "pydeck", "referral #908")];
 
     fn manifest_records(set: &str) -> Option<Vec<(String, bool)>> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ndexr.ndexr.io/crate/assets/stack-kit/manifest/manifests");

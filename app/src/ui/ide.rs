@@ -11044,6 +11044,25 @@ fn category_picture(p: &egui::Painter, r: egui::Rect, i: usize) {
             let line: Vec<egui::Pos2> = (0..=60).map(|k| { let x = k as f32 / 60.0; at(x, 0.95 - dens(x) * 0.8) }).collect();
             p.add(egui::Shape::line(line, egui::Stroke::new(1.6, theme::amber())));
         }
+        "Maps & Places" => {
+            // A map: a coast, a grid of streets, places, and a round through them.
+            let coast: Vec<egui::Pos2> = (0..=40).map(|k| { let f = k as f32 / 40.0; at(f, 0.82 - 0.1 * (f * 9.0).sin() - 0.06 * (f * 23.0).cos()) }).collect();
+            p.add(egui::Shape::line(coast, egui::Stroke::new(1.6, theme::primary().gamma_multiply(0.7))));
+            for k in 1..6 {
+                let f = k as f32 / 6.0;
+                p.line_segment([at(f, 0.05), at(f, 0.7)], egui::Stroke::new(0.8, theme::muted().gamma_multiply(0.5)));
+                p.line_segment([at(0.02, f * 0.75), at(0.98, f * 0.75)], egui::Stroke::new(0.8, theme::muted().gamma_multiply(0.5)));
+            }
+            let stops = [(0.12, 0.2), (0.3, 0.12), (0.52, 0.28), (0.7, 0.14), (0.86, 0.36), (0.64, 0.56), (0.38, 0.5), (0.18, 0.58)];
+            let mut round: Vec<egui::Pos2> = stops.iter().map(|(x, y)| at(*x, *y)).collect();
+            round.push(round[0]);
+            p.add(egui::Shape::line(round.clone(), egui::Stroke::new(1.8, theme::amber())));
+            for q in &round {
+                p.circle_filled(*q, 3.2, theme::amber());
+            }
+            p.circle_stroke(at(0.52, 0.28), 14.0, egui::Stroke::new(1.4, theme::ok()));
+            p.circle_filled(at(0.52, 0.28), 4.5, theme::ok());
+        }
         "Optimization" => {
             // Contours of a valley and a path stepping down into it.
             for k in 1..=5 {
