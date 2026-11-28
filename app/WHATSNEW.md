@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-28T18:30Z · Every R Shiny experiment - Epidemic Lab, Trial Simulator, Geyser Laboratory and nine more - starts on your own server or the desktop, as an app on a port of its own
+- 2026-11-28T18:30Z · Chaos Lab in Python: the Lorenz experiment in Dash and NumPy, beside the R and Rust ones; each starter names the other frameworks the same experiment is written in
 - 2026-11-28T16:17Z · On your own server or the desktop, Chaos Lab and Shiny projects start as apps of their own: they were made as platform-only Shiny modules and never came up
 - 2026-11-28T05:41Z · Agent mode in a console with no OpenAI key no longer does nothing when you press Enter: a strip over the input says so and offers Connect OpenAI…, Ask the domain's agent, or Run the line as typed. A key you connect yourself (Help › Connect OpenAI…) now writes console code too, not only the server's.
 - 2026-11-28T10:30Z · A new project starts by itself: its app comes up as soon as it is made, then builds its own code in the background, instead of waiting at Stopped for you to press Start.

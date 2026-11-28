@@ -8204,6 +8204,19 @@ impl Ide {
                                         }
                                     });
                                     ui.add(egui::Label::new(RichText::new(way.app).size(14.0).color(if can { theme::text() } else { theme::muted() })).wrap());
+                                    // The same experiment in the other
+                                    // frameworks it is written in.
+                                    let twins = crate::project::starters::twins(way);
+                                    if can && !twins.is_empty() {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.label(RichText::new("Also in").size(13.5).color(theme::text()));
+                                            for t in twins {
+                                                crate::ui::kit::frameworks::icon(ui, crate::ui::kit::frameworks::of_way(t.lang, t.framework), 16.0);
+                                                ui.label(RichText::new(format!("{} · {}", t.lang, t.framework)).size(13.5).color(lang_color(t.lang)));
+                                            }
+                                        });
+                                    }
                                 })
                                 .response;
                             if can && resp.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

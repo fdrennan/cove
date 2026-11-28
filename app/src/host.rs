@@ -2885,13 +2885,31 @@ include!(concat!(env!("OUT_DIR"), "/starter_files.rs"));
 /// from `language`, `kind` and `health`. The verbs come from
 /// templates/starters/_port and _<language>, never over a starter's own file.
 fn app_contract(laid: &mut Vec<(String, String)>, language: &str, kind: &str, health: &str) -> Result<(), String> {
+    app_contract_on(laid, language, kind, health, crate::server::has_platform())
+}
+
+/// app_contract, for a Cove with ndexr's platform behind it or without. A
+/// Shiny module (module.r) is served by the platform's R; without it nothing
+/// served one, and every R Shiny experiment - Chaos Lab, Epidemic Lab and
+/// ten more - was laid all the same and waited on an address nothing would
+/// answer (cove.ndexr.dev, 2026-11-28). There it is an app on a port of its
+/// own: templates/starters/_module serves the same module.r, unchanged,
+/// through a three-function stand-in for the platform's shell.
+fn app_contract_on(laid: &mut Vec<(String, String)>, language: &str, kind: &str, health: &str, platform: bool) -> Result<(), String> {
     let field = |text: &str, key: &str| text.lines().find_map(|l| l.trim().strip_prefix(&format!("{key}=")).map(|v| v.trim().to_owned()));
+    let standalone = kind == "module" && !platform && !laid.iter().any(|(n, _)| n == "app.env");
+    let (kind, health) = if standalone { ("port", "/shared/shiny.min.css") } else { (kind, health) };
     let (language, kind) = match laid.iter().find(|(n, _)| n == "app.env") {
         Some((_, text)) => (field(text, "APP_LANGUAGE").unwrap_or_else(|| language.to_owned()), field(text, "APP_KIND").unwrap_or_else(|| kind.to_owned())),
         None => {
             let mut env = format!("# How this app is built, started and stopped (APP-CONTRACT.md): read by\n# build.sh, up.sh and down.sh, by Cove's buttons and by agents.\nAPP_LANGUAGE={language}\nAPP_KIND={kind}\n");
             if kind == "port" {
                 env.push_str(&format!("APP_PORT=__PORT__\nAPP_HEALTH={health}\n"));
+            }
+            if standalone {
+                // Every Shiny experiment uses base R, shiny and box, and
+                // nothing more (measured over the twelve, 2026-11-28).
+                env.push_str("APP_NEEDS=\"r:shiny r:box\"\n");
             }
             laid.push(("app.env".to_owned(), env));
             (language.to_owned(), kind.to_owned())
@@ -2915,7 +2933,10 @@ fn app_contract(laid: &mut Vec<(String, String)>, language: &str, kind: &str, he
             }
         }
     }
-    let shared: Vec<String> = if kind == "port" { vec!["_port".to_owned(), format!("_{language}")] } else { vec!["_r".to_owned()] };
+    let mut shared: Vec<String> = if kind == "port" { vec!["_port".to_owned(), format!("_{language}")] } else { vec!["_r".to_owned()] };
+    if standalone {
+        shared.insert(0, "_module".to_owned());
+    }
     for id in &shared {
         for (name, body) in starter_files(id) {
             if !laid.iter().any(|(n, _)| n == name) {
@@ -5368,12 +5389,37 @@ mod tests {
         assert!(ports.iter().all(|p| (8830..=8999).contains(p)), "{env}");
         assert!(ports[0] != ports[1] && ports[1] != ports[2] && ports[0] != ports[2], "{env}");
         assert!(env.contains("APP_LANGUAGE=unreal") && !env.contains("__"), "{env}");
-        // A Shiny module: app.env says module, no port; build.sh only.
+        // A Shiny module on the platform: app.env says module, no port; build.sh only.
         let mut shiny: Vec<(String, String)> = super::starter_files("shiny-trial").into_iter().map(|(n, b)| (n.to_owned(), b.to_owned())).collect();
-        super::app_contract(&mut shiny, "r", "module", "").unwrap();
+        super::app_contract_on(&mut shiny, "r", "module", "", true).unwrap();
         let env = shiny.iter().find(|(p, _)| p == "app.env").unwrap().1.clone();
         assert!(env.contains("APP_KIND=module") && !env.contains("APP_PORT"), "{env}");
         assert!(shiny.iter().any(|(p, _)| p == "build.sh") && !shiny.iter().any(|(p, _)| p == "up.sh"));
+    }
+
+    /// Without the platform every Shiny experiment is an app on its own port,
+    /// its module.r unchanged and served through .cove/r's stand-in for the
+    /// platform's shell (cove.ndexr.dev, 2026-11-28: none of them started).
+    #[test]
+    fn a_shiny_module_off_the_platform_runs_on_a_port_of_its_own() {
+        for id in ["shiny-trial", "shiny-epidemic"] {
+            let mut laid: Vec<(String, String)> = super::starter_files(id).into_iter().map(|(n, b)| (n.to_owned(), b.replace("__HOST__", "lab.localhost"))).collect();
+            super::app_contract_on(&mut laid, "r", "module", "", false).unwrap();
+            let laid = crate::project::dotcove::lay("lab.localhost", laid, &super::starter_files);
+            let get = |n: &str| laid.iter().find(|(p, _)| p == n).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("{id}: no {n} in {:?}", laid.iter().map(|(p, _)| p).collect::<Vec<_>>()));
+            let env = get(".cove/app.env");
+            assert!(env.contains("APP_LANGUAGE=r") && env.contains("APP_KIND=port") && env.contains("APP_HEALTH=/shared/shiny.min.css"), "{env}");
+            assert!(env.contains("APP_NEEDS=\"r:shiny r:box\"") && !env.contains("__PORT__"), "{env}");
+            assert!(get(".cove/r/run.sh").contains("Rscript .cove/r/serve.R"));
+            assert!(get(".cove/r/build.sh").contains("parse(\"module.r\")"));
+            assert!(get(".cove/r/serve.R").contains("box::use(site = ./module)"));
+            assert!(get(".cove/r/shim/r/shell/shell.r").contains("ui_shell <- function"));
+            assert!(get(".cove/r/shim/r/observability/timing.r").contains("measured <- function"));
+            assert!(get("module.r").contains("shell$ui_shell("), "the module is laid as it is");
+            for v in [".cove/up.sh", ".cove/down.sh", "r/log.r"] {
+                get(v);
+            }
+        }
     }
 
     #[test]

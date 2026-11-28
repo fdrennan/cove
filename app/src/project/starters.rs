@@ -65,18 +65,14 @@ const fn waiting(lang: &'static str, framework: &'static str, app: &'static str)
 pub const SHINY_CHAOS: &str = "shiny-chaos";
 pub const SHINY_BLANK: &str = "shiny-blank";
 pub const RUST_APP: &str = "rust";
-/// Chaos Lab as an app on its own server (templates/starters/r-shiny-chaos).
-pub const SHINY_CHAOS_PORT: &str = "r-shiny-chaos";
-
-/// The starter a Cove without ndexr's platform lays for `starter`. Chaos Lab
-/// and the Shiny module are module.r files only the platform's R serves; on a
-/// person's own server or a desktop they were laid all the same, and the
-/// project waited on an address nothing would ever answer (cove.ndexr.dev,
-/// 2026-11-28: "Bringing ijijij.localhost live - http://localhost:/ is not
-/// live"). There they are the same app on its own port.
+/// The starter a Cove without ndexr's platform lays for `starter`. The blank
+/// Shiny module is a page of the platform's own shell and toolkit (prelude,
+/// inputs), which the stand-in for it there (templates/starters/_module) does
+/// not carry; the plain Shiny app is the same blank page on its own server.
+/// Every other module starter runs there through that stand-in (host.rs
+/// app_contract_on).
 pub fn off_platform(starter: &str) -> &str {
     match starter {
-        SHINY_CHAOS => SHINY_CHAOS_PORT,
         SHINY_BLANK => "r-blank-shiny",
         s => s,
     }
@@ -144,7 +140,7 @@ pub const FOLDER_STARTERS: &[&str] = &[
     "r-blank-rmarkdown",
     "r-blank-interactive",
     "r-blank-shiny",
-    SHINY_CHAOS_PORT,
+    "python-chaos-dash",
     "r-blank-shiny-box",
     "r-blank-quarto",
     "r-inlet-ide",
@@ -161,6 +157,7 @@ pub const CATEGORIES: &[Category] = &[
         ways: &[
             ready("R", "Shiny", "Chaos Lab: the Lorenz system in base R, two runs parting live", SHINY_CHAOS),
             ready("Rust", "egui, browser and desktop", "Chaos Lab: the same equations in Rust, every frame", RUST_APP),
+            ready("Python", "Dash and NumPy", "Chaos Lab: the same equations in NumPy, each frame appended to a Plotly chart", "python-chaos-dash"),
             ready("Python", "FastAPI and SciPy", "Double Pendulum Lab: a fan of pendulums a hair apart, their divergence measured, energy kept honest", "python-pendulum"),
             ready("React", "React and Node", "Orbital: the real Solar System from JPL's orbital elements - scrub through dates, find the next Mars opposition", "node-orbital"),
             ready("Rust", "tiny_http and rayon", "Particle Universe: thousands of bodies pulling on each other across every core - galaxies collide, energy kept honest", "rust-particles"),
@@ -412,6 +409,24 @@ pub fn needs(app_env: &str) -> Vec<(&str, &str)> {
 }
 
 /// How many ways of a category can be created today.
+/// The same experiment in other languages and frameworks: every ready way,
+/// in any category, whose app has `way`'s name (the words before its colon -
+/// "Chaos Lab", "Monte Carlo Pricer", "Scientific API"), other than `way`.
+/// The picker names them, so a person sees one piece of science across the
+/// frameworks it is written in, and can pick the one they know.
+pub fn twins(way: &Way) -> Vec<&'static Way> {
+    let name = |w: &Way| w.app.split(':').next().unwrap_or(w.app).trim().to_owned();
+    let mine = name(way);
+    let mut out: Vec<&'static Way> = Vec::new();
+    for w in CATEGORIES.iter().flat_map(|c| c.ways.iter()) {
+        let other = (w.lang, w.framework) != (way.lang, way.framework);
+        if w.starter.is_some() && other && w.app.contains(':') && name(w) == mine && !out.iter().any(|o| (o.lang, o.framework) == (w.lang, w.framework)) {
+            out.push(w);
+        }
+    }
+    out
+}
+
 pub fn ready_count(c: &Category) -> usize {
     c.ways.iter().filter(|w| w.starter.is_some()).count()
 }
@@ -437,6 +452,16 @@ pub fn lorenz_sketch(n: usize) -> Vec<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chaos_lab_names_its_twins_in_other_frameworks() {
+        let shiny = CATEGORIES[0].ways.iter().find(|w| w.starter == Some(SHINY_CHAOS)).unwrap();
+        let found: Vec<(&str, &str)> = twins(shiny).iter().map(|w| (w.lang, w.framework)).collect();
+        assert_eq!(found, [("Rust", "egui, browser and desktop"), ("Python", "Dash and NumPy")]);
+        // A blank page has no name before a colon: no twins.
+        let blank = CATEGORIES.iter().flat_map(|c| c.ways.iter()).find(|w| w.starter == Some("python-blank-flask")).unwrap();
+        assert!(twins(blank).is_empty());
+    }
 
     #[test]
     fn every_ready_way_names_a_template_create_domain_knows() {
