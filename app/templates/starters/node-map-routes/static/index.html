@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__HOST__</title>
+<link rel="stylesheet" href="static/lib/leaflet/leaflet.css">
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<div id="map"></div>
+<details class="stage-card glass" open>
+  <summary>Delivery Routes</summary>
+  <p>One van leaves the depot (the square), visits every stop and comes back. Click the map to add a stop; drag the depot.</p>
+  <label>Stops <b id="n-out">40</b><input id="n" type="range" min="5" max="200" step="5" value="40"></label>
+  <label>Average speed, km/h <b id="speed-out">25</b><input id="speed" type="range" min="10" max="60" step="1" value="25"></label>
+  <label>Minutes at each stop <b id="stop-out">4</b><input id="stop" type="range" min="1" max="15" step="1" value="4"></label>
+  <div class="buttons">
+    <button id="scatter" class="primary">New stops</button>
+    <button id="clear">Clear</button>
+  </div>
+  <div id="score"></div>
+</details>
+<script src="static/lib/leaflet/leaflet.js"></script>
+<script src="static/app.js"></script>
+<script src="static/live.js"></script>
+</body>
+</html>
