@@ -4,6 +4,9 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T05:31Z · Switching project tabs keeps each one's agent thread and site as they were: no "loading the thread…" and no reload of the site, for up to 16 sites
+- 2026-11-29T05:31Z · Asks typed while the agent works wait in a queue over the message box - one line each, moved up or down or dropped - and start one at a time; Ctrl+Enter still runs one at once
+- 2026-11-29T05:31Z · A reply that needs your decision shows it first: the question in a card with a button per option, and the report folded under it
 - 2026-11-29T05:07Z · Easier for colour-blind eyes: the tab, view and project you are on carry a bold label and a solid bar, not only a shade; View › Colour vision switches done, working and failed to red-green or blue-yellow safe colours; Pipeline's packages show progress as how full their square is, with ✕ for failed and a dot for building
 - 2026-11-29T04:51Z · Builds › Pipeline: pick an environment and see every package by how far it has got - not built yet, building (and on which machine), failed, built, published to the repo, on this machine - with the set's stages as tiles and each package's journey a click away; submit a package for build there and watch it move
 - 2026-11-29T03:55Z · View() shows up to 10,000 rows of a typical data frame, not 1000, and a click on a column's header sorts it

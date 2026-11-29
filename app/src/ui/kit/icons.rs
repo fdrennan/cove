@@ -165,6 +165,12 @@ pub enum Glyph {
     Undo,
     /// Open every fold: arrows apart.
     Unfold,
+    /// One large panel over a row of small ones (Sites' Focus).
+    Focus,
+    /// Four equal panels (Sites' Grid).
+    Grid,
+    /// Search: a lens and its handle.
+    Search,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -265,6 +271,25 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
         Glyph::Copy => {
             line(&[(-2.5, -6.5), (6.5, -6.5), (6.5, 3.0), (-2.5, 3.0), (-2.5, -6.5)]);
             line(&[(-4.5, -3.5), (-6.5, -3.5), (-6.5, 6.5), (3.5, 6.5), (3.5, 5.0)]);
+        }
+        Glyph::Focus => {
+            line(&[(-6.5, -6.0), (6.5, -6.0), (6.5, 1.5), (-6.5, 1.5), (-6.5, -6.0)]);
+            for x in [-6.5f32, -1.5, 3.5] {
+                line(&[(x, 3.5), (x + 3.0, 3.5), (x + 3.0, 6.0), (x, 6.0), (x, 3.5)]);
+            }
+        }
+        Glyph::Grid => {
+            for (x, y) in [(-6.5f32, -6.0f32), (0.75, -6.0), (-6.5, 0.75), (0.75, 0.75)] {
+                line(&[(x, y), (x + 5.75, y), (x + 5.75, y + 5.25), (x, y + 5.25), (x, y)]);
+            }
+        }
+        Glyph::Search => {
+            let pts: Vec<(f32, f32)> = (0..=24).map(|k| {
+                let a = k as f32 / 24.0 * std::f32::consts::TAU;
+                (-1.5 + 4.5 * a.cos(), -1.5 + 4.5 * a.sin())
+            }).collect();
+            line(&pts);
+            line(&[(1.8, 1.8), (6.0, 6.0)]);
         }
         Glyph::Split => {
             line(&[(-6.5, -6.0), (-6.5, 6.0), (6.5, 6.0), (6.5, -6.0), (-6.5, -6.0)]);
@@ -385,5 +410,9 @@ pub mod ctl {
     pub const EXPORT_PATCH: Ctl = Ctl::new(Glyph::Download, "Export patch", "save the patch as a file");
     pub const APPLY_PATCH: Ctl = Ctl::new(Glyph::Upload, "Apply a patch", "paste or open a patch and apply it to the project's files");
     pub const NEW_TAB: Ctl = Ctl::new(Glyph::Plus, "New tab", "go to a project, or create one (Projects)");
+    pub const SITES_FOCUS: Ctl = Ctl::new(Glyph::Focus, "Focus", "the selected tab large, the others under it");
+    pub const SITES_GRID: Ctl = Ctl::new(Glyph::Grid, "Grid", "every open tab the same size");
+    pub const SITES_VIEW: Ctl = Ctl::new(Glyph::More, "View", "tiles across, page zoom and tile height");
+    pub const OPEN_SITE: Ctl = Ctl::new(Glyph::Open, "Open", "open the site in a new browser tab");
     pub const VERSIONS: Ctl = Ctl::new(Glyph::Undo, "Versions", "every saved version of this project: see what changed, restore one");
 }

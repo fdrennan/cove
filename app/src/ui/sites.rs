@@ -91,8 +91,6 @@ pub struct SitesWall {
     /// header (operator, 2026-11-27: "we are losing out on so much information
     /// by depriving the embedded sites a way to show their stuff"). None: 67%.
     zoom: Option<f32>,
-    /// On a phone: the layout controls shown, under the bar.
-    view_open: bool,
     lens: HashMap<String, Lens>,
     tiles: HashMap<String, Tile>,
     pub find: String,
@@ -110,111 +108,77 @@ impl SitesWall {
         }
     }
 
+    /// The View ⋯: tiles across, how small each page is drawn, and the
+    /// tiles' height - one click each, every choice in sight.
+    fn view_menu(&mut self, ui: &mut egui::Ui) {
+        let line = |ui: &mut egui::Ui, word: &str, items: &[(String, String, bool, bool)]| -> Option<usize> {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(58.0, 28.0), Sense::hover());
+                ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, word, egui::FontId::proportional(13.0), theme::text_strong());
+                crate::ui::agent::segmented(ui, false, items)
+            })
+            .inner
+        };
+        let it = |w: String, tip: &str, on: bool| (w, tip.to_owned(), on, true);
+        let cols: Vec<_> = (0..=6usize).map(|c| it(if c == 0 { "Auto".into() } else { c.to_string() }, if c == 0 { "as many as the width fits" } else { "tiles across" }, self.cols == c)).collect();
+        if let Some(i) = line(ui, "Across", &cols) {
+            self.cols = i;
+        }
+        let zoom = self.zoom.unwrap_or(0.67);
+        let zs = [1.0f32, 0.8, 0.67, 0.5, 0.4];
+        let zi: Vec<_> = zs.iter().map(|z| it(format!("{:.0}%", z * 100.0), "each page drawn at this size, so more of it fits its tile", (zoom - z).abs() < 0.01)).collect();
+        if let Some(i) = line(ui, "Zoom", &zi) {
+            self.zoom = Some(zs[i]);
+        }
+        let now_size = self.size.unwrap_or(if self.grid { 3 } else { 1 });
+        let si: Vec<_> = [("S", "small tiles"), ("M", "medium tiles"), ("L", "large tiles"), ("Fit", "every row in the screen's height")].iter().enumerate().map(|(i, (w, t))| it((*w).to_owned(), t, now_size == i as u8)).collect();
+        if let Some(i) = line(ui, "Height", &si) {
+            self.size = Some(i as u8);
+        }
+    }
+
     /// The wall. `open`: the open tabs, in order, as DomainInfo (a tab with
     /// none - not one of this person's sites yet - shows by name);
     /// `active`: the selected tab; `every`: every site, for the search.
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, every: &[DomainInfo]) -> Option<WallAct> {
         let mut act = None;
         let now = ctx.input(|i| i.time);
-        // One row for every control - the views, the layout, the grid's size
-        // and, last, the search in whatever width is left - so the pages get
-        // the height. A row too wide for the screen wraps onto a second line;
-        // it never pushes the wall past the window's edge.
-        // A phone (operator, 2026-11-28, IMG_8999: "mobile needs significant
-        // cleanup for this page"): the row of every control wrapped into half
-        // the screen. One row - the views, the search, View - and the layout
-        // controls under it only when View is open, inline, so no page can
-        // cover them.
-        let phone = ui.available_width() < 700.0;
-        if phone {
-            ui.horizontal(|ui| {
-                let views = [
-                    (format!("Tabs {}", open.len()), "the sites open as tabs".to_owned(), !self.all, true),
-                    ("All".to_owned(), "every site you may open".to_owned(), self.all, true),
-                ];
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &views) {
-                    self.all = i == 1;
+        // One bar for every screen (operator, 2026-11-29: "improve the views
+        // for sites, it feels basic and not very sleek"): where you are and
+        // the search on the left; Focus, Grid and the View ⋯ (across, zoom,
+        // height) on the right, through the bar kit like every bar in Cove.
+        // The ⋯ opens over the pages: they step aside while a menu is over
+        // them (site(), `covered`). A phone has the same bar, words dropped.
+        // Its states read by shape and weight, not colour: the operator is
+        // colour blind.
+        {
+            use crate::ui::kit::bar::{self, Weight};
+            use crate::ui::kit::icons::ctl;
+            let mut tb = bar::Toolbar::new(ui, theme::bg());
+            {
+                let r = tb.right();
+                bar::more(r, "tiles across, page zoom and tile height", |ui| self.view_menu(ui));
+                if bar::toggle(r, &ctl::SITES_GRID, self.grid, Weight::Secondary).clicked() {
+                    self.grid = true;
                 }
-                let view = egui::Button::new(RichText::new(if self.view_open { "View ▴" } else { "View ▾" }).size(13.0).color(theme::text())).min_size(egui::vec2(0.0, 32.0));
-                let w = (ui.available_width() - 80.0).max(100.0);
-                ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Search sites").desired_width(w).margin(egui::vec2(8.0, 6.0)));
-                if ui.add(view).on_hover_text("layout, columns, zoom and height").clicked() {
-                    self.view_open = !self.view_open;
-                }
-            });
-            if self.view_open {
-                let line = |ui: &mut egui::Ui, word: &str, items: &[(String, String, bool, bool)]| -> Option<usize> {
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(64.0, 28.0), Sense::hover());
-                        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, word, egui::FontId::proportional(13.0), theme::text());
-                        crate::ui::agent::segmented(ui, false, items)
-                    })
-                    .inner
-                };
-                let it = |w: &str, on: bool| (w.to_owned(), String::new(), on, true);
-                if let Some(i) = line(ui, "Layout", &[it("Focus", !self.grid), it("Grid", self.grid)]) {
-                    self.grid = i == 1;
-                }
-                if let Some(i) = line(ui, "Across", &[it("Auto", self.cols == 0), it("1", self.cols == 1), it("2", self.cols == 2)]) {
-                    self.cols = i;
-                }
-                let zoom = self.zoom.unwrap_or(0.67);
-                let zs = [1.0f32, 0.67, 0.5, 0.4];
-                let zitems: Vec<(String, String, bool, bool)> = zs.iter().map(|z| it(&format!("{:.0}%", z * 100.0), (zoom - z).abs() < 0.01)).collect();
-                if let Some(i) = line(ui, "Zoom", &zitems) {
-                    self.zoom = Some(zs[i]);
-                }
-                let now_size = self.size.unwrap_or(if self.grid { 3 } else { 1 });
-                let sitems: Vec<(String, String, bool, bool)> = ["S", "M", "L", "Fit"].iter().enumerate().map(|(i, w)| it(w, now_size == i as u8)).collect();
-                if let Some(i) = line(ui, "Height", &sitems) {
-                    self.size = Some(i as u8);
+                if bar::toggle(r, &ctl::SITES_FOCUS, !self.grid, Weight::Secondary).clicked() {
+                    self.grid = false;
                 }
             }
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                let views = [
-                    (format!("Open tabs · {}", open.len()), "the sites open as tabs, each through its own lens".to_owned(), !self.all, true),
-                    ("All sites".to_owned(), "every site you may open: search, access, sharing".to_owned(), self.all, true),
-                ];
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &views) {
-                    self.all = i == 1;
+            let mut l = tb.left();
+            let narrow = bar::metrics(ctx).narrow;
+            let tabs = [(if narrow { format!("Tabs · {}", open.len()) } else { format!("Open tabs · {}", open.len()) }, false), (if narrow { "All".to_owned() } else { "All sites".to_owned() }, true)];
+            for (label, all) in tabs {
+                let (resp, _) = theme::tab(&mut l, &label, self.all == all, None, false);
+                if resp.on_hover_text(if all { "every site you may open: search, access, sharing" } else { "the sites open as tabs, each through its own lens" }).clicked() {
+                    self.all = all;
                 }
-                let items = [
-                    ("Focus".to_owned(), "the selected tab large, the others under it".to_owned(), !self.grid, true),
-                    ("Grid".to_owned(), "every open tab the same size".to_owned(), self.grid, true),
-                ];
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &items) {
-                    self.grid = i == 1;
-                }
-                // The grid's size, each a row of buttons - one click, and nothing
-                // that opens: a dropdown here opened behind the pages (operator,
-                // 2026-11-27: "really hard to get around here, menu is behind screen").
-                let label = |ui: &mut egui::Ui, w: &str| {
-                    ui.label(RichText::new(w).size(12.0).color(theme::text()));
-                };
-                label(ui, "Across");
-                let cols: Vec<(String, String, bool, bool)> = [0usize, 1, 2, 3, 4, 5, 6].iter().map(|&c| (if c == 0 { "Auto".to_owned() } else { c.to_string() }, if c == 0 { "as many as the width fits".to_owned() } else { format!("{c} across") }, self.cols == c, true)).collect();
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &cols) {
-                    self.cols = i;
-                }
-                let zoom = self.zoom.unwrap_or(0.67);
-                label(ui, "Zoom");
-                let zs = [1.0f32, 0.8, 0.67, 0.5, 0.4];
-                let zitems: Vec<(String, String, bool, bool)> = zs.iter().map(|z| (format!("{:.0}%", z * 100.0), "each page drawn at this size, so more of it fits its tile".to_owned(), (zoom - z).abs() < 0.01, true)).collect();
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &zitems) {
-                    self.zoom = Some(zs[i]);
-                }
-                label(ui, "Height");
-                let now_size = self.size.unwrap_or(if self.grid { 3 } else { 1 });
-                let sitems: Vec<(String, String, bool, bool)> = [("S", "small tiles"), ("M", "medium tiles"), ("L", "large tiles"), ("Fit", "every row in the screen's height")].iter().enumerate().map(|(i, (w, t))| ((*w).to_owned(), (*t).to_owned(), now_size == i as u8, true)).collect();
-                if let Some(i) = crate::ui::agent::segmented(ui, false, &sitems) {
-                    self.size = Some(i as u8);
-                }
-                // Its width less its own margins (8 each side) and the gap before
-                // it: at the whole width left it wrapped onto a line of its own.
-                let w = (ui.available_width() - 28.0).max(200.0);
-                ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Search every site to open it as a tab").desired_width(w).margin(egui::vec2(8.0, 4.0)));
-            });
+            }
+            l.add_space(10.0);
+            let (g, _) = l.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+            crate::ui::kit::icons::paint(l.painter(), g, crate::ui::kit::icons::Glyph::Search, theme::muted());
+            let w = (l.available_width() - 8.0).clamp(120.0, 360.0);
+            l.add(egui::TextEdit::singleline(&mut self.find).hint_text("Search every site").desired_width(w).frame(egui::Frame::NONE).margin(egui::vec2(4.0, 4.0)));
         }
         let find = self.find.trim().to_lowercase();
         if !find.is_empty() {
@@ -253,7 +217,7 @@ impl SitesWall {
             order.sort_by_key(|(h, _)| h != a);
         }
         let area = ui.available_rect_before_wrap();
-        let gap = 6.0;
+        let gap = 12.0;
         let phone = area.width() < 700.0;
         let cols = if self.cols > 0 { self.cols } else if phone { 1 } else if self.grid { ((area.width() / 460.0).floor() as usize).clamp(1, 3) } else { ((area.width() / 380.0).floor() as usize).clamp(1, 4) };
         egui::ScrollArea::vertical().id_salt("sites-wall").auto_shrink([false, false]).show(ui, |ui| {
@@ -315,38 +279,73 @@ impl SitesWall {
             ask(t, "status", 15.0, now, backend, ctx, Query::AppStatus { host: d.host.clone() }, |t| t.status.clone());
         }
         let p = ui.painter().with_clip_rect(clip);
-        p.rect(r, 10.0, theme::bg(), egui::Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { theme::primary().gamma_multiply(0.8) } else { theme::pane_brd() }), egui::StrokeKind::Inside);
-        // Tall enough for the lens switch: on a touch screen its buttons are
-        // taller, and a 28 px bar cut them off at the bottom (IMG_8999).
-        let bar_h = if crate::ui::kit::device::coarse() { 40.0 } else { 28.0 };
+        // A card: its head in the pane-header ink, rounded with it. Selected:
+        // a heavier, lighter outline and the word - never a tint alone (the
+        // operator is colour blind).
+        const R: u8 = 12;
+        p.rect_filled(r, R, theme::bg());
+        let bar_h = if crate::ui::kit::device::coarse() { 46.0 } else { 36.0 };
         let bar = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), bar_h));
+        p.rect_filled(bar, egui::CornerRadius { nw: R, ne: R, sw: 0, se: 0 }, theme::pane_hdr());
+        p.hline(r.x_range(), bar.bottom(), egui::Stroke::new(1.0, theme::pane_brd()));
+        p.rect_stroke(r, R, if selected { egui::Stroke::new(2.5, theme::text_strong()) } else { egui::Stroke::new(1.0, theme::pane_brd()) }, egui::StrokeKind::Inside);
         let body = egui::Rect::from_min_max(egui::pos2(r.left() + 1.0, bar.bottom()), r.max - egui::vec2(1.0, 1.0));
-        let name_r = egui::Rect::from_min_max(bar.min + egui::vec2(10.0, 4.0), egui::pos2(bar.right() - 200.0f32.min(bar.width() * 0.5) - 8.0, bar.bottom() - 4.0));
-        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(name_r).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("tile-bar", host)));
-        bui.set_clip_rect(bar.intersect(clip));
         let running = t.status.lock().unwrap().as_ref().and_then(|s| s.as_ref().ok()).map(|s| s.running);
-        let (dot, state) = match running {
-            Some(true) => (theme::ok(), "running"),
-            Some(false) => (theme::hush(), "stopped"),
-            None => (theme::hush(), ""),
-        };
-        let (dr, _) = bui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
-        bui.painter().circle_filled(dr.center(), 4.0, dot);
-        let name = bui.add(egui::Label::new(RichText::new(host).font(theme::display(13.5)).color(theme::text_strong())).truncate().sense(Sense::click()));
-        if name.on_hover_text(if selected { format!("{host} is the selected tab{}", if state.is_empty() { String::new() } else { format!(" · {state}") }) } else { format!("make {host} the selected tab") }).clicked() && !selected {
-            act = Some(WallAct::Select(host.to_owned()));
-        }
-        // The lens switch at the bar's right, read left to right: laid out from
-        // the right it came out "Logs Agent Site".
-        let sw = 190.0f32.min(bar.width() * 0.5);
-        let sr = egui::Rect::from_min_max(egui::pos2(bar.right() - sw - 8.0, bar.top()), egui::pos2(bar.right() - 8.0, bar.bottom()));
+        // The right of the head first, so the name gets what is left: the
+        // lenses as tabs (bold and a bar under the one shown), then Open.
+        let tabs_w = 200.0f32.min(bar.width() * 0.55);
+        let sr = egui::Rect::from_min_max(egui::pos2(bar.right() - tabs_w - 10.0, bar.top()), egui::pos2(bar.right() - 6.0, bar.bottom()));
         let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(sr).layout(egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Max)).id_salt(("tile-lens", host)));
         sui.set_clip_rect(sr.intersect(clip));
-        let items: Vec<(String, String, bool, bool)> = Lens::ALL.iter().map(|l| (l.word().to_owned(), l.tip().to_owned(), *l == lens, d.is_some() || *l == Lens::Site)).collect();
-        if let Some(i) = crate::ui::agent::segmented(&mut sui, false, &items) {
-            self.lens.insert(host.to_owned(), Lens::ALL[i]);
+        sui.spacing_mut().item_spacing.x = 0.0;
+        for l in Lens::ALL {
+            let usable = d.is_some() || l == Lens::Site;
+            let (resp, _) = theme::tab(&mut sui, l.word(), l == lens, None, false);
+            if resp.on_hover_text(if usable { l.tip() } else { "its owner's: not shown here" }).clicked() && usable {
+                self.lens.insert(host.to_owned(), l);
+            }
         }
-        ui.painter().with_clip_rect(clip).hline(r.x_range(), bar.bottom(), egui::Stroke::new(1.0, theme::pane_brd()));
+        sui.add_space(4.0);
+        if crate::ui::kit::bar::glyph(&mut sui, crate::ui::kit::icons::Glyph::Open, &format!("open {host} in a new browser tab"), true).clicked() {
+            let url = site_url(backend, t, host);
+            crate::ui::kit::links::new_tab(ctx, url);
+        }
+        let name_r = egui::Rect::from_min_max(bar.min + egui::vec2(12.0, 0.0), egui::pos2(sr.left() - 8.0, bar.bottom()));
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(name_r).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("tile-bar", host)));
+        bui.set_clip_rect(name_r.intersect(clip));
+        bui.spacing_mut().item_spacing.x = 6.0;
+        if let Some(d) = d {
+            crate::ui::kit::frameworks::icon(&mut bui, &d.framework, 16.0);
+        }
+        let name = bui.add(egui::Label::new(RichText::new(host).font(theme::display(14.0)).color(theme::text_strong())).truncate().sense(Sense::click()));
+        if selected {
+            theme::selected_bar(&bui.painter().with_clip_rect(clip), name.rect.expand2(egui::vec2(0.0, 4.0)));
+        }
+        if name.on_hover_text(if selected { format!("{host} is the selected tab") } else { format!("make {host} the selected tab") }).clicked() && !selected {
+            act = Some(WallAct::Select(host.to_owned()));
+        }
+        // Its state as a word, a filled dot for running and a ring for
+        // stopped: readable without telling green from grey.
+        let state = match running {
+            Some(true) => Some((true, "running")),
+            Some(false) => Some((false, "stopped")),
+            None => None,
+        };
+        if let Some((on, word)) = state {
+            if bui.available_width() > 70.0 {
+                let g = bui.painter().layout_no_wrap(word.to_owned(), egui::FontId::proportional(12.0), theme::text());
+                let (cr, _) = bui.allocate_exact_size(egui::vec2(g.size().x + 26.0, 20.0), Sense::hover());
+                let cp = bui.painter().with_clip_rect(clip);
+                cp.rect_filled(cr, 10.0, theme::lift(theme::surface_hi(), 0.04));
+                let c = cr.left_center() + egui::vec2(10.0, 0.0);
+                if on {
+                    cp.circle_filled(c, 4.0, theme::ok());
+                } else {
+                    cp.circle_stroke(c, 3.5, egui::Stroke::new(1.5, theme::muted()));
+                }
+                cp.galley(egui::pos2(cr.left() + 19.0, cr.center().y - g.size().y / 2.0), g, theme::text());
+            }
+        }
         let t = self.tiles.get_mut(host).expect("made above");
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min)).id_salt(("tile-body", host)));
         cui.set_clip_rect(body.intersect(clip));
@@ -374,16 +373,22 @@ fn ask<T: serde::de::DeserializeOwned + Send + 'static>(t: &mut Tile, key: &'sta
     });
 }
 
+/// Where a tile's page is: where this Cove serves the running app, else
+/// the site's own address as a tile (`?pane=1`).
+fn site_url(backend: &Backend, t: &Tile, host: &str) -> String {
+    let seen = t.status.lock().unwrap().as_ref().and_then(|s| s.as_ref().ok()).map(|s| s.seen_at.clone()).unwrap_or_default();
+    // ?pane=1: a platform page drops its navbar, operator bar and footer as a
+    // tile (src/r/shell/shell.r). Without it riemann, linkedin and reddit
+    // spent half their tile on CPU, REQUEST and Deploy (2026-11-27).
+    if seen.is_empty() { format!("https://{host}/?pane=1") } else { backend.viewer_url(&seen) }
+}
+
 /// The live page: where the app is seen when it runs through this Cove, else
 /// its own address. In a browser a frame over the tile, kept loaded while
 /// the tile is on screen; the desktop app opens it in the browser.
 #[allow(unused_variables)]
 fn site(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &Tile, body: egui::Rect, clip: egui::Rect, host: &str, zoom: f32) {
-    let seen = t.status.lock().unwrap().as_ref().and_then(|s| s.as_ref().ok()).map(|s| s.seen_at.clone()).unwrap_or_default();
-    // ?pane=1: a platform page drops its navbar, operator bar and footer as a
-    // tile (src/r/shell/shell.r). Without it riemann, linkedin and reddit
-    // spent half their tile on CPU, REQUEST and Deploy (2026-11-27).
-    let url = if seen.is_empty() { format!("https://{host}/?pane=1") } else { backend.viewer_url(&seen) };
+    let url = site_url(backend, t, host);
     #[cfg(target_arch = "wasm32")]
     {
         // This Cove itself is never framed in itself.
