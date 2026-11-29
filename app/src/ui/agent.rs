@@ -978,15 +978,20 @@ impl AgentPane {
         self.next_queued(backend, ctx, &d.host);
     }
 
-    /// The first queued ask, once nothing runs in the thread: sent as if
-    /// typed, with what is in the box now and its files set aside and back.
+    /// Every queued ask, once nothing runs in the thread, as one turn: each
+    /// its own numbered request (`consolidate`), sent as if typed, with what
+    /// is in the box now and its files set aside and back. One at a time, a
+    /// person who sent five while the agent worked waited five runs
+    /// (operator, 2026-11-29: "consolidate them into one thread ... pass it
+    /// along to the agent as independent requests since they are separated
+    /// by a return/submission").
     fn next_queued(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
         let next = {
             let mut s = self.st.lock().unwrap();
             if s.loading || !s.live.is_empty() || s.starting > 0 || s.queue.is_empty() || s.loaded_for != domain {
                 return;
             }
-            s.queue.remove(0)
+            consolidate(&std::mem::take(&mut s.queue))
         };
         let draft = std::mem::replace(&mut self.input, next);
         let files = std::mem::take(&mut *self.attached.lock().unwrap());
@@ -1010,7 +1015,8 @@ impl AgentPane {
         let mut act: Option<(usize, i8)> = None;
         egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Queued · {} - each starts when the run going ends", q.len())).size(12.5).strong().color(theme::text_strong()));
+            let when = if q.len() == 1 { "it goes when the run going ends".to_owned() } else { format!("all {} go together when the run going ends, each its own request", q.len()) };
+            ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
             for (i, text) in q.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).size(12.5).color(theme::text_strong()));
@@ -2547,8 +2553,39 @@ fn ask_prompt(domain: &str, file: Option<&str>, folder: &str, reach: u8, what: &
 }
 
 
+/// Asks sent while the agent was busy, as one turn: one ask as it was typed;
+/// several, numbered, each kept whole and said to be its own request, so the
+/// agent does each and answers each by its number.
+pub fn consolidate(asks: &[String]) -> String {
+    let asks: Vec<&str> = asks.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).collect();
+    match asks.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        many => {
+            let mut out = format!(
+                "These {} requests were sent one after another while you were busy. Each is its own request: do them in order, each fully, and report on each by its number.",
+                many.len()
+            );
+            for (i, a) in many.iter().enumerate() {
+                out.push_str(&format!("\n\n## Request {}\n\n{a}", i + 1));
+            }
+            out
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn queued_asks_go_as_one_turn_of_numbered_requests() {
+        use super::consolidate;
+        assert_eq!(consolidate(&["  fix the header  ".into()]), "fix the header", "one ask goes as typed");
+        let two = consolidate(&["fix the header".into(), " ".into(), "add a dark mode\nwith a toggle".into()]);
+        assert!(two.starts_with("These 2 requests"), "{two}");
+        assert!(two.contains("## Request 1\n\nfix the header") && two.contains("## Request 2\n\nadd a dark mode\nwith a toggle"), "{two}");
+        assert!(consolidate(&[]).is_empty());
+    }
+
 
     #[test]
     fn the_same_message_twice_in_a_moment_is_one_run() {
