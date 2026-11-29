@@ -56,6 +56,7 @@ mod draft;
 mod install;
 mod logs;
 mod manifests;
+mod pipeline;
 
 
 // ── the catalog, as the spec writes it ─────────────────────────────────────
@@ -315,6 +316,20 @@ pub struct Catalog {
     /// (unibuild_steps.env_set): an index into set_names, or -1.
     set_names: Vec<String>,
     st_m: Vec<i32>,
+}
+
+/// One recorded build of a package (Catalog::builds_of): its status
+/// (`d` done, `r` running, `f` failed, `s` stopped), the machine and arch it
+/// ran on, the set it was for ("" when the machine did not say), when it
+/// started (unix seconds) and how long it took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PkgBuild {
+    pub status: u8,
+    pub machine: String,
+    pub arch: String,
+    pub set: String,
+    pub started: i64,
+    pub secs: i64,
 }
 
 /// One generation of the stack: the runs of one month, on these machines.
@@ -855,6 +870,58 @@ impl Catalog {
         self.items[i].st.as_ref()?.med
     }
 
+    /// Every recorded build of package `name` (any case) in language
+    /// `lang` ("R", "Python", "Julia", "Rust"), newest first: Pipeline's
+    /// "built" stage and its "building now".
+    pub(super) fn builds_of(&self, name: &str, lang: &str) -> Vec<PkgBuild> {
+        let want = name.to_lowercase();
+        let mut out = Vec::new();
+        for i in (0..self.items.len()).filter(|&i| self.lname[i] == want && self.lang(i) == lang) {
+            for &k in &self.by_item[i] {
+                let k = k as usize;
+                let b = self.box_of_step(k);
+                out.push(PkgBuild {
+                    status: self.st_s[k],
+                    machine: self.boxes.get(b).map(|x| short_box(&x.name).to_owned()).unwrap_or_default(),
+                    arch: self.box_arch(b),
+                    set: self.step_set(k).unwrap_or("").to_owned(),
+                    started: self.st_t[k] + self.t0,
+                    secs: self.st_d[k],
+                });
+            }
+        }
+        out.sort_by(|a, b| b.started.cmp(&a.started));
+        out
+    }
+
+    /// Package names of `lang` building now (a running step), for `set` when
+    /// the step says which set, with where and since when.
+    pub(super) fn building_now(&self, lang: &str, set: &str) -> Vec<(String, PkgBuild)> {
+        let mut out = Vec::new();
+        for (k, &s) in self.st_s.iter().enumerate() {
+            if s != b'r' {
+                continue;
+            }
+            let i = self.st_i[k] as usize;
+            if self.lang(i) != lang || self.step_set(k).is_some_and(|st| st != set) {
+                continue;
+            }
+            let b = self.box_of_step(k);
+            out.push((
+                self.items[i].n.clone(),
+                PkgBuild {
+                    status: s,
+                    machine: self.boxes.get(b).map(|x| short_box(&x.name).to_owned()).unwrap_or_default(),
+                    arch: self.box_arch(b),
+                    set: self.step_set(k).unwrap_or("").to_owned(),
+                    started: self.st_t[k] + self.t0,
+                    secs: self.st_d[k],
+                },
+            ));
+        }
+        out
+    }
+
     fn box_of_step(&self, k: usize) -> usize {
         self.runs.get(self.st_r[k] as usize).map_or(0, |r| r.bx)
     }
@@ -1024,6 +1091,7 @@ pub const STACK: usize = 3;
 /// Builds - how it got built and what is building (builds.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
+    Pipeline,
     Find,
     Tree,
     Manifests,
@@ -1039,11 +1107,13 @@ impl View {
         matches!(self, View::Curves | View::Timeline | View::Queue | View::Logs)
     }
 
-    /// The Builds mode's group: 0 Packages, 1 Environments, 2 Builds.
+    /// The Builds mode's group: 0 Packages, 1 Environments, 2 Builds,
+    /// 3 Pipeline.
     fn tab_whole(self) -> usize {
         match self {
             View::Find | View::Tree => 0,
             View::Manifests => 1,
+            View::Pipeline => 3,
             _ => 2,
         }
     }
@@ -1051,7 +1121,7 @@ impl View {
     /// Which toolbar tab a view sits under: Packages, Builds, Install.
     fn tab(self) -> usize {
         match self {
-            View::Find | View::Tree | View::Manifests => 0,
+            View::Find | View::Tree | View::Manifests | View::Pipeline => 0,
             View::Install => 2,
             _ => 1,
         }
@@ -1167,6 +1237,9 @@ pub struct SoftwarePane {
     used_all: bool,
     /// The Builds tab's dimensions, focus, Branches and 3D (branches.rs).
     br: branches::State,
+    /// Builds › Pipeline (pipeline.rs): a set's stages, every package by
+    /// how far it has got, one package's journey, and submitting one.
+    pipeline: pipeline::Pipeline,
     /// The Builds tab (builds.rs): /builds.json and when it was last asked,
     /// the curves worked out for this catalog, and the chart's state.
     live: builds::LiveSlot,
@@ -1246,6 +1319,7 @@ impl Default for SoftwarePane {
             deps_all: false,
             used_all: false,
             br: Default::default(),
+            pipeline: Default::default(),
             live: Default::default(),
             live_asked: f64::NEG_INFINITY,
             boxes: Default::default(),
@@ -1472,6 +1546,7 @@ impl SoftwarePane {
                     _ => {}
                 }
                 let groups = [
+                    (View::Pipeline, "Pipeline", "where every package of an environment is: not built yet, building and where, built, published to the repo, on this machine - and submit one for build"),
                     (self.pkg_view, "Packages", "every package the stack builds: search it, see where each one is and how it was built"),
                     (View::Manifests, "Environments", "every environment's manifest: what it holds, two compared, and a draft of changes to propose"),
                     (self.build_view, "Builds", "how it got built: the curves, the timeline, the queue and the logs"),
@@ -1566,6 +1641,14 @@ impl SoftwarePane {
         match self.view {
             View::Install => {
                 self.install_view(ui, ctx, backend);
+                return None;
+            }
+            View::Pipeline => {
+                let cat = match &have {
+                    Some(Ok(c)) => Some(c.clone()),
+                    _ => None,
+                };
+                self.pipeline.show(ui, ctx, backend, cat.as_deref());
                 return None;
             }
             View::Manifests => {
@@ -1678,7 +1761,7 @@ impl SoftwarePane {
             }
             View::Logs => self.logs_view(ui, backend, ctx),
             // Drawn before the catalog is needed (above).
-            View::Manifests | View::Install => {}
+            View::Manifests | View::Install | View::Pipeline => {}
         });
         if let Some(d) = detail {
             let p = ui.painter();
