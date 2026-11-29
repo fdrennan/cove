@@ -829,7 +829,7 @@ impl AgentPane {
         let typed = if typed.is_empty() { "Here are some files for this domain.".to_owned() } else { typed };
         // The same words again, with nothing attached, within DUP_SECS of the
         // first: already on its way, so it is not run twice.
-        let now = crate::ui::software::now_secs();
+        let now = crate::ui::software::now_secs() as f64;
         if paths.is_empty() && is_repeat(&self.last_sent, &typed, now) {
             self.dup_note = Some("Sent a moment ago and already running - not sent twice. Change a word to send it again.".into());
             return;

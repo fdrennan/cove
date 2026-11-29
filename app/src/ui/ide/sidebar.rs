@@ -298,7 +298,7 @@ impl Ide {
                 ui.set_width(screen.width() - 24.0);
                 ui.set_height(screen.height() - 20.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} tabs", self.tabs.open.len())).font(theme::display(20.0)).color(theme::text_strong()));
+                    ui.label(RichText::new(match self.tabs.open.len() { 1 => "1 tab".to_owned(), n => format!("{n} tabs") }).font(theme::display(20.0)).color(theme::text_strong()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(RichText::new("Done").font(theme::display(15.0))).min_size(egui::vec2(72.0, 40.0))).clicked() {
                             close_it = true;
