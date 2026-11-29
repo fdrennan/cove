@@ -51,6 +51,7 @@ pub struct AccountPane {
 pub enum Want {
     ConnectClaude,
     ConnectOpenAi,
+    Credentials,
     Settings,
 }
 
@@ -350,6 +351,15 @@ impl AccountPane {
                             });
                         });
                     }
+                    // Where the keys are kept: the person's AWS Secrets Manager, through Okta.
+                    row(ui, "Kept in", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Your AWS Secrets Manager").size(13.0).color(theme::text_strong()));
+                            if link(ui, "Sign in and manage").clicked() {
+                                want = Some(Want::Credentials);
+                            }
+                        });
+                    });
                 });
             });
             want

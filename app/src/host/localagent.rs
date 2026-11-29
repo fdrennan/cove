@@ -95,7 +95,9 @@ pub fn usable() -> bool {
     let signed_in = home.join(".claude/.credentials.json").is_file()
         || std::fs::read_to_string(home.join(".claude.json")).is_ok_and(|t| t.contains("\"oauthAccount\""))
         || !crate::host::account::find_local_claude().is_empty()
-        || saved_token().is_some();
+        || saved_token().is_some()
+        || crate::host::secrets::bedrock_model().is_some()
+        || crate::host::secrets::holds("claude");
     let ok = signed_in && claude_bin().is_some();
     *seen = Some((Instant::now(), ok));
     ok
@@ -196,7 +198,7 @@ fn token_var(t: &str) -> Option<&'static str> {
     }
 }
 
-fn saved_token() -> Option<(&'static str, String)> {
+pub(crate) fn saved_token() -> Option<(&'static str, String)> {
     let text = std::fs::read_to_string(token_file()).ok()?;
     let v = text.lines().find_map(|l| l.split_once('=').map(|(_, v)| v.trim().to_owned()))?;
     token_var(&v).map(|n| (n, v))
@@ -251,6 +253,18 @@ fn own_status() -> ClaudeView {
     }
 }
 
+/// A `claude` run with this token or key answers (secrets.rs checks one so
+/// before it is kept in Secrets Manager).
+pub(crate) fn check_claude(token: &str) -> Result<(), String> {
+    let t = token.trim();
+    let name = token_var(t).ok_or("that is neither an Anthropic API key (sk-ant-api…) nor a Claude token (sk-ant-oat…)")?;
+    let claude = claude_bin().ok_or("Claude Code is not installed here yet - wait for its install, then connect")?;
+    let other = if name == "ANTHROPIC_API_KEY" { "CLAUDE_CODE_OAUTH_TOKEN" } else { "ANTHROPIC_API_KEY" };
+    let script = format!("unset {other}; {} -p --max-turns 1 'Reply with the single word OK.'", crate::api::shell_quote(&claude));
+    let out = crate::host::runner::output_within(&script, &[(name, t)], Duration::from_secs(90)).ok_or("Claude did not answer within 90 s")?;
+    if said_ok(&out) { Ok(()) } else { Err(format!("Anthropic did not accept it: {}", out.lines().last().unwrap_or("no answer").trim())) }
+}
+
 /// Keep a token or key - once a `claude` run with it has answered.
 fn connect(token: &str) -> Result<ClaudeView, String> {
     let t = token.trim();
@@ -280,6 +294,11 @@ fn connect(token: &str) -> Result<ClaudeView, String> {
 
 fn said_ok(out: &str) -> bool {
     out.lines().map(str::trim).filter(|l| !l.is_empty()).last().is_some_and(|l| l.trim_end_matches(['.', '!']).eq_ignore_ascii_case("ok"))
+}
+
+/// The token file deleted (secrets.rs moves it into Secrets Manager first).
+pub(crate) fn forget_token() -> Result<(), String> {
+    forget()
 }
 
 fn forget() -> Result<(), String> {
@@ -363,7 +382,8 @@ fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<
         "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
         dir = crate::api::shell_quote(&dir),
         claude = crate::api::shell_quote(&claude),
-        model = crate::api::shell_quote(&model_name(model)),
+        // On Bedrock, Claude is the Bedrock model id the person set (secrets.rs).
+        model = crate::api::shell_quote(&crate::host::secrets::bedrock_model().unwrap_or_else(|| model_name(model))),
         perm = permission(mode),
         resume = resume.map(|s| format!(" --resume {}", crate::api::shell_quote(&s))).unwrap_or_default(),
         prompt = q(f("prompt")),
@@ -381,6 +401,9 @@ fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<
     if let Some(k) = codex::saved_key().filter(|_| on_codex) {
         cmd.env("CODEX_API_KEY", k);
     }
+    // What the person keeps in their AWS Secrets Manager, and Bedrock: after
+    // the files, so a key kept there wins.
+    cmd.envs(crate::host::secrets::env_for(true));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

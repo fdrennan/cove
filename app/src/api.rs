@@ -162,6 +162,23 @@ pub enum Query {
     OpenAiConnect { key: String },
     OpenAiForget,
     CodexInstall,
+    /// Credentials kept in the person's own AWS Secrets Manager, reached with
+    /// short-lived keys from their sign-in - Okta through IAM Identity
+    /// Center, Okta directly, or a profile on this computer (host/secrets.rs,
+    /// operator 2026-11-29: "credential management must be done through
+    /// either ndexr secret manager through aws or user's aws secret manager",
+    /// "integrate okta login and okta aws credential short leved auth
+    /// tokens"). Every one answers an AwsView, which never holds a value.
+    AwsStatus,
+    AwsSave { setup: AwsSetup },
+    AwsSignIn,
+    AwsSignOut,
+    /// Keep a key ("claude" or "openai") in Secrets Manager, once checked.
+    SecretPut { kind: String, value: String },
+    SecretRemove { kind: String },
+    /// Move the key kept in a file on this computer into Secrets Manager,
+    /// and delete the file once it reads back the same.
+    SecretMove { kind: String },
     /// The Account tab (2026-10-15, operator: port credentials.ndexr.io,
     /// api.ndexr.io's keys and box/my/recent into Cove for all users): the
     /// person's account, cell, domains, API keys, key events and Claude, from
@@ -3008,6 +3025,97 @@ pub const STACKS: [StackProfile; 3] = [
         site: "https://docs.alliancecan.ca/wiki/Accessing_CVMFS",
     },
 ];
+
+/// How Cove signs in to the person's own AWS (host/secrets.rs). Names, URLs
+/// and ids only: nothing here is a secret, and the keys a sign-in gives are
+/// short-lived and kept in memory.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case")]
+pub enum AwsLogin {
+    #[default]
+    None,
+    /// Okta in front of AWS IAM Identity Center: the AWS access portal
+    /// (https://<name>.awsapps.com/start) sends the sign-in to Okta.
+    IdentityCenter { start_url: String, sso_region: String, account_id: String, role: String },
+    /// Okta directly: an Okta OIDC app with the device grant, and an IAM role
+    /// that trusts Okta as a web identity provider.
+    Okta { domain: String, client_id: String, auth_server: String, role_arn: String },
+    /// A profile already in ~/.aws/config (SSO, credential_process, keys).
+    Profile { name: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AwsSetup {
+    #[serde(default)]
+    pub login: AwsLogin,
+    /// Where Secrets Manager and Bedrock are asked; "" = us-east-1.
+    #[serde(default)]
+    pub region: String,
+    /// Secrets are named <prefix><kind>; "" = "cove/".
+    #[serde(default)]
+    pub prefix: String,
+    /// Claude runs on Amazon Bedrock with these keys, as this model id; "" = not.
+    #[serde(default)]
+    pub bedrock_model: String,
+    /// Agent runs get the AWS keys too (terminals always do).
+    #[serde(default)]
+    pub agents_use_aws: bool,
+}
+
+/// A sign-in waiting for the person: open `url`, check `code` matches.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceCode {
+    pub url: String,
+    pub code: String,
+}
+
+/// One key Cove keeps in Secrets Manager.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SecretRow {
+    /// "claude" | "openai".
+    pub kind: String,
+    /// Its name in Secrets Manager.
+    pub name: String,
+    pub stored: bool,
+    /// "sk-ant-o…abcd" when stored.
+    #[serde(default)]
+    pub masked: String,
+    /// The same kind of key is also kept in a file on this computer.
+    #[serde(default)]
+    pub on_disk: bool,
+}
+
+/// Where the person's AWS sign-in and kept keys stand (Query::Aws*).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AwsView {
+    /// `aws --version`, "" when the AWS CLI is not here.
+    #[serde(default)]
+    pub cli: String,
+    #[serde(default)]
+    pub setup: AwsSetup,
+    /// Profiles in ~/.aws/config.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    #[serde(default)]
+    pub signed_in: bool,
+    /// The ARN the keys act as.
+    #[serde(default)]
+    pub who: String,
+    #[serde(default)]
+    pub account: String,
+    /// Seconds until the keys expire; renewed before then while the sign-in lasts.
+    #[serde(default)]
+    pub expires_in: u64,
+    #[serde(default)]
+    pub pending: Option<DeviceCode>,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub secrets: Vec<SecretRow>,
+    /// What the last action did, in words.
+    #[serde(default)]
+    pub note: String,
+}
 
 /// Where the person's OpenAI stands for the agent (Query::OpenAiStatus).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

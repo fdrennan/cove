@@ -64,6 +64,7 @@ pub fn saved_key_in(home: &Path) -> Option<String> {
 pub fn usable() -> bool {
     let home = PathBuf::from(crate::host::home());
     let signed_in = saved_key().is_some()
+        || crate::host::secrets::holds("openai")
         || std::env::var("CODEX_API_KEY").is_ok_and(|k| !k.is_empty())
         || std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.is_empty())
         || home.join(".codex/auth.json").is_file();
@@ -75,6 +76,8 @@ pub fn view() -> crate::api::OpenAiView {
     let home = PathBuf::from(crate::host::home());
     let how = if let Some(k) = saved_key() {
         format!("API key …{}", &k[k.len().saturating_sub(4)..])
+    } else if crate::host::secrets::holds("openai") {
+        "API key in your AWS Secrets Manager".into()
     } else if std::env::var("CODEX_API_KEY").is_ok_and(|k| !k.is_empty()) || std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.is_empty()) {
         "an API key in Cove's environment".into()
     } else if home.join(".codex/auth.json").is_file() {
@@ -95,9 +98,8 @@ pub fn why_not() -> String {
     }
 }
 
-/// Keep an OpenAI API key for this account, once OpenAI has accepted it.
-pub fn connect(key: &str) -> Result<(), String> {
-    let k = key.trim();
+/// OpenAI accepts this API key (secrets.rs checks one so before keeping it).
+pub fn check(k: &str) -> Result<(), String> {
     if !k.starts_with("sk-") || k.len() > 400 || !k.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
         return Err("that is not an OpenAI API key (sk-…)".into());
     }
@@ -111,6 +113,13 @@ pub fn connect(key: &str) -> Result<(), String> {
         "401" | "403" => return Err("OpenAI did not accept that API key".into()),
         c => return Err(format!("could not reach OpenAI to check the key (HTTP {})", if c.is_empty() { "none" } else { c })),
     }
+    Ok(())
+}
+
+/// Keep an OpenAI API key for this account, once OpenAI has accepted it.
+pub fn connect(key: &str) -> Result<(), String> {
+    let k = key.trim();
+    check(k)?;
     let f = key_file();
     std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&f, format!("{k}\n")).map_err(|e| format!("{}: {e}", f.display()))?;

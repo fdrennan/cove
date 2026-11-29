@@ -22,6 +22,7 @@ pub(crate) mod recap;
 #[cfg(unix)]
 pub(crate) mod record;
 pub(crate) mod runner;
+pub(crate) mod secrets;
 #[cfg(unix)]
 pub(crate) mod shares;
 pub(crate) mod stack;
@@ -197,6 +198,31 @@ pub fn answer(q: &Query) -> Result<Value, String> {
             serde_json::to_value(localagent::codex::view())
         }
         Query::CodexInstall => serde_json::to_value(localagent::codex::install()?),
+        Query::AwsStatus => serde_json::to_value(secrets::view(String::new())),
+        Query::AwsSave { setup } => {
+            secrets::save(setup)?;
+            serde_json::to_value(secrets::view("Saved.".into()))
+        }
+        Query::AwsSignIn => {
+            secrets::sign_in()?;
+            serde_json::to_value(secrets::view(String::new()))
+        }
+        Query::AwsSignOut => {
+            secrets::sign_out();
+            serde_json::to_value(secrets::view("Signed out of AWS.".into()))
+        }
+        Query::SecretPut { kind, value } => {
+            let note = secrets::store(kind, value)?;
+            serde_json::to_value(secrets::view(note))
+        }
+        Query::SecretRemove { kind } => {
+            let note = secrets::remove(kind)?;
+            serde_json::to_value(secrets::view(note))
+        }
+        Query::SecretMove { kind } => {
+            let note = secrets::move_in(kind)?;
+            serde_json::to_value(secrets::view(note))
+        }
         Query::Account => serde_json::to_value(account_as(&session_owner(), "")?),
         Query::RevokeKey { key_id } => serde_json::to_value(account_as(&session_owner(), key_id)?),
         Query::SendRequest { domain, what, trying, blocked, files } => serde_json::to_value(send_request(domain, what, trying, *blocked, files)?),
@@ -3702,6 +3728,12 @@ fn brief_text(domain: &str, env: &str) -> String {
          that note is out of date: do this, and correct the note. \
          For icons or pictures run ndexr-media (icon \"<what>\", generate \"<prompt>\" --name <file>, fetch <url>): \
          files land in images/ with their source and licence in images/SOURCES.md. \
+         The site's identity lives in .cove/site/ for every framework: site.json (name, short_name, description, theme_color, icon, preview) \
+         with its own icon (ndexr-media --dir .cove/site icon \"<subject>\" writes it to .cove/site/images/; set \"icon\" to that file) and optionally preview.png (1200x630). \
+         If .cove/site/site.json is missing, write it on this first build from what the site is for: a description unique to this site, \
+         an icon that shows its subject. Update it whenever the site's purpose changes. nginx publishes it within five minutes as the \
+         favicon, phone home-screen icon and the link preview WhatsApp and browsers show, so do not hand-write description, og: or \
+         twitter: tags in the page's head. \
          Large files (renders, video, audio, datasets, anything over about 5 MB) go in supporting_docs/, never git: it is \
          gitignored and saved to S3 on every save; link the path a page needs to it (ln -s ../supporting_docs/media/images/x.mp4 images/x.mp4) \
          and never git add -f one (operator, 2026-11-14; AGENTS-shared.md 7b).\n---\n"

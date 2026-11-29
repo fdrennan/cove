@@ -296,6 +296,8 @@ pub struct App {
     connect: crate::ui::connect::Connect,
     /// Connect OpenAI: the GPT models on the person's own account (openai.rs).
     openai: crate::ui::openai::ConnectOpenAi,
+    /// AWS sign-in (Okta) and the keys kept in Secrets Manager (credentials.rs).
+    credentials: crate::ui::credentials::Credentials,
     /// Sites: the open tabs side by side, each through its own lens (sites.rs).
     wall: crate::ui::sites::SitesWall,
     /// On a phone (compact): the one window showing, picked from the bottom bar.
@@ -586,6 +588,7 @@ impl App {
             asked_options: false,
             connect: Default::default(),
             openai: Default::default(),
+            credentials: Default::default(),
             wall: Default::default(),
             compact_cell: 0,
             drag: Drag::default(),
@@ -1494,6 +1497,10 @@ impl App {
                     self.openai.open = true;
                     ui.close();
                 }
+                if item(ui, "Credentials and AWS…", "") {
+                    self.credentials.open = true;
+                    ui.close();
+                }
                 if item(ui, "Help…", "F1") {
                     self.help_open = true;
                     ui.close();
@@ -1557,6 +1564,9 @@ impl App {
                 }
                 if item(ui, "Connect OpenAI…") {
                     self.openai.open = true;
+                }
+                if item(ui, "Credentials and AWS…") {
+                    self.credentials.open = true;
                 }
                 // The install instructions for every environment set the
                 // Builds view shows the status of (repo.ndexr.io, 2026-10-28).
@@ -4268,6 +4278,7 @@ impl App {
         match self.ide.take_account_want() {
             Some(Want::ConnectClaude) => self.setup.start_claude(ctx),
             Some(Want::ConnectOpenAi) => self.openai.open = true,
+            Some(Want::Credentials) => self.credentials.open = true,
             Some(Want::Settings) => {
                 self.mode = Mode::Ide;
                 self.ide.bring(crate::ui::ide::Tab::Account);
@@ -4958,6 +4969,7 @@ impl eframe::App for App {
         let platform = self.settings.lock().unwrap().as_ref().is_some_and(|v| v.platform);
         let mut line = None;
         self.openai.show(ctx, &self.backend, platform, &mut line);
+        self.credentials.show(ctx, &self.backend);
         if let Some(l) = line {
             self.ide.run_in_terminal(&l);
         }

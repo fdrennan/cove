@@ -231,6 +231,8 @@ fi
             .env_remove("NO_COLOR")
             .env_remove("PAGER")
             .envs(claude)
+            // The person's AWS sign-in and the keys they keep in Secrets Manager.
+            .envs(crate::host::secrets::env_for(false))
             .stdin(Stdio::from(slave.try_clone().map_err(|e| e.to_string())?))
             .stdout(Stdio::from(slave.try_clone().map_err(|e| e.to_string())?))
             .stderr(Stdio::from(slave));
