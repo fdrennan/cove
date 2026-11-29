@@ -1506,6 +1506,9 @@ pub struct Ide {
     /// Ctrl+↑ in a console: earlier commands of that channel, filtered by
     /// what is typed (RStudio's console history popup).
     hist_search: Option<HistSearch>,
+    /// The project and the target it was routed from by the misrouted check
+    /// (app_strip), so it asks once for each.
+    routed_for: (String, String),
     lang_hist_at: Option<usize>,
     /// Tab completion, while asked and while its list is up.
     completing: Completing,
@@ -2038,6 +2041,7 @@ impl Ide {
             recent_wide: Default::default(),
             lang_hist: Default::default(),
             hist_search: None,
+            routed_for: Default::default(),
             lang_hist_at: None,
             swipe: 0.0,
             swiped_at: f64::NEG_INFINITY,
@@ -7523,9 +7527,21 @@ impl Ide {
                 self.app_ups += 1;
             }
         }
-        // Up worked and the app has its own port: route a published domain to it.
-        if ended_ok && self.app_verb == "up" && !self.app_routed && matches!(&status, Some(Ok(s)) if s.kind == "port" && s.running) {
+        // Up worked and the app has its own port: route a published domain to
+        // it. And whatever started it - a conversion, an agent, a start on
+        // creation - a published site whose route is not that port is routed
+        // there: converted from a Shiny module to Node, learn.ndexr.io ran on
+        // :8854 while its vhost still sent every visit to the platform's
+        // Shiny, a 5xx (operator, 2026-11-29: "converting framework didnt
+        // result in a 200").
+        let misrouted = self.on_platform() && !d.target.is_empty() && matches!(&status, Some(Ok(s)) if s.kind == "port" && s.running && !s.port.is_empty() && d.target != format!("port:{}", s.port));
+        let after_up = !self.app_routed && ended_ok && self.app_verb == "up" && matches!(&status, Some(Ok(s)) if s.kind == "port" && s.running);
+        // Once per project and target, not once per frame: the site's target
+        // label is read again with the project list.
+        let fix = misrouted && self.routed_for != (d.host.clone(), d.target.clone());
+        if after_up || fix {
             self.app_routed = true;
+            self.routed_for = (d.host.clone(), d.target.clone());
             let (slot, errors) = (self.app_route.clone(), self.errors.clone());
             self.backend.query(Query::AppRoute { host: d.host.clone() }, ctx, move |r: Result<String, String>| match r {
                 Ok(m) => *slot.lock().unwrap() = Some(m),
