@@ -330,6 +330,15 @@ fn decision_in(events: &[AgentEvent]) -> Option<(String, Vec<String>)> {
 /// How many projects' threads are kept while their tabs are away.
 const THREADS_KEEP: usize = 24;
 
+/// How long the same message counts as a repeat of the one just sent.
+const DUP_SECS: f64 = 30.0;
+
+/// `typed` is `last` sent again within DUP_SECS (case and spacing aside).
+fn is_repeat(last: &(String, f64), typed: &str, now: f64) -> bool {
+    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    !last.0.is_empty() && now - last.1 < DUP_SECS && norm(&last.0) == norm(typed)
+}
+
 pub struct AgentPane {
     st: Arc<Mutex<State>>,
     /// The threads of the projects switched away from, each with when it
@@ -390,6 +399,12 @@ pub struct AgentPane {
     pub listen_left: Option<u32>,
     /// Why the last Paste (paste.rs) got nothing, until the next one works.
     paste_err: Option<String>,
+    /// The last message sent from this pane (its text and when), and the note
+    /// shown when the same one is sent again within DUP_SECS: it is not run a
+    /// second time (operator review, 2026-11-29: "its still under a 5xx" sent
+    /// twice in one minute started two runs on the same problem).
+    last_sent: (String, f64),
+    dup_note: Option<String>,
     /// Which agent the composer talks to, drawn beside the mic (ide.rs sets
     /// it when one agent is shown at a time; None side by side, where both
     /// are on screen).
@@ -529,6 +544,8 @@ impl Default for AgentPane {
             listen_secs: 60,
             listen_left: None,
             paste_err: None,
+            last_sent: (String::new(), 0.0),
+            dup_note: None,
             scope: None,
             scope_pick: None,
             exec_folded: false,
@@ -810,6 +827,15 @@ impl AgentPane {
             return;
         }
         let typed = if typed.is_empty() { "Here are some files for this domain.".to_owned() } else { typed };
+        // The same words again, with nothing attached, within DUP_SECS of the
+        // first: already on its way, so it is not run twice.
+        let now = crate::ui::software::now_secs();
+        if paths.is_empty() && is_repeat(&self.last_sent, &typed, now) {
+            self.dup_note = Some("Sent a moment ago and already running - not sent twice. Change a word to send it again.".into());
+            return;
+        }
+        self.dup_note = None;
+        self.last_sent = (typed.clone(), now);
         // What the mic dictated into the box goes tagged, with a note first,
         // so the agent reads dictation as dictation (spoken.rs). The pieces
         // are spent: the next message starts typed.
@@ -1552,7 +1578,7 @@ impl AgentPane {
                 Err(e) => self.paste_err = Some(format!("Paste: {e}")),
             }
         }
-        if let Some(e) = self.mic.error().or(self.paste_err.as_deref()) {
+        if let Some(e) = self.mic.error().or(self.paste_err.as_deref()).or(self.dup_note.as_deref()) {
             ui.label(RichText::new(e).size(11.0).color(theme::alt()));
         }
         // The composer, one rounded box (operator, 2026-10-15: "could be
@@ -2523,6 +2549,16 @@ fn ask_prompt(domain: &str, file: Option<&str>, folder: &str, reach: u8, what: &
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_same_message_twice_in_a_moment_is_one_run() {
+        let last = ("its still under a 5xx".to_owned(), 1000.0);
+        assert!(is_repeat(&last, "its still under a 5xx", 1004.0));
+        assert!(is_repeat(&last, "  Its still  under a 5xx ", 1010.0), "case and spacing aside");
+        assert!(!is_repeat(&last, "its still under a 5xx", 1031.0), "after DUP_SECS it is a new ask");
+        assert!(!is_repeat(&last, "its still under a 502", 1001.0), "a changed word sends");
+        assert!(!is_repeat(&(String::new(), 0.0), "", 1.0), "nothing sent yet");
+    }
 
     /// A reply's decision line becomes the card: its question and options.
     #[test]
