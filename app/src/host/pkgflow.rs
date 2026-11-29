@@ -780,6 +780,30 @@ fn revision(p: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// The real flow of one set on this host, timed: `cargo test --release
+    /// -- --ignored flow_of_a_real_set --nocapture`.
+    #[test]
+    #[ignore]
+    fn flow_of_a_real_set() {
+        let t = std::time::Instant::now();
+        let f = super::flow("R/4.6.1-bioc3.24", "tfrmt");
+        let rows = f.rows.len();
+        let published = f.rows.iter().filter(|r| !r.published.is_empty()).count();
+        let local = f.rows.iter().filter(|r| !r.local.is_empty()).count();
+        let requested = f.rows.iter().filter(|r| !r.requested.is_empty()).count();
+        println!("{} ms; {} sets; rows {rows}: requested {requested}, published {published}, here {local}", t.elapsed().as_millis(), f.sets.len());
+        for s in f.sets.iter().filter(|s| s.set == "R/4.6.1-bioc3.24") {
+            println!("set {}: records {} local {} published {:?}", s.set, s.records, s.local, s.published.iter().map(|p| (&p.triple, p.found, p.packages)).collect::<Vec<_>>());
+            for st in &s.stages {
+                println!("  stage {:?}", st);
+            }
+        }
+        println!("trace: {:?}", f.trace.as_ref().map(|t| (&t.name, t.deps.len(), &t.built)));
+        for r in f.rows.iter().take(3) {
+            println!("row {:?}", r);
+        }
+    }
     use super::*;
 
     #[test]
