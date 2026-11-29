@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T21:05Z · While Cove opens, "Play game.ndexr.io while Cove opens" puts the game over the loading screen; Cove keeps loading underneath and says when it is ready, with Enter Cove, instead of taking the game away (on a Cove of your own the game opens in a new tab and this tab's title says when Cove is ready)
 - 2026-11-29T20:59Z · Projects opens large on a desktop - most of the window, a full-height list, a bigger name box and Create row - and keeps its size while you type a new name
 - 2026-11-29T20:31Z · The editor holds still when the debugger stops near the top or bottom of a file, or in a short function: it had kept re-scrolling, and the text jittered and blurred
 - 2026-11-29T20:08Z · The debugger shows where it stopped: the editor scrolls down to the marked line and keeps the line numbers and the start of the line in view, where it used to slide sideways past them; Find in files jumps the same way

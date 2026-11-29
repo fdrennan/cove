@@ -189,6 +189,22 @@
                               .detail { font-size: .95rem; } .features { margin-top: 14px; } .stage { padding-top: 12px; } }
   @media (max-width: 900px) and (max-height: 760px) { .art { display: none; } }
 
+  /* The game while Cove opens: a bar along the top, the game under it. */
+  .play-btn { margin-top: 12px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--teal);
+              background: rgba(94,196,192,.12); color: var(--strong); font: 600 14px Inter, system-ui, sans-serif; cursor: pointer; }
+  .play-btn:hover, .play-btn:focus-visible { background: rgba(94,196,192,.24); outline: 2px solid var(--teal); outline-offset: 2px; }
+  #play { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--deep); }
+  #play[hidden] { display: none; }
+  .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 14px; background: var(--ground);
+              border-bottom: 1px solid var(--moss); color: var(--text); font: 14px Inter, system-ui, sans-serif; }
+  .play-bar span { flex: 1 1 260px; }
+  .play-bar button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--moss); background: transparent; color: var(--strong);
+                     font: 600 14px Inter, system-ui, sans-serif; cursor: pointer; }
+  .play-bar button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  #play-enter { background: var(--teal); border-color: var(--teal); color: #0b0d12; animation: ready 1.6s ease-in-out infinite; }
+  @keyframes ready { 50% { box-shadow: 0 0 0 6px rgba(94,196,192,.25); } }
+  #play-frame { flex: 1; width: 100%; border: 0; background: var(--deep); }
+
   /* Those who ask their system for less motion get the page still: the
      splash's rises, pulses and climbing trace stop where they end. */
   @media (prefers-reduced-motion: reduce) {
@@ -263,7 +279,21 @@
   <div class="wait">
     <div class="bar sweep" id="bar"><span></span></div>
     <p class="status" id="status">Opening Cove…</p>
+    <button type="button" class="play-btn" id="play-btn">▶ Play game.ndexr.io while Cove opens</button>
   </div>
+</div>
+<!-- game.ndexr.io while Cove opens (operator, 2026-11-29: "the user can push a
+     button to go into game.ndexr.io ... and when cove is ready be notified").
+     Over the loading screen on ndexr's own hosts (the game lets *.ndexr.io
+     frame it); a new tab anywhere else. Cove keeps loading underneath, and
+     says when it is ready instead of taking the game away. -->
+<div id="play" hidden>
+  <div class="play-bar" role="status" aria-live="polite">
+    <span id="play-note">Cove is opening underneath - it says here when it is ready.</span>
+    <button type="button" id="play-enter" hidden>Enter Cove</button>
+    <button type="button" id="play-close">Back to the loading screen</button>
+  </div>
+  <iframe id="play-frame" title="game.ndexr.io" allow="fullscreen; autoplay; gamepad"></iframe>
 </div>
 <script>
   // What the splash says (operator, 2026-11-13: "this branding is old sauce
@@ -649,15 +679,66 @@
     return out;
   }
 
-  function finish() {
+  // game.ndexr.io while Cove opens: framed where the game allows it (it lets
+  // *.ndexr.io frame it), a new tab elsewhere. `playing` holds the splash
+  // until the person chooses to enter.
+  const GAME = "https://game.ndexr.io/";
+  const frameable = /(^|\.)ndexr\.io$/.test(location.hostname);
+  const play = document.getElementById("play"), playNote = document.getElementById("play-note");
+  const enterBtn = document.getElementById("play-enter");
+  let playing = false, ready = false, tabbed = false;
+  const coveTitle = document.title;
+  document.getElementById("play-btn").addEventListener("click", () => {
+    if (!frameable) {
+      tabbed = true;
+      window.open(GAME, "_blank", "noopener");
+      status.textContent = "game.ndexr.io opened in a new tab - this tab's title says when Cove is ready";
+      return;
+    }
+    playing = true;
+    const f = document.getElementById("play-frame");
+    if (!f.src) f.src = GAME;
+    play.hidden = false;
+    f.focus();
+    if (ready) announce();
+  });
+  document.getElementById("play-close").addEventListener("click", () => {
+    playing = false;
+    play.hidden = true;
+    if (ready) reveal();
+  });
+  enterBtn.addEventListener("click", () => {
+    playing = false;
+    play.remove();
+    document.title = coveTitle;
+    reveal();
+  });
+  function announce() {
+    playNote.textContent = "Cove is ready.";
+    enterBtn.hidden = false;
+    document.title = "● Cove is ready";
+  }
+
+  function reveal() {
     status.textContent = "welcome back";
     const s = document.getElementById("splash");
+    if (!s) return;
     // Two frames: let the app paint its first frame underneath first.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       s.classList.add("done");
       setTimeout(() => { clearInterval(window.__coveFeatures); s.remove(); }, 1300);
     }));
   }
+
+  // Cove is up: straight in, unless the game is open - then it says so and
+  // waits for "Enter Cove"; a game in another tab sees the tab's title change.
+  function finish() {
+    ready = true;
+    if (playing) return announce();
+    if (tabbed) document.title = "● Cove is ready";
+    reveal();
+  }
+  addEventListener("focus", () => { if (ready && !playing) document.title = coveTitle; });
 
   (async () => {
     let bytes = null;
