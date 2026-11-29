@@ -199,8 +199,11 @@ fn vision_color(r: Role) -> Option<Color32> {
     let h = match (vision(), r) {
         (Vision::Standard, _) => return None,
         (Vision::RedGreen, Role::Ok) => if light { 0x0072b2 } else { 0x56b4e9 },
-        (Vision::RedGreen, Role::Warn) => if light { 0x8a6d00 } else { 0xf0e442 },
-        (Vision::RedGreen, Role::Bad) => if light { 0xb34700 } else { 0xe66100 },
+        (Vision::RedGreen, Role::Warn) => if light { 0x996600 } else { 0xf0e442 },
+        // On white, vermillion and ochre read alike to a deuteranope (4 apart
+        // in CIELAB, measured 2026-11-29); deep wine keeps all three 45+
+        // apart for deuteranopes and protanopes, at 4.5:1 or more on white.
+        (Vision::RedGreen, Role::Bad) => if light { 0x6d1a36 } else { 0xe66100 },
         (Vision::BlueYellow, Role::Ok) => if light { 0x00796b } else { 0x4fd1c5 },
         (Vision::BlueYellow, Role::Warn) => if light { 0xa0457a } else { 0xcc79a7 },
         (Vision::BlueYellow, Role::Bad) => if light { 0xc0392b } else { 0xff6b5b },

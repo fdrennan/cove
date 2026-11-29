@@ -165,6 +165,8 @@ pub struct Pipeline {
     pick: Option<String>,
     only: Option<Stage>,
     find: String,
+    /// Every package as a square, asked for (else only what needs attention).
+    show_all: bool,
     submit_open: bool,
     sub_name: String,
     sub_version: String,
@@ -253,15 +255,11 @@ impl Pipeline {
                 });
                 return;
             }
-            stage_strip(ui, &set);
-            ui.add_space(12.0);
             let lang = set.language.clone();
             let builds: HashMap<String, Vec<PkgBuild>> = match cat {
                 Some(c) => f.rows.iter().map(|r| (r.name.to_lowercase(), c.builds_of(&r.name, &lang).into_iter().filter(|b| b.set.is_empty() || b.set == set.set).collect())).collect(),
                 None => HashMap::new(),
             };
-            let now_building = cat.map(|c| c.building_now(&lang, &set.set)).unwrap_or_default();
-            building_now(ui, &now_building);
             let subs = self.submissions(&set.set);
             let mut cells: Vec<(String, Stage)> = f.rows.iter().map(|r| (r.name.clone(), stage_of(r, builds.get(&r.name.to_lowercase()).map_or(&[][..], |v| v.as_slice())))).collect();
             for (n, _, _) in &subs {
@@ -269,9 +267,25 @@ impl Pipeline {
                     cells.push((n.clone(), Stage::Submitted));
                 }
             }
+            let mut counts: BTreeMap<Stage, usize> = BTreeMap::new();
+            for (_, st) in &cells {
+                *counts.entry(*st).or_default() += 1;
+            }
+            set_header(ui, &set, &counts, cells.len());
+            ui.add_space(14.0);
+            stage_track(ui, &set);
+            fixes(ui, &set);
+            ui.add_space(16.0);
+            let now_building = cat.map(|c| c.building_now(&lang, &set.set)).unwrap_or_default();
+            building_now(ui, &now_building);
+            section(ui, "Packages", &format!("{} in {}", cells.len(), set.set));
+            self.progress_bar(ui, &counts, cells.len());
+            ui.add_space(10.0);
+            self.attention(ui, &cells);
+            ui.add_space(10.0);
             self.submit_row(ui, ctx, backend, &set);
             ui.add_space(10.0);
-            self.map(ui, &cells);
+            self.map(ui, &cells, &counts);
             if let Some(p) = self.pick.clone() {
                 ui.add_space(12.0);
                 let row = f.rows.iter().find(|r| r.name.eq_ignore_ascii_case(&p)).cloned();
@@ -282,21 +296,118 @@ impl Pipeline {
         });
     }
 
+    /// The sets, grouped by language: each a button showing its version; the
+    /// one shown bold with a bar (theme::selected_bar), a "!" on one whose
+    /// stages are not all up to date - a mark, not only a border colour.
     fn set_row(&mut self, ui: &mut egui::Ui, f: &PackageFlow) {
+        let mut sets: Vec<&PfSet> = f.sets.iter().filter(|s| s.records > 0).collect();
+        sets.sort_by(|a, b| a.language.cmp(&b.language).then(b.set.cmp(&a.set)));
+        let mut langs: Vec<&str> = sets.iter().map(|s| s.language.as_str()).collect();
+        langs.dedup();
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Environment").size(13.0).strong().color(theme::text_strong()));
-            let mut sets: Vec<&PfSet> = f.sets.iter().filter(|s| s.records > 0).collect();
-            sets.sort_by(|a, b| a.language.cmp(&b.language).then(b.set.cmp(&a.set)));
-            for s in sets {
-                let worst = s.stages.iter().map(|st| state_rank(&st.state)).max().unwrap_or(0);
-                let on = s.set == self.set;
-                let text = RichText::new(&s.set).size(12.5).color(if on { theme::text_strong() } else { theme::text() });
-                let r = ui.add(egui::Button::selectable(on, text).min_size(egui::vec2(0.0, 26.0)).stroke(egui::Stroke::new(1.0, rank_color(worst))));
-                if r.on_hover_text(format!("{} records · {}", s.records, rank_word(worst))).clicked() && !on {
-                    self.set = s.set.clone();
-                    self.pick = None;
-                    self.only = None;
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (li, lang) in langs.iter().enumerate() {
+                if li > 0 {
+                    ui.add_space(10.0);
                 }
+                ui.label(RichText::new(*lang).font(theme::display(13.0)).color(theme::text_strong()));
+                for s in sets.iter().filter(|s| s.language == *lang) {
+                    let worst = s.stages.iter().map(|st| state_rank(&st.state)).max().unwrap_or(0);
+                    let on = s.set == self.set;
+                    let short = s.set.split_once('/').map_or(s.set.as_str(), |(_, v)| v);
+                    let word = if worst > 0 { format!("{short} !") } else { short.to_owned() };
+                    let t = if on { RichText::new(word).font(theme::display(13.0)).color(theme::text_strong()) } else { RichText::new(word).size(13.0).color(theme::text()) };
+                    let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 28.0)));
+                    if on {
+                        theme::selected_bar(ui.painter(), r.rect);
+                    }
+                    if r.on_hover_text(format!("{} · {} records · {}", s.set, s.records, rank_word(worst))).clicked() && !on {
+                        self.set = s.set.clone();
+                        self.pick = None;
+                        self.only = None;
+                        self.show_all = false;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Every package as one bar, a segment per stage in order, its count
+    /// written in it where it fits. A click on a segment shows only those.
+    fn progress_bar(&mut self, ui: &mut egui::Ui, counts: &BTreeMap<Stage, usize>, total: usize) {
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 8.0, theme::surface());
+        if total == 0 {
+            return;
+        }
+        let mut x = rect.left();
+        let order = [Stage::Here, Stage::Published, Stage::Built, Stage::Building, Stage::Failed, Stage::Planned, Stage::Submitted];
+        let hover = resp.hover_pos();
+        for st in order {
+            let n = counts.get(&st).copied().unwrap_or(0);
+            if n == 0 {
+                continue;
+            }
+            let w = (rect.width() * n as f32 / total as f32).max(3.0);
+            let seg = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2((x + w).min(rect.right()), rect.bottom()));
+            p.rect_filled(seg.shrink2(egui::vec2(1.0, 0.0)), 6.0, st.color());
+            let label = format!("{n} {}", st.word());
+            let ink = if theme::is_light() { Color32::WHITE } else { Color32::from_rgb(12, 14, 18) };
+            let g = p.layout_no_wrap(label.clone(), theme::display(13.0), ink);
+            if g.size().x + 16.0 < seg.width() {
+                p.galley(seg.center() - g.size() / 2.0, g, ink);
+            } else if n.to_string().len() as f32 * 9.0 + 8.0 < seg.width() {
+                let g = p.layout_no_wrap(n.to_string(), theme::display(13.0), ink);
+                p.galley(seg.center() - g.size() / 2.0, g, ink);
+            }
+            if hover.is_some_and(|h| seg.contains(h)) {
+                resp.clone().on_hover_text(format!("{label} - click to list them"));
+                if resp.clicked() {
+                    self.only = if self.only == Some(st) { None } else { Some(st) };
+                }
+            }
+            x += w;
+        }
+    }
+
+    /// What is not on this machine yet, by name, worst first: the packages a
+    /// person came to find. All there: one line that says so.
+    fn attention(&mut self, ui: &mut egui::Ui, cells: &[(String, Stage)]) {
+        let mut todo: Vec<&(String, Stage)> = cells.iter().filter(|(_, s)| *s != Stage::Here).collect();
+        todo.sort_by_key(|(n, s)| (match s {
+            Stage::Failed => 0,
+            Stage::Building => 1,
+            Stage::Submitted => 2,
+            Stage::Planned => 3,
+            Stage::Built => 4,
+            _ => 5,
+        }, n.to_lowercase()));
+        if todo.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("✓").size(18.0).color(theme::ok()));
+                ui.label(RichText::new(format!("All {} packages are on this machine.", cells.len())).size(14.0).color(theme::text_strong()));
+            });
+            return;
+        }
+        ui.label(RichText::new(format!("Not on this machine yet · {}", todo.len())).font(theme::display(14.0)).color(theme::text_strong()));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (n, st) in todo.iter().take(120) {
+                let on = self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(n));
+                let t = RichText::new(format!("      {n}")).size(13.0).color(theme::text_strong());
+                let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 26.0)));
+                paint_cell(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.rect.left() + 14.0, r.rect.center().y), egui::vec2(13.0, 13.0)), *st);
+                if on {
+                    theme::selected_bar(ui.painter(), r.rect);
+                }
+                if r.on_hover_text(st.word()).clicked() {
+                    self.pick = Some(n.clone());
+                }
+            }
+            if todo.len() > 120 {
+                ui.label(RichText::new(format!("and {} more - find them below", todo.len() - 120)).size(13.0).color(theme::text()));
             }
         });
     }
@@ -347,53 +458,79 @@ impl Pipeline {
         });
     }
 
-    /// Every package as a cell, coloured by its stage; a legend of counts
-    /// that filters; a search box. A click opens its journey.
-    fn map(&mut self, ui: &mut egui::Ui, cells: &[(String, Stage)]) {
-        let mut counts: BTreeMap<Stage, usize> = BTreeMap::new();
-        for (_, s) in cells {
-            *counts.entry(*s).or_default() += 1;
-        }
+    /// Every package as a cell (paint_cell), on demand: a filter, a search,
+    /// or "Show all". A click opens its journey.
+    fn map(&mut self, ui: &mut egui::Ui, cells: &[(String, Stage)], counts: &BTreeMap<Stage, usize>) {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             for st in Stage::ALL {
                 let n = counts.get(&st).copied().unwrap_or(0);
-                if n == 0 && st != Stage::Planned {
+                if n == 0 {
                     continue;
                 }
                 let on = self.only == Some(st);
                 let label = format!("      {n} {}", st.word());
                 let t = if on { RichText::new(label).font(theme::display(13.0)).color(theme::text_strong()) } else { RichText::new(label).size(13.0).color(theme::text()) };
-                let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 26.0)));
-                let cell = egui::Rect::from_center_size(egui::pos2(r.rect.left() + 15.0, r.rect.center().y), egui::vec2(14.0, 14.0));
-                paint_cell(ui.painter(), cell, st);
+                let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 28.0)));
+                paint_cell(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.rect.left() + 15.0, r.rect.center().y), egui::vec2(14.0, 14.0)), st);
                 if on {
                     theme::selected_bar(ui.painter(), r.rect);
                 }
-                if r.on_hover_text("show only these; again for all").clicked() {
+                if r.on_hover_text("list only these; again for all").clicked() {
                     self.only = if on { None } else { Some(st) };
                 }
             }
-            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find a package").desired_width(180.0));
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find a package").desired_width(200.0));
+            if self.only.is_none() && self.find.trim().is_empty() {
+                let w = if self.show_all { "Hide the squares" } else { "Show every package as a square" };
+                if ui.add(egui::Button::new(RichText::new(w).size(13.0)).min_size(egui::vec2(0.0, 28.0))).clicked() {
+                    self.show_all = !self.show_all;
+                }
+            }
         });
-        ui.add_space(6.0);
         let q = self.find.trim().to_lowercase();
+        if self.only.is_none() && q.is_empty() && !self.show_all {
+            return;
+        }
+        ui.add_space(8.0);
         let mut shown: Vec<&(String, Stage)> = cells.iter().filter(|(n, s)| self.only.is_none_or(|o| o == *s) && (q.is_empty() || n.to_lowercase().contains(&q))).collect();
         shown.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-        let size = if shown.len() > 400 { 14.0 } else { 18.0 };
-        let per = ((ui.available_width() + 3.0) / (size + 3.0)).floor().max(1.0) as usize;
+        if shown.is_empty() {
+            ui.label(RichText::new("No package matches.").size(13.0).color(theme::text()));
+            return;
+        }
+        // Few enough to read: their names, each with its cell.
+        if shown.len() <= 150 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for (n, st) in &shown {
+                    let on = self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(n));
+                    let r = ui.add(egui::Button::selectable(on, RichText::new(format!("      {n}")).size(13.0).color(theme::text_strong())).min_size(egui::vec2(0.0, 26.0)));
+                    paint_cell(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.rect.left() + 14.0, r.rect.center().y), egui::vec2(13.0, 13.0)), *st);
+                    if on {
+                        theme::selected_bar(ui.painter(), r.rect);
+                    }
+                    if r.on_hover_text(st.word()).clicked() {
+                        self.pick = Some(n.clone());
+                    }
+                }
+            });
+            return;
+        }
+        let size = 16.0;
+        let per = ((ui.available_width() + 4.0) / (size + 4.0)).floor().max(1.0) as usize;
         let rows = shown.len().div_ceil(per);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), rows as f32 * (size + 3.0)), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), rows as f32 * (size + 4.0)), egui::Sense::click());
         let p = ui.painter_at(rect);
         let hover = resp.hover_pos();
         let mut over: Option<usize> = None;
         for (i, (name, st)) in shown.iter().enumerate() {
-            let x = rect.left() + (i % per) as f32 * (size + 3.0);
-            let y = rect.top() + (i / per) as f32 * (size + 3.0);
+            let x = rect.left() + (i % per) as f32 * (size + 4.0);
+            let y = rect.top() + (i / per) as f32 * (size + 4.0);
             let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(size, size));
-            let picked = self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name));
             paint_cell(&p, r, *st);
-            if picked {
-                p.rect_stroke(r.expand(1.5), 3.0, egui::Stroke::new(2.0, theme::text_strong()), egui::StrokeKind::Outside);
+            if self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name)) {
+                p.rect_stroke(r.expand(2.0), 3.0, egui::Stroke::new(2.0, theme::text_strong()), egui::StrokeKind::Outside);
             }
             if hover.is_some_and(|h| r.contains(h)) {
                 over = Some(i);
@@ -405,9 +542,6 @@ impl Pipeline {
             if resp.clicked() {
                 self.pick = Some(n.clone());
             }
-        }
-        if shown.is_empty() {
-            ui.label(RichText::new("No package matches.").size(13.0).color(theme::text()));
         }
     }
 }
@@ -449,45 +583,113 @@ fn stage_title(key: &str) -> &str {
     }
 }
 
-/// The set's stages as tiles, left to right, ops-style: the number, where
-/// and when, and the fix when one is behind.
-fn stage_strip(ui: &mut egui::Ui, set: &PfSet) {
-    // Each arrow takes about 26 points with its spacing.
-    let n = set.stages.len().max(1) as f32;
-    let w = ((ui.available_width() - (n - 1.0) * 26.0) / n).max(150.0);
+/// A heading over a part of the page: a word, and what it holds.
+fn section(ui: &mut egui::Ui, title: &str, what: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).font(theme::display(17.0)).color(theme::text_strong()));
+        ui.label(RichText::new(what).size(13.5).color(theme::text()));
+    });
+    ui.add_space(6.0);
+}
+
+/// The set in one line: its name, large, and where its packages are.
+fn set_header(ui: &mut egui::Ui, set: &PfSet, counts: &BTreeMap<Stage, usize>, total: usize) {
+    let n = |s: Stage| counts.get(&s).copied().unwrap_or(0);
+    ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        for (i, st) in set.stages.iter().enumerate() {
-            if i > 0 {
-                ui.label(RichText::new("→").size(18.0).color(theme::text()));
+        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.label(RichText::new(&set.set).font(theme::display(24.0)).color(theme::text_strong()));
+        for (v, w) in [(total, "packages"), (n(Stage::Here), "on this machine"), (n(Stage::Here) + n(Stage::Published), "published"), (n(Stage::Failed), "failed"), (n(Stage::Building), "building")] {
+            if v == 0 && (w == "failed" || w == "building") {
+                continue;
             }
-            stage_tile(ui, st, w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.label(RichText::new(v.to_string()).font(theme::display(20.0)).color(theme::text_strong()));
+                ui.label(RichText::new(w).size(13.5).color(theme::text()));
+            });
         }
     });
 }
 
-fn stage_tile(ui: &mut egui::Ui, st: &PfStage, w: f32) {
-    let c = rank_color(state_rank(&st.state));
-    egui::Frame::new().fill(c.gamma_multiply(0.10)).stroke(egui::Stroke::new(1.5, c)).corner_radius(10).inner_margin(10).show(ui, |ui| {
-        ui.set_width(w - 24.0);
-        // Stacked: in the strip's wrapping row the tile's parts ran sideways.
-        ui.vertical(|ui| stage_body(ui, st, c));
-    });
-}
-
-fn stage_body(ui: &mut egui::Ui, st: &PfStage, c: Color32) {
-    {
-        ui.label(RichText::new(stage_title(&st.key)).size(13.0).strong().color(theme::text_strong()));
-        ui.label(RichText::new(&st.value).size(24.0).strong().color(c));
-        if !st.note.is_empty() {
-            ui.add(egui::Label::new(RichText::new(&st.note).size(12.5).color(theme::text())).wrap());
-        }
-        if !st.fix.is_empty() {
-            ui.add(egui::Label::new(RichText::new(&st.fix).monospace().size(12.0).color(theme::text_strong())).wrap());
-            if ui.small_button("copy").on_hover_text("copy the command that fixes it").clicked() {
-                ui.ctx().copy_text(st.fix.clone());
-            }
-        }
+/// The set's stages as one track, ops-style: a node per stage on a line,
+/// its title, its number large, and one line of where and when (the whole
+/// of it on hover). A node's state is its shape as well as its colour: ✓ up
+/// to date, ! behind, ✕ missing.
+fn stage_track(ui: &mut egui::Ui, set: &PfSet) {
+    let n = set.stages.len();
+    if n == 0 {
+        return;
     }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 120.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    let col = rect.width() / n as f32;
+    let y = rect.top() + 18.0;
+    let rad = 13.0;
+    for i in 0..n.saturating_sub(1) {
+        let x0 = rect.left() + col * (i as f32 + 0.5) + rad + 4.0;
+        let x1 = rect.left() + col * (i as f32 + 1.5) - rad - 4.0;
+        p.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], egui::Stroke::new(3.0, theme::moss()));
+    }
+    let ink = if theme::is_light() { Color32::WHITE } else { Color32::from_rgb(12, 14, 18) };
+    for (i, st) in set.stages.iter().enumerate() {
+        let cx = rect.left() + col * (i as f32 + 0.5);
+        let rank = state_rank(&st.state);
+        let c = rank_color(rank);
+        let center = egui::pos2(cx, y);
+        p.circle_filled(center, rad, c);
+        let k = 5.0;
+        match rank {
+            0 => {
+                p.line_segment([center + egui::vec2(-k, 0.0), center + egui::vec2(-1.5, k - 1.0)], egui::Stroke::new(2.5, ink));
+                p.line_segment([center + egui::vec2(-1.5, k - 1.0), center + egui::vec2(k + 1.0, -k + 0.5)], egui::Stroke::new(2.5, ink));
+            }
+            1 => {
+                p.line_segment([center + egui::vec2(0.0, -k - 1.0), center + egui::vec2(0.0, 2.0)], egui::Stroke::new(2.5, ink));
+                p.circle_filled(center + egui::vec2(0.0, k), 1.6, ink);
+            }
+            _ => {
+                p.line_segment([center + egui::vec2(-k, -k), center + egui::vec2(k, k)], egui::Stroke::new(2.5, ink));
+                p.line_segment([center + egui::vec2(-k, k), center + egui::vec2(k, -k)], egui::Stroke::new(2.5, ink));
+            }
+        }
+        let room = col - 16.0;
+        let centered = |text: &str, font: egui::FontId, color: Color32, top: f32| {
+            let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat { font_id: font, color, ..Default::default() });
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let g = p.layout_job(job);
+            p.galley(egui::pos2(cx - g.size().x / 2.0, top), g, color);
+        };
+        centered(stage_title(&st.key), theme::display(13.5), theme::text_strong(), y + rad + 8.0);
+        centered(&st.value, theme::display(26.0), c, y + rad + 28.0);
+        centered(&st.note, egui::FontId::proportional(12.5), theme::text(), y + rad + 64.0);
+        let cell = egui::Rect::from_center_size(egui::pos2(cx, rect.center().y), egui::vec2(col, rect.height()));
+        let tip = if st.fix.is_empty() { format!("{}: {}\n{}", stage_title(&st.key), st.value, st.note) } else { format!("{}: {}\n{}\nfix: {}", stage_title(&st.key), st.value, st.note, st.fix) };
+        ui.interact(cell, ui.id().with(("stage", i)), egui::Sense::hover()).on_hover_text(tip);
+    }
+}
+
+/// The stages that are behind, each with the command that brings it up to
+/// date, in full and copyable - not squeezed into the track.
+fn fixes(ui: &mut egui::Ui, set: &PfSet) {
+    let todo: Vec<&PfStage> = set.stages.iter().filter(|s| !s.fix.is_empty()).collect();
+    if todo.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    egui::Frame::new().fill(theme::amber().gamma_multiply(0.10)).stroke(egui::Stroke::new(1.0, theme::amber())).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for st in todo {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("!").font(theme::display(15.0)).color(theme::amber()));
+                ui.label(RichText::new(format!("{} is behind:", stage_title(&st.key))).size(13.5).color(theme::text_strong()));
+                ui.label(RichText::new(&st.fix).monospace().size(13.0).color(theme::text_strong()));
+                if ui.small_button("copy").on_hover_text("copy the command").clicked() {
+                    ui.ctx().copy_text(st.fix.clone());
+                }
+            });
+        }
+    });
 }
 
 fn building_now(ui: &mut egui::Ui, now: &[(String, PkgBuild)]) {
@@ -521,9 +723,10 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
             ui.label(RichText::new(format!("in {}", set.set)).size(14.0).color(theme::text()));
         });
         ui.add_space(8.0);
-        let w = ((ui.available_width() - 4.0 * 30.0) / 5.0).max(170.0);
         let reached = |s: Stage| stage >= s && stage != Stage::Failed || (stage == Stage::Failed && s <= Stage::Planned);
-        ui.horizontal_wrapped(|ui| {
+        // Five equal columns, numbered in order: nothing wraps sideways.
+        let mut nodes: Vec<(&str, Vec<String>, bool, Color32)> = Vec::new();
+        {
             // 1. Asked for.
             let mut lines = Vec::new();
             if let Some((v, r)) = sub {
@@ -540,8 +743,7 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
                 }
                 None => lines.push("not in the manifest yet: the team adds it, then it builds".into()),
             }
-            node(ui, w, "Asked for", lines, row.is_some() || sub.is_some(), Stage::Planned.color());
-            arrow(ui);
+            nodes.push(("Asked for", lines, row.is_some() || sub.is_some(), Stage::Planned.color()));
             // 2. Built.
             let mut lines = Vec::new();
             let mut seen_arch = std::collections::BTreeSet::new();
@@ -561,8 +763,7 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
                 lines.push(if set.built.host.is_empty() { "no build recorded for it".into() } else { format!("with the set on {} · {}", set.built.host, set.built.at) });
             }
             let built_color = if stage == Stage::Failed { Stage::Failed.color() } else if stage == Stage::Building { Stage::Building.color() } else { Stage::Built.color() };
-            node(ui, w, "Built", lines, reached(Stage::Building) || stage == Stage::Failed, built_color);
-            arrow(ui);
+            nodes.push(("Built", lines, reached(Stage::Building) || stage == Stage::Failed, built_color));
             // 3. Published.
             let mut lines = Vec::new();
             if let Some(r) = row.filter(|r| !r.published.is_empty()) {
@@ -579,8 +780,7 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
             } else {
                 lines.push("not in the public repo yet".into());
             }
-            node(ui, w, "Published", lines, reached(Stage::Published), Stage::Published.color());
-            arrow(ui);
+            nodes.push(("Published", lines, reached(Stage::Published), Stage::Published.color()));
             // 4. On this machine.
             let mut lines = Vec::new();
             match row.filter(|r| !r.local.is_empty()) {
@@ -593,15 +793,19 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
                 }
                 None => lines.push(if row.is_some_and(|r| !r.published.is_empty()) { format!("not installed here: ndexr pkgs sync {}", set.set) } else { "not installed here".into() }),
             }
-            node(ui, w, "On this machine", lines, reached(Stage::Here), Stage::Here.color());
-            arrow(ui);
+            nodes.push(("On this machine", lines, reached(Stage::Here), Stage::Here.color()));
             // 5. Loaded.
             let lines = vec![
                 format!("ml {}", set.module),
                 if set.module_on_stack { "the module is on CVMFS".into() } else { "the module is not on this machine's CVMFS".into() },
                 set.load.clone(),
             ];
-            node(ui, w, "Loaded by", lines, reached(Stage::Here) && set.module_on_stack, theme::ok());
+            nodes.push(("Loaded by", lines, reached(Stage::Here) && set.module_on_stack, theme::ok()));
+        }
+        ui.columns(nodes.len(), |cols| {
+            for (i, (title, lines, reached, c)) in nodes.into_iter().enumerate() {
+                node(&mut cols[i], i + 1, title, lines, reached, c);
+            }
         });
         if let Some(t) = f.trace.as_ref().filter(|t| t.name.eq_ignore_ascii_case(name)) {
             ui.add_space(8.0);
@@ -623,28 +827,22 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
     });
 }
 
-fn arrow(ui: &mut egui::Ui) {
-    ui.label(RichText::new("→").size(20.0).color(theme::text()));
-}
-
-fn node(ui: &mut egui::Ui, w: f32, title: &str, lines: Vec<String>, reached: bool, c: Color32) {
+/// One stage of a package's journey, in its column: its number and title,
+/// ● reached or ○ not (a shape, not only a colour), and its lines.
+fn node(ui: &mut egui::Ui, n: usize, title: &str, lines: Vec<String>, reached: bool, c: Color32) {
     let c = if reached { c } else { Color32::from_rgb(120, 128, 140) };
-    egui::Frame::new().fill(c.gamma_multiply(if reached { 0.12 } else { 0.05 })).stroke(egui::Stroke::new(if reached { 2.0 } else { 1.0 }, c)).corner_radius(10).inner_margin(10).show(ui, |ui| {
-        ui.set_width(w - 24.0);
-        ui.vertical(|ui| node_body(ui, title, &lines, reached, c));
-    });
-}
-
-fn node_body(ui: &mut egui::Ui, title: &str, lines: &[String], reached: bool, c: Color32) {
-    {
+    egui::Frame::new().fill(c.gamma_multiply(if reached { 0.12 } else { 0.04 })).stroke(egui::Stroke::new(if reached { 2.0 } else { 1.0 }, c)).corner_radius(10).inner_margin(10).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(150.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(if reached { "●" } else { "○" }).size(14.0).color(c));
-            ui.label(RichText::new(title).size(14.0).strong().color(theme::text_strong()));
+            ui.label(RichText::new(if reached { "●" } else { "○" }).size(15.0).color(c));
+            ui.label(RichText::new(format!("{n} · {title}")).font(theme::display(14.0)).color(theme::text_strong()));
         });
+        ui.add_space(4.0);
         for l in lines.iter().filter(|l| !l.is_empty()) {
             ui.add(egui::Label::new(RichText::new(l).size(12.5).color(theme::text())).wrap());
         }
-    }
+    });
 }
 
 #[cfg(test)]

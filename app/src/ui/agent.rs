@@ -308,7 +308,8 @@ pub struct Carry {
 fn decision_in(events: &[AgentEvent]) -> Option<(String, Vec<String>)> {
     let text: String = events.iter().filter(|e| e.kind == "text").map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n");
     let line = text.lines().rev().map(|l| l.trim().trim_start_matches(['*', '#', '>', ' ']).trim()).find(|l| l.starts_with("DECISION:") || l.starts_with("DECISION NEEDED:"))?;
-    let rest = line.split_once(':').map_or("", |(_, r)| r).trim();
+    // `**DECISION:** …` leaves the bold's close on the question.
+    let rest = line.split_once(':').map_or("", |(_, r)| r).trim().trim_start_matches(['*', '_']).trim();
     let mut options = Vec::new();
     let mut question = String::new();
     let mut s = rest;
