@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T05:49Z · Sites looks cleaner: one bar with the search, Focus and Grid and a View menu for tiles across, zoom and height; each site a rounded card with its framework, a running or stopped label, Site · Agent · Logs as tabs and an Open button, and the selected site outlined and underlined
 - 2026-11-29T05:31Z · Switching project tabs keeps each one's agent thread and site as they were: no "loading the thread…" and no reload of the site, for up to 16 sites
 - 2026-11-29T05:31Z · Asks typed while the agent works wait in a queue over the message box - one line each, moved up or down or dropped - and start one at a time; Ctrl+Enter still runs one at once
 - 2026-11-29T05:31Z · A reply that needs your decision shows it first: the question in a card with a button per option, and the report folded under it

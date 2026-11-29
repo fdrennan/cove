@@ -392,24 +392,36 @@ impl Pipeline {
         }
         ui.label(RichText::new(format!("Not on this machine yet · {}", todo.len())).font(theme::display(14.0)).color(theme::text_strong()));
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            for (n, st) in todo.iter().take(120) {
-                let on = self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(n));
-                let t = RichText::new(format!("      {n}")).size(13.0).color(theme::text_strong());
-                let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 26.0)));
-                paint_cell(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.rect.left() + 14.0, r.rect.center().y), egui::vec2(13.0, 13.0)), *st);
-                if on {
-                    theme::selected_bar(ui.painter(), r.rect);
+        // A line per stage, its name written out (not only the cell's shape
+        // and colour), then its packages.
+        let mut shown = 0;
+        let mut i = 0;
+        while i < todo.len() && shown < 120 {
+            let st = todo[i].1;
+            let group: Vec<&&(String, Stage)> = todo[i..].iter().take_while(|(_, s)| *s == st).collect();
+            i += group.len();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                let (cell, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                paint_cell(ui.painter(), cell, st);
+                ui.label(RichText::new(format!("{} · {}", st.word(), group.len())).font(theme::display(13.5)).color(theme::text_strong()));
+                for (n, _) in group.iter().take(120 - shown) {
+                    let on = self.pick.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(n));
+                    let t = if on { RichText::new(n).font(theme::display(13.0)).color(theme::text_strong()) } else { RichText::new(n).size(13.0).color(theme::text_strong()) };
+                    let r = ui.add(egui::Button::selectable(on, t).min_size(egui::vec2(0.0, 26.0)));
+                    if on {
+                        theme::selected_bar(ui.painter(), r.rect);
+                    }
+                    if r.on_hover_text(format!("{n} · {} - its journey", st.word())).clicked() {
+                        self.pick = Some(n.clone());
+                    }
                 }
-                if r.on_hover_text(st.word()).clicked() {
-                    self.pick = Some(n.clone());
-                }
-            }
-            if todo.len() > 120 {
-                ui.label(RichText::new(format!("and {} more - find them below", todo.len() - 120)).size(13.0).color(theme::text()));
-            }
-        });
+            });
+            shown += group.len();
+        }
+        if todo.len() > 120 {
+            ui.label(RichText::new(format!("and {} more - list a stage below to see them all", todo.len() - 120)).size(13.0).color(theme::text()));
+        }
     }
 
     fn submit_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, set: &PfSet) {
@@ -660,7 +672,12 @@ fn stage_track(ui: &mut egui::Ui, set: &PfSet) {
             let g = p.layout_job(job);
             p.galley(egui::pos2(cx - g.size().x / 2.0, top), g, color);
         };
-        centered(stage_title(&st.key), theme::display(13.5), theme::text_strong(), y + rad + 8.0);
+        let state = match rank {
+            0 => "ok",
+            1 => "behind",
+            _ => "missing",
+        };
+        centered(&format!("{} · {state}", stage_title(&st.key)), theme::display(13.5), theme::text_strong(), y + rad + 8.0);
         centered(&st.value, theme::display(26.0), c, y + rad + 28.0);
         centered(&st.note, egui::FontId::proportional(12.5), theme::text(), y + rad + 64.0);
         let cell = egui::Rect::from_center_size(egui::pos2(cx, rect.center().y), egui::vec2(col, rect.height()));
@@ -743,7 +760,8 @@ fn journey(ui: &mut egui::Ui, f: &PackageFlow, set: &PfSet, name: &str, row: Opt
                 }
                 None => lines.push("not in the manifest yet: the team adds it, then it builds".into()),
             }
-            nodes.push(("Asked for", lines, row.is_some() || sub.is_some(), Stage::Planned.color()));
+            // Planned's grey reads as "not reached" on every other node.
+            nodes.push(("Asked for", lines, row.is_some() || sub.is_some(), Stage::Submitted.color()));
             // 2. Built.
             let mut lines = Vec::new();
             let mut seen_arch = std::collections::BTreeSet::new();
