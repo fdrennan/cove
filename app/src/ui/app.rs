@@ -216,6 +216,11 @@ struct Saved {
     /// Sites with live refresh off (ide.rs `live_off`).
     #[serde(default)]
     live_off: std::collections::BTreeSet<String>,
+    /// What was typed in each console (ide.rs `lang_hist`), its last
+    /// HISTORY_KEPT lines each: ↑ and Ctrl+↑ reach them after a restart, as
+    /// an IDE's History does (2026-11-29; before, a reload forgot them all).
+    #[serde(default)]
+    console_history: [Vec<String>; 5],
     /// Open on the project last opened instead of home, the person's own
     /// <username>.ndexr.io (operator, 2026-11-26: home "is where we go each
     /// time we start back up OR in settings user can choose to go to last
@@ -547,6 +552,7 @@ impl App {
                 ide.recent_hosts = saved.recent_domains.clone();
                 ide.tabs = saved.tabs.clone();
                 ide.live_off = saved.live_off.clone();
+                ide.lang_hist = saved.console_history.clone();
                 ide.listen_secs = match (saved.listen_secs, saved.listen_minutes) {
                     (0, 0) => 60,
                     (0, m) => crate::ui::agent::voice::piece(m as u32 * 60),
@@ -1459,7 +1465,10 @@ impl App {
     /// searchable panel"): Show me how, the request, the pages, updates and
     /// About - beside the work, not over it. F1 or ? opens it.
     fn help_panel(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
-        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+        // F1 in the editor or a console is help on the word there (ide.rs
+        // help_code); this panel is drawn first, so it leaves the key alone
+        // while something is focused. Anywhere else, F1 is this panel.
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) && ctx.memory(|m| m.focused().is_none()) {
             self.help_open = !self.help_open;
         }
         if !self.help_open {
@@ -3129,7 +3138,7 @@ fn pimped(ui: &mut egui::Ui) {
     let locks: [(&str, &str); 9] = [
         ("Workspace", "R starts with --no-restore --no-save: .RData is never loaded, never written, and nobody is asked. A session never starts from, or leaves behind, hidden state."),
         ("History", "Commands live in this window only (History, ↑ / ↓). Nothing is written to .Rhistory or ~/.python_history."),
-        ("Packages", "CRAN over https only, pinned to the module's dated snapshot — or packagemanager.posit.co/cran/latest when the R sets none."),
+        ("Packages", "Over https only: the module's repos, which put repo.ndexr.io's prebuilt packages first and CRAN after them — or CRAN alone when the R sets none."),
         ("Interpreters", "From the stack's Lmod modules (env/, R/, Python/) — the same builds as RStudio-Server, code-server and the cells. The console reports its module."),
         ("Off-site", "No Posit Assistant, no Copilot, no Publish or RPubs, no update or crash pings."),
         ("Plots", "Drawn to files and shown in Plots: R through its display list (base, lattice, ggplot2), Python through matplotlib's Agg."),
@@ -3914,7 +3923,7 @@ impl App {
 
     /// Go's Recap, in the top line beside Cove (operator, 2026-10-27: "move
     /// the recap button ... into the top line next to cove - always have 4h or
-    /// day, remove play the briefing (automatic w time) and the counts").
+    /// day [and, 2026-11-28, 7 days], remove play the briefing (automatic w time) and the counts").
     /// Pressing a window is the ask: the briefing - what changed and why,
     /// written and voiced on the server (brief.rs) - plays the moment it is
     /// ready, with no text to read. Pressed again while it plays, it stops.
@@ -3929,7 +3938,10 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
         let mut ask = None;
-        for (m, w) in [(240, "4 h"), (1440, "day")] {
+        // Up to a week (operator, 2026-11-28: "cove recap should be able to
+        // go up to 7 days"); brief.rs spreads a long window's material over
+        // its whole span.
+        for (m, w) in [(240, "4 h"), (1440, "day"), (10080, "7 days")] {
             let mine = self.go_recap_mins == m;
             let text = match (&brief, mine) {
                 _ if mine && playing => format!("■ {}", crate::ui::agent::voice::play::clock()),
@@ -4963,6 +4975,7 @@ impl eframe::App for App {
         self.saved.tabs = self.ide.tabs.clone();
         self.saved.tour = self.walk.prefs.clone();
         self.saved.live_off = self.ide.live_off.clone();
+        self.saved.console_history = self.ide.lang_hist.clone().map(|h| h[h.len().saturating_sub(crate::ui::ide::HISTORY_KEPT)..].to_vec());
         self.saved.listen_secs = self.ide.listen_secs;
         self.saved.listen_minutes = (self.ide.listen_secs / 60).max(1) as u8;
         self.saved.speak = crate::ui::agent::voice::speak::on();

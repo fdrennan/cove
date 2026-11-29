@@ -480,6 +480,32 @@ struct FindBar {
     focus: bool,
 }
 
+/// How many lines of each console's history are kept across restarts.
+pub const HISTORY_KEPT: usize = 500;
+
+/// Ctrl+↑'s history list: the console it is for, the filter, and focus.
+struct HistSearch {
+    chan: Channel,
+    query: String,
+    focus: bool,
+}
+
+/// The commands of `hist` that contain `query` (any case), newest first and
+/// each once - what Ctrl+↑ lists.
+fn history_matches<'a>(hist: &'a [String], query: &str) -> Vec<&'a str> {
+    let q = query.trim().to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    hist.iter().rev().map(String::as_str).filter(|h| q.is_empty() || h.to_lowercase().contains(&q)).filter(|h| seen.insert(*h)).take(300).collect()
+}
+
+/// Go to symbol: what is typed to filter the open file's outline, and
+/// whether its box still wants focus.
+#[derive(Default)]
+struct SymbolPicker {
+    query: String,
+    focus: bool,
+}
+
 /// Find in files (Ctrl/Cmd+Shift+F): every matching line under the open
 /// domain, each a click from its file at that line.
 #[derive(Default)]
@@ -868,6 +894,90 @@ fn bracket_depth(line: &str) -> i32 {
 }
 
 /// Take a key press out of this frame's events before a widget sees it.
+/// How the data viewer orders two cells of a column: as numbers when both
+/// read as numbers (R prints 1e+05, 3.5, -2), else as text without case;
+/// missing values (NA, nan, None, empty) last either way.
+fn table_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let missing = |v: &str| matches!(v.trim(), "" | "NA" | "NaN" | "nan" | "None" | "<NA>");
+    match (missing(a), missing(b)) {
+        (true, true) => return std::cmp::Ordering::Equal,
+        (true, false) => return std::cmp::Ordering::Greater,
+        (false, true) => return std::cmp::Ordering::Less,
+        _ => {}
+    }
+    let num = |v: &str| v.trim().replace(',', "").parse::<f64>().ok();
+    match (num(a), num(b)) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => a.to_lowercase().cmp(&b.to_lowercase()),
+    }
+}
+
+/// A `# %%` cell marker (Positron, PyCharm and VS Code's percent format;
+/// `#%%` and `# %% title` too), in a Python or R script.
+fn is_cell_marker(line: &str) -> bool {
+    let t = line.trim_start();
+    t.strip_prefix('#').is_some_and(|r| r.trim_start().starts_with("%%"))
+}
+
+/// The cell holding 0-based line `line` of a script with `# %%` markers: its
+/// code (the lines after its marker, up to the next one), the 1-based line
+/// that code starts on, and the 1-based line of the next cell's first line of
+/// code (where the cursor goes after running it), if there is one. None when
+/// the script has no markers.
+fn cell_at(text: &str, line: usize) -> Option<(String, usize, Option<usize>)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if !lines.iter().any(|l| is_cell_marker(l)) {
+        return None;
+    }
+    let line = line.min(lines.len().saturating_sub(1));
+    let start = (0..=line).rev().find(|&i| is_cell_marker(lines[i])).map_or(0, |i| i + 1);
+    let end = (line + 1..lines.len()).find(|&i| is_cell_marker(lines[i])).unwrap_or(lines.len());
+    // Past a marker on the cursor's own line: that marker's cell.
+    let (start, end) = if is_cell_marker(lines[line]) {
+        (line + 1, (line + 1..lines.len()).find(|&i| is_cell_marker(lines[i])).unwrap_or(lines.len()))
+    } else {
+        (start, end)
+    };
+    let code = lines[start.min(end)..end].join("\n");
+    let next = (end < lines.len()).then(|| (end + 1..lines.len()).find(|&i| !lines[i].trim().is_empty() && !is_cell_marker(lines[i])).unwrap_or(end) + 1);
+    Some((code, start + 1, next))
+}
+
+/// The name under (or just before) character `at` of `text`, for F1's help:
+/// letters, digits, `_` and `.` (R's names have dots, Python's attributes),
+/// and `pkg::name`. None on blank space, a number or an operator.
+fn symbol_at(text: &str, at: usize) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':';
+    let at = at.min(chars.len());
+    let mut a = at;
+    while a > 0 && part(chars[a - 1]) {
+        a -= 1;
+    }
+    let mut b = at;
+    while b < chars.len() && part(chars[b]) {
+        b += 1;
+    }
+    let w: String = chars[a..b].iter().collect();
+    let w = w.trim_matches(|c| c == '.' || c == ':');
+    // `a:b` is a range, not a name: only `::` (and R's `:::`) joins one.
+    let w = if w.contains(':') && !w.contains("::") { w.rsplit(':').next().unwrap_or(w) } else { w };
+    (!w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit())).then(|| w.to_owned())
+}
+
+/// What a console runs for help on `word` (F1): R's page in the Viewer
+/// (kernel.rs help_page), Python's help() in the console. The shell has none.
+fn help_code(lang: Lang, word: &str) -> Option<String> {
+    match lang {
+        Lang::R => Some(match word.split_once("::") {
+            Some((pkg, name)) => format!("help(\"{}\", package = \"{pkg}\")", name.trim_start_matches(':')),
+            None => format!("help(\"{word}\")"),
+        }),
+        Lang::Python => Some(format!("help({word})")),
+        _ => None,
+    }
+}
+
 fn take_key(ui: &egui::Ui, key: Key, want: impl Fn(egui::Modifiers) -> bool) -> bool {
     ui.input_mut(|i| {
         let mut hit = false;
@@ -934,6 +1044,8 @@ pub struct Doc {
     /// An image, PDF, video or sound: shown in place, never as text.
     pub preview: bool,
     filter: String,
+    /// A data viewer tab's sort: column and descending (a header's click).
+    sort: Option<(usize, bool)>,
     id: egui::Id,
     /// The file as it is on disk now, when it changed there while this tab
     /// had edits not saved: the strip over the editor asks which to keep.
@@ -1385,7 +1497,10 @@ pub struct Ide {
     console_mic: crate::ui::agent::voice::Mic,
     /// What was sent on each channel (`Channel::slot`), for ↑ in the input,
     /// and where ↑ has got to.
-    lang_hist: [Vec<String>; 5],
+    pub(crate) lang_hist: [Vec<String>; 5],
+    /// Ctrl+↑ in a console: earlier commands of that channel, filtered by
+    /// what is typed (RStudio's console history popup).
+    hist_search: Option<HistSearch>,
     lang_hist_at: Option<usize>,
     /// Tab completion, while asked and while its list is up.
     completing: Completing,
@@ -1464,6 +1579,12 @@ pub struct Ide {
     first_site_for: Option<String>,
     find: FindBar,
     grep: FindInFiles,
+    /// Go to symbol (Ctrl+.) and the editor's Outline: the open file's
+    /// outline, filtered by what is typed.
+    symbols: Option<SymbolPicker>,
+    /// Go to definition (F12): the name asked for and the project search
+    /// for where it is defined.
+    def_search: Slot<(String, Result<api::GrepView, String>)>,
     launch: Option<Launch>,
     /// A new domain waiting for what it starts as (kind_chooser, starters.rs).
     choosing: Option<Choosing>,
@@ -1911,6 +2032,7 @@ impl Ide {
             recent_open: true,
             recent_wide: Default::default(),
             lang_hist: Default::default(),
+            hist_search: None,
             lang_hist_at: None,
             swipe: 0.0,
             swiped_at: f64::NEG_INFINITY,
@@ -1950,6 +2072,8 @@ impl Ide {
             first_site_for: None,
             find: FindBar::default(),
             grep: FindInFiles::default(),
+            symbols: None,
+            def_search: Default::default(),
             launch: None,
             choosing: None,
             naming: None,
@@ -2106,6 +2230,7 @@ impl Ide {
             table: None,
             preview: false,
             filter: String::new(),
+            sort: None,
             id: egui::Id::new(("doc", self.serial)),
             disk: None,
         });
@@ -2459,6 +2584,9 @@ impl Ide {
             self.grep.focus = true;
         }
         self.find_in_files(ctx);
+        self.symbol_picker(ctx);
+        self.history_picker(ctx);
+        self.take_definition(ctx);
         // A domain named in a reply and clicked (md.rs): step into it. The
         // links are the person's own domains, kept current from the list -
         // asked for at start (once) so a fresh session has them too.
@@ -2867,6 +2995,31 @@ impl Ide {
 
     /// Code › Run Selected Line(s) (`all` = false) or Source File (true). In a
     /// document `all` runs the chunk at the cursor, in its own language.
+    /// The `# %%` cell at the cursor, run in its file's console, the cursor
+    /// then at the next cell's first line (cell_at).
+    fn run_cell(&mut self, ctx: &egui::Context) {
+        let doc = &self.docs[self.cur];
+        let Some(lang) = doc.lang else { return };
+        let at = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|st| st.cursor.char_range()).map_or(0, |r| usize::from(r.primary.index));
+        let Some((code, first, next)) = cell_at(&doc.text, line_of(&doc.text, at)) else { return };
+        let path = doc.path.clone();
+        let saved = !doc.untitled();
+        if let Some(n) = next {
+            self.goto = Some((path.clone(), n));
+        }
+        if code.trim().is_empty() {
+            return;
+        }
+        let at = saved.then_some(path).filter(|_| lang == Lang::R).map(|p| (p, first));
+        if self.consoles[ix(lang.session())].view.lock().unwrap().busy {
+            self.interrupt(lang.session(), ctx);
+            self.after_stop = Some((ctx.input(|i| i.time), lang, code, at, false));
+            return;
+        }
+        self.run_at = at;
+        self.send(lang, code, ctx);
+    }
+
     pub fn run_current(&mut self, ctx: &egui::Context, all: bool) {
         let Some(doc) = self.docs.get(self.cur) else { return };
         if doc.table.is_some() {
@@ -2997,6 +3150,153 @@ impl Ide {
     /// Find in files: a window over the IDE - the query, case and regex, and
     /// every matching line under the open domain (or the Files folder), as
     /// path:line text; a click opens the file at that line.
+/// Go to symbol (Ctrl+.) and the editor's Outline: the open file's
+    /// functions, classes, sections and headings (project/find.rs outline),
+    /// filtered as you type; Enter or a click goes to it. RStudio's function
+    /// jumper and document outline, PyCharm's Structure (2026-11-29).
+    fn symbol_picker(&mut self, ctx: &egui::Context) {
+        let Some(picker) = self.symbols.as_mut() else { return };
+        let Some(doc) = self.docs.get(self.cur) else {
+            self.symbols = None;
+            return;
+        };
+        let all = crate::project::find::outline(&doc.path, &doc.text);
+        let q = picker.query.trim().to_lowercase();
+        let shown: Vec<&crate::project::find::Symbol> = all.iter().filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q)).collect();
+        let mut open = true;
+        let mut go: Option<usize> = None;
+        let name = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_owned();
+        egui::Window::new(format!("Outline · {name}")).id(egui::Id::new("go-to-symbol")).open(&mut open).default_size([420.0, 460.0]).resizable(true).collapsible(false).show(ctx, |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut picker.query).hint_text("go to a function, class or section").desired_width(f32::INFINITY));
+            if picker.focus {
+                r.request_focus();
+                picker.focus = false;
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                go = shown.first().map(|s| s.line);
+            }
+            ui.add_space(4.0);
+            if all.is_empty() {
+                ui.label(RichText::new("No functions, classes or sections in this file.").size(13.0).color(theme::text()));
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for s in &shown {
+                    let row = format!("{}{}", "    ".repeat(s.depth.min(6)), s.name);
+                    let resp = ui.horizontal(|ui| {
+                        let r = ui.add(egui::Label::new(RichText::new(row).monospace().size(12.5).color(if s.kind == "section" { theme::primary() } else { theme::text_strong() })).truncate().sense(egui::Sense::click()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{} · {}", s.kind, s.line)).size(11.5).color(theme::text()));
+                        });
+                        r
+                    });
+                    if resp.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        go = Some(s.line);
+                    }
+                }
+            });
+        });
+        if let Some(line) = go {
+            self.goto = Some((self.docs[self.cur].path.clone(), line));
+            open = false;
+        }
+        if !open {
+            self.symbols = None;
+        }
+    }
+
+    /// Ctrl+↑'s list: a console's earlier commands, filtered as you type;
+    /// a click or Enter puts one in the input, to run or change.
+    fn history_picker(&mut self, ctx: &egui::Context) {
+        let Some(hs) = self.hist_search.as_mut() else { return };
+        let hist = &self.lang_hist[hs.chan.slot()];
+        let shown = history_matches(hist, &hs.query);
+        let mut open = true;
+        let mut pick: Option<String> = None;
+        egui::Window::new(format!("History · {}", hs.chan.word())).id(egui::Id::new("console-history")).open(&mut open).default_size([560.0, 420.0]).resizable(true).collapsible(false).show(ctx, |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut hs.query).hint_text("find a command you ran").desired_width(f32::INFINITY));
+            if hs.focus {
+                r.request_focus();
+                hs.focus = false;
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                pick = shown.first().map(|s| (*s).to_owned());
+            }
+            ui.add_space(4.0);
+            if shown.is_empty() {
+                ui.label(RichText::new(if hist.is_empty() { "Nothing run in this console yet." } else { "No command matches." }).size(13.0).color(theme::text()));
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for h in &shown {
+                    let one = h.lines().next().unwrap_or("");
+                    let more = h.lines().count() > 1;
+                    let r = ui.add(egui::Label::new(RichText::new(if more { format!("{one} …") } else { one.to_owned() }).monospace().size(12.5).color(theme::text_strong())).truncate().sense(egui::Sense::click()));
+                    if r.on_hover_text(*h).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        pick = Some((*h).to_owned());
+                    }
+                }
+            });
+        });
+        let chan = hs.chan;
+        if let Some(cmd) = pick {
+            if let Channel::Code(l) = chan {
+                self.consoles[ix(l.session())].input = cmd;
+            } else {
+                self.consoles[ix(Lang::R)].input = cmd;
+            }
+            open = false;
+        }
+        if !open {
+            self.hist_search = None;
+        }
+    }
+
+    /// Go to definition (F12, as PyCharm and Positron have it): where `word`
+    /// is defined - in the open file first, at once, else anywhere in the
+    /// project, any language (project/find.rs definition_pattern). One place
+    /// opens it; several fill Find in files to pick from.
+    fn go_definition(&mut self, word: &str, ctx: &egui::Context) {
+        let doc = &self.docs[self.cur];
+        let m = match crate::project::find::Matcher::new(&crate::project::find::definition_pattern(word), true, true) {
+            Ok(m) => m,
+            Err(e) => return Ide::fail(&self.errors, e),
+        };
+        if let Some((a, _)) = m.find_all(&doc.text, 1).first() {
+            self.goto = Some((doc.path.clone(), doc.text[..*a].matches('\n').count() + 1));
+            return;
+        }
+        let root = self.domain.as_ref().map(|d| d.path.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| self.files_path.clone());
+        if root.is_empty() {
+            return Ide::fail(&self.errors, format!("{word} is not defined in this file, and no project is open to look further"));
+        }
+        let slot = self.def_search.clone();
+        let w = word.to_owned();
+        let q = Query::Grep { root, query: crate::project::find::definition_pattern(word), case: true, regex: true };
+        self.backend.query(q, ctx, move |r: Result<api::GrepView, String>| {
+            *slot.lock().unwrap() = Some((w, r));
+        });
+    }
+
+    /// The project search Go to definition started, when it answers.
+    fn take_definition(&mut self, ctx: &egui::Context) {
+        let Some((word, r)) = self.def_search.lock().unwrap().take() else { return };
+        match r {
+            Err(e) => Ide::fail(&self.errors, format!("go to definition of {word}: {e}")),
+            Ok(v) if v.hits.is_empty() => Ide::fail(&self.errors, format!("{word} is not defined in this project - it may come from a package")),
+            Ok(v) if v.hits.len() == 1 => {
+                let h = &v.hits[0];
+                self.open(h.path.clone(), ctx);
+                self.goto = Some((h.path.clone(), h.line));
+            }
+            Ok(v) => {
+                self.grep.query = crate::project::find::definition_pattern(&word);
+                self.grep.case = true;
+                self.grep.regex = true;
+                *self.grep.result.lock().unwrap() = Some(Ok(v));
+                self.grep.open = true;
+            }
+        }
+    }
+
     fn find_in_files(&mut self, ctx: &egui::Context) {
         if !self.grep.open {
             return;
@@ -3312,6 +3612,7 @@ impl Ide {
         }
 
         let (mut run_line, mut run_all, mut save, mut run_chunks, mut render) = (false, false, false, false, false);
+        let (mut help_key, mut def_key, mut outline_key, mut run_cell) = (false, false, false, false);
         let mut run_app = false;
         let id = self.docs[self.cur].id;
         // Ctrl/Cmd+F: the find bar, with the selection in it.
@@ -3338,10 +3639,22 @@ impl Ide {
             self.smart_keys(ui, ctx, id);
             run_all = take_key(ui, Key::Enter, |m| m.command && m.shift);
             run_line = !run_all && take_key(ui, Key::Enter, |m| m.command);
+            // A script with `# %%` cells: Ctrl+Shift+Enter runs the cell at
+            // the cursor and moves to the next, as Positron and PyCharm do;
+            // Source still runs the whole file.
+            if run_all && !self.docs[self.cur].document && self.docs[self.cur].text.lines().any(is_cell_marker) {
+                run_all = false;
+                run_cell = true;
+            }
             save = take_key(ui, Key::S, |m| m.command);
             // RStudio: Ctrl+Alt+R runs every chunk, Ctrl+Shift+K renders.
             run_chunks = take_key(ui, Key::R, |m| m.command && m.alt);
             render = take_key(ui, Key::K, |m| m.command && m.shift);
+            // RStudio, PyCharm: F1 is help on what the cursor is on.
+            help_key = take_key(ui, Key::F1, |m| m.is_none());
+            // F12: its definition. Ctrl+.: go to a symbol (RStudio's jumper).
+            def_key = take_key(ui, Key::F12, |m| m.is_none());
+            outline_key = take_key(ui, Key::Period, |m| m.command && !m.shift);
         }
 
         let lang = self.docs[self.cur].lang;
@@ -3383,7 +3696,11 @@ impl Ide {
                             run_app = true;
                         }
                     }
-                    run_all |= theme::tool_if(ui, can_run, "Source", "run the whole file · Ctrl+Shift+Enter").clicked();
+                    let cells = self.docs[self.cur].text.lines().any(is_cell_marker);
+                    if cells {
+                        run_cell |= theme::tool_if(ui, can_run, "Run Cell", "the # %% cell at the cursor, then on to the next · Ctrl+Shift+Enter").clicked();
+                    }
+                    run_all |= theme::tool_if(ui, can_run, "Source", if cells { "run the whole file" } else { "run the whole file · Ctrl+Shift+Enter" }).clicked();
                     run_line |= theme::tool_if(ui, can_run, "▶ Run", "run the line or selection · Ctrl+Enter").clicked();
                 }
                 // The kind of file, where there is room for it: on a phone it
@@ -3392,6 +3709,9 @@ impl Ide {
                     return;
                 }
                 theme::tool_sep(ui);
+                if theme::tool(ui, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition").clicked() {
+                    self.symbols = Some(SymbolPicker { focus: true, ..Default::default() });
+                }
                 let kind = if document {
                     if self.docs[self.cur].path.to_ascii_lowercase().ends_with(".qmd") { "Quarto" } else { "R Markdown" }
                 } else {
@@ -3563,6 +3883,30 @@ impl Ide {
             }
             self.bring(Tab::App);
         }
+        if outline_key {
+            self.symbols = Some(SymbolPicker { focus: true, ..Default::default() });
+        }
+        if def_key {
+            let doc = &self.docs[self.cur];
+            let at = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|st| st.cursor.char_range()).map(|r| usize::from(r.primary.index));
+            if let Some(w) = at.and_then(|at| symbol_at(&doc.text, at)) {
+                self.go_definition(&w, ctx);
+            }
+        }
+        if help_key {
+            let doc = &self.docs[self.cur];
+            let at = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|st| st.cursor.char_range()).map(|r| usize::from(r.primary.index));
+            // A document's chunks are R unless the file is Python's.
+            let lang = doc.lang.or(doc.document.then_some(Lang::R));
+            if let (Some(at), Some(lang)) = (at, lang) {
+                if let Some(code) = symbol_at(&doc.text, at).and_then(|w| help_code(lang, &w)) {
+                    self.send(lang, code, ctx);
+                }
+            }
+        }
+        if run_cell {
+            self.run_cell(ctx);
+        }
         if run_line || run_all {
             self.run_current(ctx, run_all);
         }
@@ -3626,6 +3970,7 @@ impl Ide {
                 self.snippet = None;
             }
         }
+        let mark = ek::comment_mark(doc.lang, kind);
         let text = doc.text.clone();
         let snippet = &mut self.snippet;
         let mut out: Option<ek::Edit> = None;
@@ -3656,6 +4001,18 @@ impl Ide {
                             kind.and_then(|k| ek::emmet(&text, anchor, cursor, k, &unit)).unwrap_or_else(|| ek::tab(&text, anchor, cursor, &unit))
                         });
                         false
+                    }
+                    // Comment toggle: Ctrl+/ (PyCharm), Ctrl+Shift+C (RStudio).
+                    egui::Event::Key { key: Key::Slash, pressed: true, modifiers, .. } | egui::Event::Key { key: Key::C, pressed: true, modifiers, .. }
+                        if modifiers.command && (matches!(e, egui::Event::Key { key: Key::Slash, .. }) || modifiers.shift) =>
+                    {
+                        match mark {
+                            Some(m) => {
+                                out = Some(ek::toggle_comment(&text, anchor, cursor, m));
+                                false
+                            }
+                            None => true,
+                        }
                     }
                     egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !list && modifiers.is_none() => {
                         out = Some(ek::enter(&text, anchor, cursor, &unit, kind));
@@ -3813,7 +4170,18 @@ impl Ide {
             self.view(lang, &name, ctx);
         }
         let filter = self.docs[self.cur].filter.to_lowercase();
-        let rows: Vec<&Vec<String>> = t.rows.iter().filter(|r| filter.is_empty() || r.iter().any(|v| v.to_lowercase().contains(&filter))).collect();
+        let mut rows: Vec<&Vec<String>> = t.rows.iter().filter(|r| filter.is_empty() || r.iter().any(|v| v.to_lowercase().contains(&filter))).collect();
+        // Sorted by a header's click, when the whole frame is here: sorting
+        // part of one would show a wrong first row.
+        let whole = t.nrow <= t.rows.len();
+        let sort = self.docs[self.cur].sort;
+        if let Some((col, desc)) = sort.filter(|_| whole) {
+            rows.sort_by(|a, b| {
+                let o = table_order(a.get(col).map_or("", String::as_str), b.get(col).map_or("", String::as_str));
+                if desc { o.reverse() } else { o }
+            });
+        }
+        let mut click_col: Option<usize> = None;
         // Each column as wide as its longest value, within reason.
         let cw = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(12.0), '0')).max(6.0);
         let widths: Vec<f32> = (0..t.cols.len().max(1))
@@ -3837,7 +4205,20 @@ impl Ide {
                         cell(ui, num_w, RichText::new(""));
                         for (i, c) in t.cols.iter().enumerate() {
                             let ty = t.types.get(i).cloned().unwrap_or_default();
-                            ui.add_sized([widths[i], row_h * 1.6], egui::Label::new(RichText::new(format!("{c}\n{ty}")).monospace().size(11.5).color(theme::text_strong())).truncate()).on_hover_text(format!("{c} · {ty}"));
+                            let arrow = match sort {
+                                Some((k, false)) if k == i && whole => " ▲",
+                                Some((k, true)) if k == i && whole => " ▼",
+                                _ => "",
+                            };
+                            let tip = if whole {
+                                format!("{c} · {ty} · click to sort")
+                            } else {
+                                format!("{c} · {ty} · {} of {} rows are here, so sorting is in R: View(x[order(x${c}), ])", t.rows.len(), t.nrow)
+                            };
+                            let r = ui.add_sized([widths[i], row_h * 1.6], egui::Label::new(RichText::new(format!("{c}{arrow}\n{ty}")).monospace().size(11.5).color(theme::text_strong())).truncate().sense(egui::Sense::click()));
+                            if r.on_hover_text(tip).clicked() && whole {
+                                click_col = Some(i);
+                            }
                         }
                     });
                     ui.separator();
@@ -3856,6 +4237,15 @@ impl Ide {
                 });
             });
         });
+        // A header click: ascending, then descending, then as it came.
+        if let Some(i) = click_col {
+            let d = &mut self.docs[self.cur];
+            d.sort = match d.sort {
+                Some((k, false)) if k == i => Some((i, true)),
+                Some((k, true)) if k == i => None,
+                _ => Some((i, false)),
+            };
+        }
     }
 
     /// The selection, or the statement at the cursor — then the cursor moves
@@ -5005,6 +5395,22 @@ impl Ide {
             }
             submit = !accept && take_key(ui, Key::Enter, |m| !m.shift);
             stop = !listing && take_key(ui, Key::Escape, |_| true);
+            // Ctrl+↑: the history, searched from what is typed (RStudio).
+            // Not Ctrl+R: in a browser that reloads the page.
+            if take_key(ui, Key::ArrowUp, |m| m.command) {
+                let typed = self.consoles[ix(match chan { Channel::Code(l) => l.session(), Channel::Agent => Lang::R })].input.clone();
+                self.hist_search = Some(HistSearch { chan, query: typed, focus: true });
+            }
+            // F1: help on the word at the input's cursor, in this console.
+            if let Channel::Code(lang) = chan {
+                if take_key(ui, Key::F1, |m| m.is_none()) {
+                    let input = self.consoles[ix(lang.session())].input.clone();
+                    let at = egui::text_edit::TextEditState::load(ctx, input_id).and_then(|st| st.cursor.char_range()).map_or(input.chars().count(), |r| usize::from(r.primary.index));
+                    if let Some(code) = symbol_at(&input, at).and_then(|w| help_code(lang, &w)) {
+                        self.send(lang, code, ctx);
+                    }
+                }
+            }
             clear = take_key(ui, Key::L, |m| m.ctrl);
             // Tab never types a tab here: it completes, or steps the list.
             tab = take_key(ui, Key::Tab, |m| m.is_none());
@@ -10313,6 +10719,58 @@ fn human_bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The viewer sorts numbers as numbers, text without case, missing last.
+    #[test]
+    fn the_viewer_sorts_like_a_person_expects() {
+        let mut v = vec!["10", "9", "NA", "1e+05", "-2.5", "", "3"];
+        v.sort_by(|a, b| table_order(a, b));
+        assert_eq!(v, ["-2.5", "3", "9", "10", "1e+05", "NA", ""]);
+        let mut t = vec!["banana", "Apple", "cherry", "NA"];
+        t.sort_by(|a, b| table_order(a, b));
+        assert_eq!(t, ["Apple", "banana", "cherry", "NA"]);
+    }
+
+    /// Ctrl+↑ lists what matches, newest first, each command once.
+    #[test]
+    fn history_search_lists_newest_first_once() {
+        let h: Vec<String> = ["library(dplyr)", "x <- 1", "mtcars |> filter(mpg > 20)", "x <- 1", "summary(x)"].map(String::from).to_vec();
+        assert_eq!(history_matches(&h, ""), ["summary(x)", "x <- 1", "mtcars |> filter(mpg > 20)", "library(dplyr)"]);
+        assert_eq!(history_matches(&h, "FILTER"), ["mtcars |> filter(mpg > 20)"]);
+        assert!(history_matches(&h, "ggplot").is_empty());
+    }
+
+    /// `# %%` cells: the one at the cursor, its first line, and where the
+    /// cursor goes next; a marker line runs the cell below it.
+    #[test]
+    fn percent_cells_run_one_at_a_time() {
+        let t = "import numpy as np\n# %% load\nx = np.arange(3)\ny = x * 2\n\n#%%\nprint(y)\n";
+        assert_eq!(cell_at(t, 0), Some(("import numpy as np".into(), 1, Some(3))));
+        assert_eq!(cell_at(t, 2), Some(("x = np.arange(3)\ny = x * 2\n".into(), 3, Some(7))));
+        assert_eq!(cell_at(t, 1), Some(("x = np.arange(3)\ny = x * 2\n".into(), 3, Some(7))), "on the marker: its cell");
+        assert_eq!(cell_at(t, 6), Some(("print(y)\n".into(), 7, None)), "the last cell has no next");
+        assert_eq!(cell_at("x <- 1\ny <- 2", 1), None, "no markers: not cells");
+        assert!(is_cell_marker("  # %% [markdown]") && !is_cell_marker("# 100%% sure") && !is_cell_marker("x %% 2"));
+    }
+
+    /// F1's word: R names with dots, pkg::name, Python attributes; nothing
+    /// on a number, blank space or an `a:b` range's colon.
+    #[test]
+    fn f1_finds_the_name_under_the_cursor() {
+        let line = "x <- dplyr::filter(df, read.csv(path))";
+        assert_eq!(symbol_at(line, 9).as_deref(), Some("dplyr::filter"));
+        assert_eq!(symbol_at(line, 26).as_deref(), Some("read.csv"));
+        assert_eq!(symbol_at(line, 2), None, "between the space and the arrow");
+        assert_eq!(symbol_at("np.linalg.solve(a, b)", 4).as_deref(), Some("np.linalg.solve"));
+        assert_eq!(symbol_at("1:10", 3), None);
+        assert_eq!(symbol_at("x[1:n]", 4).as_deref(), Some("n"));
+        assert_eq!(symbol_at("mean", 4).as_deref(), Some("mean"), "just after the word, as after typing it");
+        assert_eq!(help_code(Lang::R, "dplyr::filter").as_deref(), Some("help(\"filter\", package = \"dplyr\")"));
+        assert_eq!(help_code(Lang::R, "stats:::lm.fit").as_deref(), Some("help(\"lm.fit\", package = \"stats\")"));
+        assert_eq!(help_code(Lang::R, "read.csv").as_deref(), Some("help(\"read.csv\")"));
+        assert_eq!(help_code(Lang::Python, "np.mean").as_deref(), Some("help(np.mean)"));
+        assert_eq!(help_code(Lang::Shell, "ls"), None);
+    }
+
 
     #[test]
     fn a_computer_with_no_ndexr_names_projects_localhost() {

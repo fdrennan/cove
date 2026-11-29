@@ -1087,10 +1087,13 @@ local({
   }
   say <- function(t, msg) for (l in strsplit(paste(msg, collapse = "\n"), "\n", fixed = TRUE)[[1L]]) tag(t, l)
 
-  # pimp lock: https only, and an https CRAN snapshot unless the module set one.
+  # pimp lock: https only, and CRAN itself unless the module set one. The R
+  # modules put repo.ndexr.io first and CRAN after it (stack-kit ndexr-repos,
+  # 2026-11-28, operator: "ignore ppm ... we use cran"); this is the fallback
+  # for an R with no repos of its own.
   r <- getOption("repos")
   if (is.null(r) || !length(r) || identical(unname(r["CRAN"]), "@CRAN@"))
-    r <- c(CRAN = "https://packagemanager.posit.co/cran/latest")
+    r <- c(CRAN = "https://cloud.r-project.org")
   r[] <- sub("^http://", "https://", r)
   options(repos = r)
 
@@ -1103,6 +1106,38 @@ local({
     invisible(url)
   }
   options(viewer = to_viewer, page_viewer = to_viewer, shiny.launch.browser = to_viewer)
+
+  # Help in the Viewer, as an IDE's Help pane: ?topic, help(topic) and F1 on
+  # a word in the editor or console (ide.rs help_at) print a
+  # help_files_with_topic; this prints it as the topic's page, from its Rd, in
+  # the Viewer. Without it the help came out as paged text in the console or
+  # not at all (2026-11-29, "the spirit of RStudio": help is what a person
+  # reaches for most often there).
+  help_page <- function(x, ...) {
+    paths <- as.character(x)
+    topic <- attr(x, "topic")
+    if (!length(paths)) {
+      say("ERR", paste0("No documentation for '", topic, "' in the installed packages - ??", topic, " searches them all"))
+      return(invisible(x))
+    }
+    dir <- file.path(tempdir(), "cove-help")
+    if (!dir.exists(dir)) dir.create(dir)
+    css <- file.path(R.home("doc"), "html", "R.css")
+    if (file.exists(css)) file.copy(css, file.path(dir, "R.css"), overwrite = TRUE)
+    p <- paths[[1L]]
+    pkg <- basename(dirname(dirname(p)))
+    out <- file.path(dir, paste0(pkg, "-", gsub("[^A-Za-z0-9._-]", "_", basename(p)), ".html"))
+    ok <- tryCatch({
+      tools::Rd2HTML(utils:::.getHelpFile(p), out = out, package = pkg, no_links = TRUE, stylesheet = "R.css")
+      TRUE
+    }, error = function(e) {
+      say("ERR", paste0("help for '", topic, "' could not be shown: ", conditionMessage(e)))
+      FALSE
+    })
+    if (ok) tag("VIEW", out)
+    invisible(x)
+  }
+  registerS3method("print", "help_files_with_topic", help_page, envir = asNamespace("utils"))
 
   # Plots draw on an off-screen device that keeps its display list; after each
   # request a changed plot is replayed into a PNG the IDE shows.
@@ -1284,15 +1319,19 @@ local({
     invisible(mods)
   }
   # The data viewer (RStudio's View()): a data frame, tibble or matrix as a
-  # table the IDE opens in the source pane - the first 1000 rows and 200
-  # columns, each value as print() would write it.
+  # table the IDE opens in the source pane - 200 columns at most and as many
+  # rows as make 200,000 cells (10,000 rows of 20 columns; never fewer than
+  # 1000), each value as print() would write it. A frame that fits whole can
+  # be sorted in the viewer (2026-11-29: it stopped at 1000 rows).
   view <- function(x, title) {
     if (missing(title)) title <- paste(deparse(substitute(x), nlines = 1L), collapse = "")
     if (is.matrix(x) || (is.array(x) && length(dim(x)) == 2L)) x <- as.data.frame(x, stringsAsFactors = FALSE)
     if (!is.data.frame(x)) x <- tryCatch(as.data.frame(x, stringsAsFactors = FALSE), error = function(e)
       stop("View() shows data frames, tibbles and matrices, not ", class(x)[1L], call. = FALSE))
     nr <- nrow(x); nc <- ncol(x)
-    x <- x[seq_len(min(nr, 1000L)), seq_len(min(nc, 200L)), drop = FALSE]
+    keep_c <- min(nc, 200L)
+    keep_r <- min(nr, max(1000L, as.integer(200000 %/% max(1L, keep_c))))
+    x <- x[seq_len(keep_r), seq_len(keep_c), drop = FALSE]
     cols <- lapply(x, function(v) {
       f <- tryCatch(format(v, trim = TRUE, justify = "none"), error = function(e) as.character(v))
       f <- as.character(f)
@@ -1341,6 +1380,77 @@ local({
       (dir.exists(lib) || dir.create(lib, recursive = TRUE, showWarnings = FALSE)) && file.access(lib, 2L) == 0L
     if (ok) lib else ndexr_lib
   }
+  # reticulate and what it needs, one package at a time, each on its own
+  # line with how long it took, and a last line when it is done. From ndexr's
+  # own R repository for this stack and R first - binaries the n-boxes built,
+  # seconds each - and CRAN for anything it lacks, compiled here. It was one
+  # quiet install.packages() from CRAN: minutes compiling Matrix and Rcpp with
+  # nothing on screen, and no word when it finished (cove.ndexr.dev,
+  # 2026-11-28: "hard to tell if it has stopped or isnt being responsive").
+  install_reticulate <- function(lib) {
+    t0 <- Sys.time()
+    took <- function(t) {
+      s <- as.numeric(difftime(Sys.time(), t, units = "secs"))
+      if (s < 60) sprintf("%.0f s", s) else sprintf("%d min %02.0f s", s %/% 60, s %% 60)
+    }
+    site <- Sys.getenv("NDEXR_ENV_SITE_LIBRARY")
+    triple <- sub(".*/stack/([^/]*)/eb/.*", "\\1", site)
+    ours <- if (grepl("/stack/[^/]*/eb/", site) && nzchar(Sys.getenv("EBVERSIONR")) && nzchar(Sys.getenv("NDEXR_BIOC_VERSION")))
+      paste0(Sys.getenv("NDEXR_PKGS_URL", "https://repo.ndexr.io/env"), "/", triple, "/R/",
+             Sys.getenv("EBVERSIONR"), "-bioc", Sys.getenv("NDEXR_BIOC_VERSION"), "/R") else ""
+    cran <- getOption("repos")[["CRAN"]]
+    if (is.null(cran) || !nzchar(cran) || cran == "@CRAN@") cran <- "https://cloud.r-project.org"
+    repos <- if (nzchar(ours)) c(ndexr = ours, CRAN = cran) else c(CRAN = cran)
+    # ndexr's copy of a package wins over CRAN's, even when CRAN's is newer.
+    ndexr_first <- function(db) {
+      if (!nzchar(ours)) return(db)
+      mine <- startsWith(db[, "Repository"], ours)
+      db[mine | !(db[, "Package"] %in% db[mine, "Package"]), , drop = FALSE]
+    }
+    cat("reticulate is not installed for this R - installing it into ", lib, "\n", sep = "")
+    utils::flush.console()
+    old <- options(available_packages_filters = list("R_version", "OS_type", "subarch", ndexr_first, "duplicates"))
+    on.exit(options(old), add = TRUE)
+    db <- utils::available.packages(repos = repos, type = "source")
+    if (!"reticulate" %in% rownames(db)) stop("no repository answered with reticulate (", paste(repos, collapse = ", "), ")", call. = FALSE)
+    have <- function(p) nzchar(system.file(package = p))
+    kinds <- c("Depends", "Imports", "LinkingTo")
+    want <- c(tools::package_dependencies("reticulate", db = db, which = kinds, recursive = TRUE)[[1L]], "reticulate")
+    left <- unique(want[want %in% rownames(db) & !vapply(want, have, TRUE)])
+    # Each after what it needs, so every line is one package and its time.
+    todo <- character()
+    while (length(left)) {
+      needs <- tools::package_dependencies(left, db = db, which = kinds)
+      ready <- left[!vapply(left, function(p) any(needs[[p]] %in% left), TRUE)]
+      if (!length(ready)) ready <- left
+      todo <- c(todo, ready)
+      left <- setdiff(left, ready)
+    }
+    built <- 0L
+    for (i in seq_along(todo)) {
+      p <- todo[[i]]
+      from_ours <- nzchar(ours) && startsWith(db[p, "Repository"], ours)
+      cat(sprintf("  [%d/%d] %s %s ... ", i, length(todo), p, db[p, "Version"]))
+      utils::flush.console()
+      t1 <- Sys.time()
+      msg <- character()
+      withCallingHandlers(
+        tryCatch(utils::install.packages(p, lib = lib, repos = repos, available = db, type = "source", quiet = TRUE, dependencies = FALSE),
+                 error = function(e) msg <<- conditionMessage(e)),
+        warning = function(w) { msg <<- c(msg, conditionMessage(w)); invokeRestart("muffleWarning") })
+      if (have(p)) {
+        if (!from_ours) built <- built + 1L
+        cat(took(t1), if (from_ours) "" else " (compiled from CRAN)", "\n", sep = "")
+      } else {
+        cat("failed\n")
+        stop(p, " did not install: ", paste(msg, collapse = "; "), call. = FALSE)
+      }
+      utils::flush.console()
+    }
+    cat(sprintf("reticulate is installed (%d package%s in %s%s) - starting Python\n", length(todo), if (length(todo) == 1L) "" else "s",
+                took(t0), if (built) sprintf(", %d compiled here", built) else ", all prebuilt by ndexr"))
+    utils::flush.console()
+  }
   py_setup <- function() {
     # The IDE's pick wins over a startup profile's: in a cell, cell-entry.sh
     # exports the platform console's R_PROFILE_USER (console-ml.Rprofile),
@@ -1361,12 +1471,7 @@ local({
       lib <- own_lib()
       dir.create(lib, recursive = TRUE, showWarnings = FALSE)
       .libPaths(c(lib, .libPaths()))
-      cat("reticulate is not installed for this R - installing it into ", lib,
-          " (once; built from source, it takes a few minutes)\n", sep = "")
-      utils::flush.console()
-      cores <- suppressWarnings(parallel::detectCores())
-      utils::install.packages("reticulate", lib = lib, quiet = TRUE,
-                              Ncpus = if (is.na(cores)) 1L else max(1L, min(4L, cores)))
+      install_reticulate(lib)
     }
     if (!requireNamespace("reticulate", quietly = TRUE))
       stop("reticulate did not install - see the messages above", call. = FALSE)

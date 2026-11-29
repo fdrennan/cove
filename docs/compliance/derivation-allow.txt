@@ -37,3 +37,6 @@ setTimeout(function () {
 <div class="dialog">
 # R that swallows an error and answers FALSE: any tryCatch that does this ends the same way (host.rs share_editors check, 2026-11-02).
 }, error = function(e) FALSE)
+# R's condition API: withCallingHandlers() wrapping a tryCatch, the only way R
+# lets a caller keep warnings and errors apart (host/kernel.rs package install, 2026-11-28).
+withCallingHandlers(

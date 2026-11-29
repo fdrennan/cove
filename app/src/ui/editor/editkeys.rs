@@ -485,8 +485,91 @@ impl Snippet {
     }
 }
 
+/// The line-comment mark of a file: `lang` for a console language's script
+/// (R, Python, shell, Julia: `#`), else by its kind. None where only block
+/// comments exist (Markdown, HTML, CSS).
+pub fn comment_mark(lang: Option<crate::api::Lang>, kind: Option<Kind>) -> Option<&'static str> {
+    if lang.is_some() {
+        return Some("#");
+    }
+    match kind? {
+        Kind::JavaScript | Kind::TypeScript | Kind::Jsx | Kind::Tsx | Kind::Scss | Kind::Sass | Kind::Less | Kind::Php | Kind::C | Kind::Cpp | Kind::CSharp | Kind::Java | Kind::Go | Kind::Rust => Some("//"),
+        Kind::Sql => Some("--"),
+        Kind::Yaml | Kind::Toml | Kind::Dockerfile | Kind::Nginx | Kind::Makefile => Some("#"),
+        Kind::Json | Kind::Html | Kind::Xml | Kind::Css | Kind::Markdown => None,
+    }
+}
+
+/// Ctrl+/ (Ctrl+Shift+C): the lines of the selection, or the cursor's line,
+/// commented with `mark` - or, when every non-blank one already is,
+/// uncommented. The mark goes at the lines' shared indent, so a commented
+/// block stays aligned; one space after it, taken back off with it.
+pub fn toggle_comment(text: &str, anchor: usize, cursor: usize, mark: &str) -> Edit {
+    let c = chars(text);
+    let (a, b) = (anchor.min(cursor), anchor.max(cursor));
+    let first = line_start(&c, a);
+    let last_end = if b > a && b > 0 && c.get(b - 1) == Some(&'\n') { b - 1 } else { b };
+    let last = line_end(&c, last_end);
+    let block: String = c[first..last].iter().collect();
+    let lines: Vec<&str> = block.split('\n').collect();
+    let filled: Vec<&&str> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
+    let indent = filled.iter().map(|l| l.chars().take_while(|ch| *ch == ' ' || *ch == '\t').count()).min().unwrap_or(0);
+    let off = !filled.is_empty() && filled.iter().all(|l| l.trim_start().starts_with(mark));
+    let new: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                return (*l).to_owned();
+            }
+            if off {
+                let lead = l.chars().take_while(|ch| *ch == ' ' || *ch == '\t').count();
+                let rest: String = l.chars().skip(lead + mark.chars().count()).collect();
+                let rest = rest.strip_prefix(' ').unwrap_or(&rest).to_owned();
+                format!("{}{rest}", l.chars().take(lead).collect::<String>())
+            } else {
+                let head: String = l.chars().take(indent).collect();
+                let tail: String = l.chars().skip(indent).collect();
+                format!("{head}{mark} {tail}")
+            }
+        })
+        .collect();
+    let joined = new.join("\n");
+    let grew = joined.chars().count() as isize - block.chars().count() as isize;
+    let mut out: Vec<char> = c[..first].to_vec();
+    out.extend(joined.chars());
+    out.extend_from_slice(&c[last..]);
+    // A selection keeps covering its lines; a lone cursor moves with its text.
+    if a == b {
+        let at = (cursor as isize + if off { grew.max(-(cursor as isize - first as isize)) } else { (mark.chars().count() + 1) as isize }).max(first as isize) as usize;
+        edit(out, at, at)
+    } else {
+        edit(out, first, (last as isize + grew) as usize)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn comments_toggle_on_lines_at_their_indent() {
+        let t = "f <- function(x) {\n  y <- x + 1\n\n  y * 2\n}";
+        // The cursor's line alone.
+        let e = super::toggle_comment(t, 20, 20, "#");
+        assert_eq!(e.text, "f <- function(x) {\n  # y <- x + 1\n\n  y * 2\n}");
+        assert_eq!(e.cursor, 22, "the cursor stays on its character");
+        // And back.
+        assert_eq!(super::toggle_comment(&e.text, 22, 22, "#").text, t);
+        // A selection over three lines: one indent for all, blanks untouched.
+        let e = super::toggle_comment(t, 19, 39, "#");
+        assert_eq!(e.text, "f <- function(x) {\n  # y <- x + 1\n\n  # y * 2\n}");
+        assert_eq!(super::toggle_comment(&e.text, e.anchor, e.cursor, "#").text, t, "selected again, uncommented");
+        // A mixed block is commented, not half-flipped.
+        assert_eq!(super::toggle_comment("# a\nb", 0, 5, "//").text, "// # a\n// b");
+        assert_eq!(super::toggle_comment("let x = 1;", 3, 3, "//").text, "// let x = 1;");
+        assert_eq!(super::comment_mark(None, Some(super::Kind::Sql)), Some("--"));
+        assert_eq!(super::comment_mark(Some(crate::api::Lang::R), None), Some("#"));
+        assert_eq!(super::comment_mark(None, Some(super::Kind::Markdown)), None);
+    }
+
     use super::*;
 
     /// Text with `|` as the cursor (or `[...]` as a selection) → (text, anchor, cursor).

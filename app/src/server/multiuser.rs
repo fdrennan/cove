@@ -1311,8 +1311,12 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
         // /agent in a console: the OpenAI key is the platform's, which only
-        // this (root) server can read - answered here for every session.
-        Query::Assist { lang, ask, context } => crate::host::assist(*lang, ask, context).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+        // this (root) server can read - answered here for every session -
+        // else the person's own (Connect OpenAI), from their home, not root's.
+        Query::Assist { lang, ask, context } => {
+            let theirs = crate::host::localagent::codex::saved_key_in(Path::new(&account.home));
+            crate::host::assist_with(*lang, ask, context, theirs).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
         // The build machines: an ndexr admin only (their platform record,
         // asked as them), every session including the operator's - so a
         // session, and the desktop app, can never reach them (boxes.rs).

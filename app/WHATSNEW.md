@@ -4,6 +4,14 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T03:34Z · F1 on a name in the editor or a console shows its help - R's page in the Viewer, Python's in the console - and ?topic and help() in R show the page there too
+- 2026-11-29T03:34Z · Outline (Ctrl+.) lists the file's functions, classes and sections to jump to, and F12 goes to where the name at the cursor is defined, in this file or anywhere in the project
+- 2026-11-29T03:34Z · Scripts with # %% cells run one cell at a time: Ctrl+Shift+Enter or Run Cell runs the one at the cursor and moves to the next
+- 2026-11-29T03:34Z · Ctrl+↑ in a console searches the commands you ran, and each console's history is kept across restarts
+- 2026-11-28T21:30Z · R and Python install packages from repo.ndexr.io's prebuilt builds first, then CRAN or PyPI; Posit Package Manager is no longer used. The R console's own fallback is CRAN. (The R and Python modules change with the next stack publish.)
+- 2026-11-28T21:15Z · Python in the R console starts in about half a minute on a new server: reticulate comes prebuilt from ndexr's R repository, one line per package with its time, and a last line when it is ready (it compiled for minutes with nothing on screen)
+- 2026-11-28T21:10Z · A console's Agent on your own server uses the OpenAI key you connected; it said no key was connected
+- 2026-11-28T21:10Z · Recap goes up to 7 days, and a long window's briefing draws on the whole span, not only its last day
 - 2026-11-28T20:36Z · Maps & Places: five map experiments from five industries, each in its own framework - Ambulance Reach (R Shiny, healthcare), Wind Farm Siting (Streamlit, energy), Delivery Routes (Node, logistics), Quake Watch (Julia, live USGS earthquakes) and the Outbreak Simulator
 - 2026-11-28T18:30Z · Every R Shiny experiment - Epidemic Lab, Trial Simulator, Geyser Laboratory and nine more - starts on your own server or the desktop, as an app on a port of its own
 - 2026-11-28T18:30Z · Chaos Lab in Python: the Lorenz experiment in Dash and NumPy, beside the R and Rust ones; each starter names the other frameworks the same experiment is written in

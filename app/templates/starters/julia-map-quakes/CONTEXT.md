@@ -11,7 +11,7 @@ expects worldwide - the rate insurers and civil engineers start from.
 
 A Julia app on its own server (HTTP.jl, JSON3, Statistics). The feed is
 fetched at most every five minutes, so it needs the internet. The map is
-Leaflet 1.3.1, kept in static/lib/leaflet (BSD-2, its LICENSE beside it);
+Leaflet 1.3.1, kept in static/vendor/leaflet (BSD-2, its LICENSE beside it);
 tiles come from OpenStreetMap.
 
 ## Files
@@ -19,7 +19,7 @@ tiles come from OpenStreetMap.
   /api/quakes?feed=day|week|month, /health, and the static files
 - static/index.html, app.js, style.css - the page and the fit's chart; live.js
   reloads it on save
-- static/lib/leaflet/ - the map library
+- static/vendor/leaflet/ - the map library
 - .cove/ - how Cove builds, starts and stops it (APP-CONTRACT.md)
 
 The page asks with relative paths (api/quakes, __live), so it works at / and

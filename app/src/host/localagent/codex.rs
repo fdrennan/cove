@@ -48,7 +48,13 @@ fn key_file() -> PathBuf {
 }
 
 pub fn saved_key() -> Option<String> {
-    let k = std::fs::read_to_string(key_file()).ok()?.trim().to_owned();
+    saved_key_in(Path::new(&crate::host::home()))
+}
+
+/// The key a person pasted into Connect OpenAI, kept in their own home: what
+/// `cove multiuser` (root, its own home is root's) reads for their session.
+pub fn saved_key_in(home: &Path) -> Option<String> {
+    let k = std::fs::read_to_string(home.join(".config/ndexr/openai-key")).ok()?.trim().to_owned();
     k.starts_with("sk-").then_some(k)
 }
 
@@ -241,6 +247,20 @@ pub fn events(v: &serde_json::Value, out: &mut Vec<crate::api::AgentEvent>) -> b
 
 #[cfg(test)]
 mod tests {
+
+    /// A person's key is read from their home, whoever asks: `cove
+    /// multiuser` runs as root (cove.ndexr.dev, 2026-11-28).
+    #[test]
+    fn a_key_is_read_from_the_persons_home() {
+        let home = std::env::temp_dir().join(format!("cove-key-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".config/ndexr")).unwrap();
+        assert_eq!(super::saved_key_in(&home), None);
+        std::fs::write(home.join(".config/ndexr/openai-key"), "sk-test-123\n").unwrap();
+        assert_eq!(super::saved_key_in(&home).as_deref(), Some("sk-test-123"));
+        std::fs::write(home.join(".config/ndexr/openai-key"), "not a key").unwrap();
+        assert_eq!(super::saved_key_in(&home), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
     use super::*;
 
     /// Lines as codex-rs/exec/src/exec_events.rs serialises them.

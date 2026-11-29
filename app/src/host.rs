@@ -4481,6 +4481,14 @@ pub(crate) fn openai_key() -> Option<String> {
 /// COVE_ASSIST_MODEL picks the model (default gpt-4o-mini, the platform's own
 /// everyday model).
 pub fn assist(lang: Lang, ask: &str, context: &str) -> Result<crate::api::AssistReply, String> {
+    assist_with(lang, ask, context, None)
+}
+
+/// `assist`, with the asking person's own key (Connect OpenAI) when the
+/// answering process is not them: `cove multiuser` runs as root, and read its
+/// own home, so on a person's own server a key they had connected was "no
+/// OpenAI key is connected" (cove.ndexr.dev, 2026-11-28).
+pub fn assist_with(lang: Lang, ask: &str, context: &str, theirs: Option<String>) -> Result<crate::api::AssistReply, String> {
     let ask = ask.trim();
     if ask.is_empty() {
         return Err("say what you want - e.g. ggplot of mtcars mpg against wt".into());
@@ -4488,6 +4496,7 @@ pub fn assist(lang: Lang, ask: &str, context: &str) -> Result<crate::api::Assist
     // The server's key, else the person's own (Help › Connect OpenAI…, the
     // key Codex uses): a self-install has only the second.
     let key = openai_key()
+        .or(theirs)
         .or_else(localagent::codex::saved_key)
         .or_else(|| std::env::var("CODEX_API_KEY").ok().filter(|k| !k.trim().is_empty()))
         .ok_or(crate::api::NO_OPENAI)?;
@@ -5625,10 +5634,8 @@ mod tests {
     /// as records of their own: present today, but nothing keeps them there.
     /// Each waits on the referral named; when it lands, this test says to
     /// drop the line.
-    // box was one until referral #796 landed (2026-11-28).
-    // pydeck: in env/Python/3.13.15 (0.9.3) as streamlit's dependency, not a
-    // record - Wind Farm Siting needs it (referral #908).
-    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[("python", "pydeck", "referral #908")];
+    // box and pydeck were, until referrals #796 and #908 landed (2026-11-28/29).
+    const NEEDS_NOT_YET_RECORDS: &[(&str, &str, &str)] = &[];
 
     fn manifest_records(set: &str) -> Option<Vec<(String, bool)>> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ndexr.ndexr.io/crate/assets/stack-kit/manifest/manifests");

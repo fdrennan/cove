@@ -1,5 +1,5 @@
 // __HOST__: Delivery Routes - one van, many stops, the shortest round it can find.
-// Node standard library only, no npm; the map is Leaflet (static/lib/leaflet).
+// Node standard library only, no npm; the map is Leaflet (static/vendor/leaflet).
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');

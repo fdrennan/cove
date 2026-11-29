@@ -417,13 +417,19 @@ pub fn material(minutes: u32) -> String {
         out.push_str(&format!("{}: {}\n", p.title, p.lines.join(" ")));
     }
     out.push_str("\nAGENT WORK (what each agent was asked, and what it reported when it finished)\n");
-    for r in runs(since) {
-        out.push_str(&r);
-        out.push('\n');
-        if out.len() > MATERIAL_MAX_CHARS * 2 / 3 {
-            out.push_str("[older agent work left out]\n");
-            break;
+    let all = runs(since);
+    let (picked, each) = spread(all.len(), MATERIAL_MAX_CHARS * 2 / 3);
+    if picked.len() < all.len() || each < RUN_FULL_CHARS {
+        out.push_str(&format!("[{} runs in the window; {} shown, spread evenly across it, each shortened to about {each} characters]\n", all.len(), picked.len()));
+    }
+    for i in picked {
+        let r = &all[i];
+        let who = if r.who == "_domain" { "the site's own agent" } else { r.who.as_str() };
+        out.push_str(&format!("### {} ({who})\nASKED: {}\n", r.host, clip(&r.ask, each * 3 / 10)));
+        if !r.answer.is_empty() {
+            out.push_str(&format!("REPORTED: {}\n", clip(&prose(&r.answer), each * 7 / 10)));
         }
+        out.push('\n');
     }
     if let Some(v) = rows(COMMITS, minutes) {
         if !v.is_empty() {
@@ -445,12 +451,41 @@ pub fn material(minutes: u32) -> String {
     out.chars().take(MATERIAL_MAX_CHARS).collect()
 }
 
-/// The window's agent runs, newest first: "### <host> (<who>)\nASKED: …\nREPORTED: …".
-/// Each run is a .prompt under host_runs/<who>/<host>/, and its answer the last
-/// result in host_runs/<stamp>.stream.
-fn runs(since: SystemTime) -> Vec<String> {
+/// A run's ask (700) and report (1600) in full, as they were clipped before
+/// the window could be a week.
+const RUN_FULL_CHARS: usize = 2300;
+/// The runs least shortened: below this a report says nothing.
+const RUN_MIN_CHARS: usize = 240;
+
+/// Which of `n` runs (newest first) go into `budget` characters, and how
+/// many characters each gets. Every run gets the same share, from
+/// RUN_FULL_CHARS down to RUN_MIN_CHARS; when even that is too many, a sample
+/// spread evenly over the window, so the oldest day is in it as much as the
+/// newest. Newest-first until full, a week (639 runs on 2026-11-28, about 60k
+/// characters for them) was its last day, and so was most of a day (86).
+fn spread(n: usize, budget: usize) -> (Vec<usize>, usize) {
+    if n == 0 {
+        return (Vec::new(), RUN_FULL_CHARS);
+    }
+    let each = (budget / n).clamp(RUN_MIN_CHARS, RUN_FULL_CHARS);
+    let fit = (budget / each).max(1).min(n);
+    let picked = (0..fit).map(|i| i * n / fit).collect();
+    (picked, each)
+}
+
+struct Run {
+    host: String,
+    who: String,
+    ask: String,
+    answer: String,
+}
+
+/// The window's agent runs, newest first. Each run is a .prompt under
+/// host_runs/<who>/<host>/, and its answer the last result in
+/// host_runs/<stamp>.stream.
+fn runs(since: SystemTime) -> Vec<Run> {
     let root = Path::new("/srv/ndexr/host_runs");
-    let mut found: Vec<(SystemTime, String)> = Vec::new();
+    let mut found: Vec<(SystemTime, Run)> = Vec::new();
     for who in std::fs::read_dir(root).into_iter().flatten().flatten() {
         if !who.path().is_dir() {
             continue;
@@ -470,12 +505,7 @@ fn runs(since: SystemTime) -> Vec<String> {
                 }
                 let ask = std::fs::read_to_string(f.path()).unwrap_or_default();
                 let answer = result_of(&root.join(format!("{stamp}.stream")));
-                let who_said = if who_name == "_domain" { "the site's own agent".to_owned() } else { who_name.clone() };
-                let mut r = format!("### {host} ({who_said})\nASKED: {}\n", clip(&ask, 700));
-                if !answer.is_empty() {
-                    r.push_str(&format!("REPORTED: {}\n", clip(&prose(&answer), 1600)));
-                }
-                found.push((at, r));
+                found.push((at, Run { host: host.clone(), who: who_name.clone(), ask, answer }));
             }
         }
     }
@@ -544,6 +574,35 @@ const REQUESTS: &str = "select coalesce(json_agg(x order by x.at desc), '[]') fr
 
 #[cfg(test)]
 mod tests {
+
+    /// The real week's material, on a machine with the platform's records:
+    /// `cargo test --release -- --ignored week_material_spans --nocapture`.
+    #[test]
+    #[ignore]
+    fn week_material_spans() {
+        let m = super::material(7 * 24 * 60);
+        let runs = m.matches("### ").count();
+        println!("{} chars, {} runs; {}", m.len(), runs, m.lines().find(|l| l.starts_with("[")).unwrap_or("no sampling note"));
+        println!("commits section: {}, requests section: {}", m.contains("\nCOMMITS\n"), m.contains("\nREQUESTS FROM PEOPLE"));
+    }
+
+    /// A week's runs fill the briefing from end to end of the window, not its
+    /// last day; a short window keeps every run whole.
+    #[test]
+    fn a_long_window_is_sampled_across_its_whole_span() {
+        let (few, each) = super::spread(10, 60_000);
+        assert_eq!((few.len(), each), (10, super::RUN_FULL_CHARS));
+        let (day, each) = super::spread(86, 60_000);
+        assert_eq!(day.len(), 86, "a day's runs all fit, shortened");
+        assert!(each < super::RUN_FULL_CHARS && each * 86 <= 60_000);
+        let (week, each) = super::spread(639, 60_000);
+        assert_eq!(each, super::RUN_MIN_CHARS);
+        assert!(week.len() * each <= 60_000);
+        assert_eq!(week[0], 0, "the newest run is in");
+        assert!(*week.last().unwrap() >= 639 - 639 / week.len() - 1, "and one from the window's start");
+        assert!(week.windows(2).all(|w| w[1] > w[0]));
+        assert!(super::spread(0, 60_000).0.is_empty());
+    }
     #[test]
     fn a_reply_is_read_as_words() {
         let r = "## What changed\n\n**Listen** is under every reply - see [the release](https://cove.ndexr.io/x).\n\n```bash\nrm -rf /\n```\n\n- one `thing`\n- see https://example.com now\n\n| a | b |\n|---|---|\n| 1 | 2 |";

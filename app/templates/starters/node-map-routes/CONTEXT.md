@@ -9,14 +9,14 @@ needs a second van. Click the map to add a stop, drag the depot, or scatter
 new stops around six high streets.
 
 A Node.js app on its own server, standard library only (no npm). The map is
-Leaflet 1.3.1, kept in static/lib/leaflet (BSD-2, its LICENSE beside it);
+Leaflet 1.3.1, kept in static/vendor/leaflet (BSD-2, its LICENSE beside it);
 tiles come from OpenStreetMap.
 
 ## Files
 - server.js - the routing (km, nearestNeighbour, twoOpt, solve), POST
   /api/solve, /health, and the static files
 - static/index.html, app.js, style.css - the page; live.js reloads it on save
-- static/lib/leaflet/ - the map library
+- static/vendor/leaflet/ - the map library
 - .cove/ - how Cove builds, starts and stops it (APP-CONTRACT.md)
 
 The page asks with relative paths (api/solve, __live), so it works at / and
