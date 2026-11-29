@@ -8302,7 +8302,12 @@ impl Ide {
         let screen = ctx.content_rect();
         // Most of the screen: a project list with room to say what each one
         // is (it was a 520 pt box of one-line rows).
-        let w = (screen.width() - 32.0).clamp(260.0, 980.0);
+        // On a desk most of the window, and a fixed height (below): at 980 pt,
+        // shrinking to what it listed, typing a new name left one "+ Create"
+        // row in a thin strip (operator, 2026-11-29: "projects panel feels
+        // VERY small especially here on desktop starting a new domain").
+        let desk = screen.width() >= 900.0;
+        let w = if desk { (screen.width() * 0.86).clamp(860.0, 1180.0) } else { (screen.width() - 32.0).clamp(260.0, 980.0) };
         let busy = self.tab_busy.lock().unwrap().clone().unwrap_or_default();
         let open_tabs = self.tabs.open.clone();
         let facts = |h: &str| RowFacts { tab: open_tabs.iter().any(|t| t == h), going: busy.get(h).copied().unwrap_or(0) };
@@ -8312,7 +8317,7 @@ impl Ide {
         egui::Modal::new(egui::Id::new("new-project")).show(ctx, |ui| {
             ui.set_width(w);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Projects").size(20.0).strong().color(theme::text_strong()));
+                ui.label(RichText::new("Projects").font(theme::display(if desk { 24.0 } else { 20.0 })).color(theme::text_strong()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("✕").size(15.0)).frame(false).min_size(egui::vec2(32.0, 32.0))).on_hover_text("close · Esc").clicked() {
                         close = true;
@@ -8327,9 +8332,10 @@ impl Ide {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut name)
                         .hint_text("type a name: go to it, or create it")
-                        .font(egui::TextStyle::Monospace)
+                        .font(egui::FontId::monospace(if desk { 17.0 } else { 14.0 }))
+                        .margin(egui::Margin::symmetric(10, if desk { 10 } else { 6 }))
                         .desired_width(fw)
-                        .min_size(egui::vec2(0.0, 36.0)),
+                        .min_size(egui::vec2(0.0, if desk { 46.0 } else { 36.0 })),
                 );
                 if focus {
                     r.request_focus();
@@ -8353,8 +8359,9 @@ impl Ide {
                 ui.label(RichText::new(n).size(13.5).color(theme::warn()));
             }
             ui.add_space(4.0);
-            let row = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Button::new(t).min_size(egui::vec2(ui.available_width(), 34.0)).truncate());
-            egui::ScrollArea::vertical().max_height((screen.height() - 230.0).max(220.0)).auto_shrink([false, true]).show(ui, |ui| {
+            let row = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Button::new(t).min_size(egui::vec2(ui.available_width(), if desk { 46.0 } else { 34.0 })).truncate());
+            let list_h = (screen.height() - 230.0).max(220.0);
+            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(if desk { list_h } else { 0.0 }).auto_shrink([false, !desk]).show(ui, |ui| {
                 let share = |ui: &mut egui::Ui, o: &api::OfferedShare, accept: &mut Option<api::OfferedShare>| {
                     let what = crate::ui::ide::access::role_words(&o.role);
                     let r = row(ui, RichText::new(format!("↘ Accept and open {} · from {} · {what}", o.domain, o.owner)).size(13.0).color(theme::ok()));
@@ -8442,7 +8449,7 @@ impl Ide {
                     }
                     // A software project's name (names.rs) not here: its saved
                     // repository, never a fresh empty domain standing in for it.
-                    if restorable && row(ui, RichText::new(format!("⤓ Restore {text}")).size(13.5).color(theme::ok())).on_hover_text("clone its saved repository, every version, into your domains").clicked() {
+                    if restorable && row(ui, RichText::new(format!("⤓ Restore {text}")).size(if desk { 16.0 } else { 13.5 }).color(theme::ok())).on_hover_text("clone its saved repository, every version, into your domains").clicked() {
                         restore = Some(text.clone());
                     }
                     if !hits.is_empty() && !offers.is_empty() {
@@ -8450,7 +8457,7 @@ impl Ide {
                     }
                     for (i, h) in offers.iter().take(3).enumerate() {
                         let first = i == 0 && hits.is_empty() && !restorable;
-                        let r = row(ui, RichText::new(format!("+ Create {h}{}", if first { "  ⏎" } else { "" })).size(13.5).color(theme::ok()));
+                        let r = row(ui, RichText::new(format!("+ Create {h}{}", if first { "  ⏎" } else { "" })).size(if desk { 16.0 } else { 13.5 }).color(theme::ok()));
                         if r.on_hover_text("create it, then choose what it starts as").clicked() {
                             create = Some(h.clone());
                         }
