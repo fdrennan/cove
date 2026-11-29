@@ -1549,6 +1549,10 @@ pub struct Ide {
     pub tabs_vertical: bool,
     /// The phone's full-screen list of tabs is open (sidebar.rs tab_manager).
     pub tab_manager_open: bool,
+    /// When the projects were last read, and which had an agent at work the
+    /// last time that was asked: a run ending reads them again (tab_strip).
+    domains_read_at: f64,
+    tab_busy_was: std::collections::BTreeMap<String, u32>,
     /// The open project's app settings (settings_tab.rs), in the tab that was
     /// Account's.
     settings: crate::ui::ide::settings_tab::SettingsPane,
@@ -2070,6 +2074,8 @@ impl Ide {
             account: Default::default(),
             tabs_vertical: false,
             tab_manager_open: false,
+            domains_read_at: 0.0,
+            tab_busy_was: Default::default(),
             settings: Default::default(),
             glimpse: Default::default(),
             glimpse_said: None,
@@ -6943,6 +6949,28 @@ impl Ide {
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(4));
         let busy = self.tab_busy.lock().unwrap().clone().unwrap_or_default();
+        // The projects' marks and titles follow what they become: read again
+        // every minute, and the moment an agent finishes in one of them (a
+        // conversion, a rewrite, a new CONTEXT.md title). Read once, a tab
+        // kept the framework it was converted from until a reload (operator,
+        // 2026-11-29: "icons and meta data should get updated over time").
+        let finished = self.tab_busy_was.iter().any(|(h, n)| *n > 0 && busy.get(h).copied().unwrap_or(0) == 0);
+        if finished || now - self.domains_read_at > 60.0 {
+            self.domains_read_at = now;
+            self.domains_asked = false;
+            self.ask_domains(ctx);
+        }
+        self.tab_busy_was = busy.clone();
+        // The project in front takes its fresh mark and title too.
+        if let Some(d) = self.domain.as_mut() {
+            if let Some(fresh) = listed.iter().find(|x| x.host == d.host && x.path == d.path) {
+                if fresh.framework != d.framework || fresh.title != d.title || fresh.language != d.language {
+                    d.framework = fresh.framework.clone();
+                    d.title = fresh.title.clone();
+                    d.language = fresh.language.clone();
+                }
+            }
+        }
         let mut act: Option<TabAct> = None;
         let mut tapped = false;
         let small = ui.ctx().content_rect().width() < 600.0;

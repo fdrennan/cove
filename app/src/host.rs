@@ -2613,9 +2613,16 @@ fn convert_domain(host: &str, starter: &str) -> Result<crate::api::Converted, St
     seed_into(&dir, starter);
     let _ = capture_within(&format!("cd {} && git add -A && git commit -qm {}", shell_quote(&dir.display().to_string()), shell_quote(&format!("convert: {from} -> {starter} (the old app is in {was_rel})"))), Duration::from_secs(30));
     let domain = domain_at(&dir).ok_or_else(|| "converted, but it does not read back as a domain".to_owned())?;
+    // Started, as a new project is (apps.rs start_new): up, then build. Built
+    // only, a Shiny module converted to a port app stayed routed to the
+    // platform and showed nothing until Up was pressed.
     let app = crate::host::apps::status(&dir);
-    if app.kind == "port" && app.verbs.iter().any(|v| v == "build") {
-        let _ = crate::host::apps::action(host, &dir, "build");
+    if app.kind == "port" {
+        if app.verbs.iter().any(|v| v == "up") {
+            let _ = crate::host::apps::start_new(host, &dir);
+        } else if app.verbs.iter().any(|v| v == "build") {
+            let _ = crate::host::apps::action(host, &dir, "build");
+        }
     }
     Ok(crate::api::Converted { domain, was: was_rel, from })
 }

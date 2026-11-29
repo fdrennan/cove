@@ -1,5 +1,8 @@
 {
+  "id": "/",
   "name": "Cove",
+  "lang": "en",
+  "dir": "ltr",
   "short_name": "Cove",
   "description": "Build and manage scientific software, kernel to user.",
   "start_url": "/",

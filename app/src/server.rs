@@ -1164,7 +1164,16 @@ pub fn static_file(root: &Path, p: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         let page = String::from_utf8_lossy(&data).replace("\"./cove.js\"", &format!("\"./cove.js?v={v}\"")).replace("\"./cove_bg.wasm\"", &format!("\"./cove_bg.wasm?v={v}\""));
         return Response::from_data(page.into_bytes()).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", "no-cache"));
     }
-    Response::from_data(data).with_header(header("Content-Type", ct))
+    // The page asks for cove.js and cove_bg.wasm with ?v=<build> (above), so
+    // a release is a new URL: they keep for a year. Icons, the splash and the
+    // share image for a day. Sent with none, a browser guessed, and the 15.6 MB
+    // wasm was asked for again (2026-11-29 health check).
+    let cache = match f.extension().and_then(|e| e.to_str()) {
+        Some("js" | "wasm") => "public, max-age=31536000, immutable",
+        Some("png" | "svg" | "webp" | "ico" | "webmanifest") => "public, max-age=86400",
+        _ => "no-cache",
+    };
+    Response::from_data(data).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", cache))
 }
 
 /// A server stays current on its own, the way laptop.svbt's autoupdate timer

@@ -30,6 +30,8 @@ cp "$here/packaging/linux/io.ndexr.cove.svg" "$out/icon.svg"
 # A web app on a phone's Home Screen opens full screen: its manifest and icon.
 cp "$here/web/manifest.webmanifest" "$out/"
 cp "$here/packaging/macos/cove-icon-1024.png" "$out/icon.png"
+# The picture a link to Cove shows when shared (index.html og:image), 1200x630.
+cp "$here/web/og.png" "$out/og.png"
 # The loading page's photograph - the one backdrop.rs paints behind the app.
 cp "$here/assets/backdrops/star-trails-1920.webp" "$out/splash.webp"
 echo "✓ $out ($(du -sh "$out" | cut -f1))"

@@ -18,7 +18,23 @@
 <link rel="apple-touch-icon" href="icon.png">
 <title>Cove</title>
 <meta name="description" content="Cove: from an idea to a running application. Say what to build and an agent builds it beside you, live on your own domain, on scientific software built from source and traced to the kernel. Open source.">
-<link rel="icon" href="icon.svg">
+<!-- A signed-in application, here and on every server that runs Cove: not a
+     page for search engines (ndexr.io is the public front). -->
+<meta name="robots" content="noindex, nofollow">
+<!-- What a link to Cove shows when shared. Relative, so the same page works
+     on cove.ndexr.io, a person's own server and the desktop. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Cove">
+<meta property="og:title" content="Cove · scientific software, from source to running">
+<meta property="og:description" content="Say what to build and an agent builds it beside you, on R, Python, Julia and Rust from a stack built from source.">
+<meta property="og:image" content="og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Cove mark and name over a night sky: scientific software, from source to running.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- SVG for browsers that draw it, PNG for those that do not (Safari). -->
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon.png" type="image/png" sizes="1024x1024">
 <style>
   /* Regolith tokens (src/theme.rs): the same ground, text and teal the app paints. */
   :root {
@@ -172,9 +188,16 @@
   @media (max-width: 900px) { .art { max-width: 230px; } .asks { display: none; } .lead { margin-top: 12px; }
                               .detail { font-size: .95rem; } .features { margin-top: 14px; } .stage { padding-top: 12px; } }
   @media (max-width: 900px) and (max-height: 760px) { .art { display: none; } }
+
+  /* Those who ask their system for less motion get the page still: the
+     splash's rises, pulses and climbing trace stop where they end. */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
+<noscript><p style="color:#eef1f5;font:16px system-ui,sans-serif;padding:24px">Cove runs in your browser and needs JavaScript and WebAssembly. Turn JavaScript on for this site and reload.</p></noscript>
 <!-- cove serve: the same UI as the desktop app, compiled to WebAssembly (src/main.rs, wasm32). -->
 <canvas id="ndexr"></canvas>
 <script>
