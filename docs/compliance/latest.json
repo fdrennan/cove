@@ -1,10 +1,10 @@
 {
-  "at": "2026-11-29T03:55:45Z",
-  "cove_commit": "dff3b8c0",
+  "at": "2026-11-29T06:03:11Z",
+  "cove_commit": "bcf91fb9",
   "counts": {
-    "pass": 11,
+    "pass": 13,
     "fail": 0,
-    "skip": 2
+    "skip": 0
   },
   "checks": [
     {
@@ -24,11 +24,11 @@
       "tool": "Cove",
       "duty": "Every crate linked into Cove is usable under a permissive licence (nothing copyleft reaches Cove's code)",
       "gate": true,
-      "status": "skip",
-      "evidence": "no cargo metadata given (--metadata)",
+      "status": "pass",
+      "evidence": "476 of 476 crates resolve to an allowed licence",
       "check": "cove.dependency-licences",
       "product": "cove",
-      "summary": "no cargo metadata given (--metadata)",
+      "summary": "476 of 476 crates resolve to an allowed licence",
       "details": {}
     },
     {
@@ -36,11 +36,11 @@
       "tool": "Cove",
       "duty": "THIRD-PARTY-NOTICES.txt matches the Cargo.lock being built",
       "gate": true,
-      "status": "skip",
-      "evidence": "no cargo metadata given (--metadata)",
+      "status": "pass",
+      "evidence": "dependencies sha256 9e2f1007cc847a95; file current; 417 crates from their own notice files, 59 from canonical texts",
       "check": "cove.notices-current",
       "product": "cove",
-      "summary": "no cargo metadata given (--metadata)",
+      "summary": "dependencies sha256 9e2f1007cc847a95; file current; 417 crates from their own notice files, 59 from canonical texts",
       "details": {}
     },
     {
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "78698 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "evidence": "79555 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "78698 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "summary": "79555 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 78698,
+        "cove_lines": 79555,
         "reference_lines": 408860,
         "allow_listed": 27,
         "matches": []

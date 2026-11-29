@@ -242,6 +242,7 @@ impl Pipeline {
         let stale = self.asked.as_ref().is_some_and(|(s, _)| *s != self.set);
 
         egui::ScrollArea::vertical().id_salt("pipeline").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(6.0);
             self.set_row(ui, &f);
             ui.add_space(8.0);
             let Some(set) = f.sets.iter().find(|s| s.set == self.set).cloned() else {
@@ -310,7 +311,9 @@ impl Pipeline {
                 if li > 0 {
                     ui.add_space(10.0);
                 }
-                ui.label(RichText::new(*lang).font(theme::display(13.0)).color(theme::text_strong()));
+                // As tall as the buttons beside it, so it sits on their line.
+                let w = ui.fonts_mut(|f| f.layout_no_wrap((*lang).to_owned(), theme::display(13.0), theme::text_strong()).size().x);
+                ui.add_sized([w, 28.0], egui::Label::new(RichText::new(*lang).font(theme::display(13.0)).color(theme::text_strong())));
                 for s in sets.iter().filter(|s| s.language == *lang) {
                     let worst = s.stages.iter().map(|st| state_rank(&st.state)).max().unwrap_or(0);
                     let on = s.set == self.set;
