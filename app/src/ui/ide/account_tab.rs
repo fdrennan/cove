@@ -71,6 +71,9 @@ pub enum Place {
 pub fn place(account: Option<&Result<AccountView, String>>, settings: Option<&Result<SettingsView, String>>) -> Option<Place> {
     match (account, settings) {
         (Some(Ok(_)), _) => Some(Place::Ndexr),
+        // ndexr's own platform is an ndexr account before its answer is in
+        // (the account's R takes ~20 s; the page waited on it, 2026-11-29).
+        (None, Some(Ok(s))) if s.platform => Some(Place::Ndexr),
         (Some(Err(_)), Some(Ok(s))) if !s.platform => Some(if s.served_as.trim().is_empty() { Place::ThisComputer } else { Place::OwnServer(s.served_as.trim().to_owned()) }),
         (Some(Err(_)), Some(Err(_))) => Some(Place::ThisComputer),
         _ => None,
@@ -148,6 +151,10 @@ impl AccountPane {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.label(RichText::new("Account").font(theme::display(24.0)).color(theme::text_strong()));
                 ui.add_space(12.0);
+                if let Some(Ok(v)) = &got {
+                    who(ui, v);
+                    ui.add_space(8.0);
+                }
                 if let Some(p) = &place {
                     let (what, c) = match p {
                         Place::Ndexr => ("ndexr account".to_owned(), theme::primary()),
@@ -199,7 +206,13 @@ impl AccountPane {
                 banner(ui, &e, theme::alt());
                 return;
             }
-            None => return,
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Reading your ndexr account").size(13.5).color(theme::text()));
+                });
+                return;
+            }
         };
 
         let mut revoke: Option<String> = None;
@@ -214,8 +227,7 @@ impl AccountPane {
             // A dashboard (operator, 2026-11-29: "cleaner and less spread ...
             // should look like a dashboard"): who, then the numbers, then the
             // cards two by two where there is room.
-            profile(ui, &v);
-            ui.add_space(GAP);
+            links(ui, &v);
             tiles(ui, &v);
             ui.add_space(GAP);
             let wide = ui.available_width() > 1000.0;
@@ -744,42 +756,32 @@ fn cell_state(v: &AccountView) -> (&'static str, Color32) {
     }
 }
 
-/// Who you are: a monogram, your name and email, your role and cell as
-/// badges, and your two addresses.
-fn profile(ui: &mut egui::Ui, v: &AccountView) {
+/// Who you are, in the page's head: a monogram, your name, your role.
+fn who(ui: &mut egui::Ui, v: &AccountView) {
     let name = v.username.clone().unwrap_or_else(|| v.email.split('@').next().unwrap_or("").to_owned());
-    egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::moss())).corner_radius(10.0).inner_margin(egui::Margin::symmetric(PAD as i8, 18)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 24.0, theme::primary());
-            let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, initial, theme::display(21.0), theme::bg());
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&name).font(theme::display(19.0)).color(theme::text_strong()));
-                    ui.add_space(4.0);
-                    if v.is_admin {
-                        badge(ui, "Admin", theme::amber());
-                    }
-                    let (s, c) = cell_state(v);
-                    badge(ui, &format!("Cell {}", s.to_lowercase()), c);
-                });
-                ui.add(egui::Label::new(RichText::new(&v.email).size(13.0).color(theme::text())).wrap());
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
-                    if let Some(pd) = &v.personal_domain {
-                        ui.hyperlink_to(RichText::new(format!("{pd} ↗")).size(12.5), format!("https://{pd}"));
-                    }
-                    if let Some(c) = &v.cell {
-                        ui.hyperlink_to(RichText::new(format!("{} ↗", c.trim_start_matches("https://"))).size(12.5), c);
-                    }
-                });
-            });
-        });
+    let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
+    ui.painter().circle_filled(r.center(), 14.0, theme::primary());
+    let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, initial, theme::display(14.0), theme::bg());
+    ui.label(RichText::new(&name).font(theme::display(16.0)).color(theme::text_strong())).on_hover_text(&v.email);
+    if v.is_admin {
+        badge(ui, "Admin", theme::amber());
+    }
+}
+
+/// Your email and your two addresses, one line under the head.
+fn links(ui: &mut egui::Ui, v: &AccountView) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.label(RichText::new(&v.email).size(13.0).color(theme::text()));
+        if let Some(pd) = &v.personal_domain {
+            ui.hyperlink_to(RichText::new(format!("{pd} ↗")).size(13.0), format!("https://{pd}"));
+        }
+        if let Some(c) = &v.cell {
+            ui.hyperlink_to(RichText::new(format!("{} ↗", c.trim_start_matches("https://"))).size(13.0), c);
+        }
     });
+    ui.add_space(12.0);
 }
 
 /// Four numbers across the page: what it is, the number, one line under it.
@@ -997,5 +999,6 @@ mod tests {
         assert_eq!(place(Some(&none), Some(&laptop)), Some(Place::ThisComputer));
         assert_eq!(place(Some(&none), Some(&platform)), None, "the platform without an account is an error to show, not a place");
         assert_eq!(place(None, Some(&own)), None, "still asking");
+        assert_eq!(place(None, Some(&platform)), Some(Place::Ndexr), "the platform says so before the account answers");
     }
 }

@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T16:21Z · Account knows where this Cove runs: on ndexr it is your ndexr account; on your own server or a computer with no ndexr account it shows that machine instead - its address, Claude and OpenAI with Connect beside each, its projects and its stack - and it reads as a dashboard: who you are in the head, the numbers across, the cards two by two
+- 2026-11-29T16:15Z · A published site whose app runs on its own port is routed to it as soon as the project is open, however the app was started: a site converted from a Shiny module (learn.ndexr.io to Node) kept sending visitors to the old module and answered 5xx
 - 2026-11-29T13:12Z · On a phone, Convert and Create in the project chooser stay on screen: the list of frameworks makes room for them (the button had been below the screen's edge)
 - 2026-11-29T06:07Z · Builds › Pipeline redrawn: the set's name and counts in one line, its stages as one track (✓ ok, ! behind, ✕ missing, each said in words), the fix in its own strip, the packages as one bar, and the ones not on this machine listed by name under their stage - the wall of squares only when asked for
 - 2026-11-29T05:49Z · Sites looks cleaner: one bar with the search, Focus and Grid and a View menu for tiles across, zoom and height; each site a rounded card with its framework, a running or stopped label, Site · Agent · Logs as tabs and an Open button, and the selected site outlined and underlined
