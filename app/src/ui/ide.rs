@@ -233,6 +233,10 @@ fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: boo
     // in the light themes - it did not stand out.
     if on {
         chrome_tab_shape(ui.painter(), rect, theme::bg());
+        // The tab in front marked as a shape, not only a shade: a bar along
+        // its top in the strongest text colour (operator, 2026-11-29: "i keep
+        // losing where a tab is and what tab i am on").
+        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + 6.0, rect.top()), egui::pos2(rect.right() - 6.0, rect.top() + 3.0)), 1.5, theme::text_strong());
     } else {
         let fill = theme::lift(theme::ground(), if hovered { 0.12 } else { 0.06 });
         ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, fill);
@@ -267,7 +271,8 @@ fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: boo
     if !pinned {
         // The ×'s room is the name's whether or not × shows (tab_width).
         let right = x_rect.left() - 4.0;
-        let mut job = egui::text::LayoutJob::single_section(tab_name(host, paused), egui::TextFormat { font_id: egui::FontId::proportional(TAB_FONT), color: if on { theme::text_strong() } else { theme::text() }, ..Default::default() });
+        let font_id = if on { theme::display(TAB_FONT) } else { egui::FontId::proportional(TAB_FONT) };
+        let mut job = egui::text::LayoutJob::single_section(tab_name(host, paused), egui::TextFormat { font_id, color: if on { theme::text_strong() } else { theme::text() }, ..Default::default() });
         job.wrap = egui::text::TextWrapping::truncate_at_width((right - x).max(10.0));
         let galley = p.layout_job(job);
         p.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::text());

@@ -187,6 +187,9 @@ struct Saved {
     /// Dark, Light or the system's (setup.rs; View › Theme).
     #[serde(default)]
     theme: crate::ui::setup::ThemePref,
+    /// How this person sees colour (View › Colour vision; theme::Vision).
+    #[serde(default)]
+    vision: theme::Vision,
     /// First-start setup has been through (or skipped) on this machine / browser.
     #[serde(default)]
     setup_seen: bool,
@@ -473,6 +476,7 @@ impl App {
             saved.zoom_tab = None;
         }
         crate::ui::setup::follow_theme(saved.theme, &cc.egui_ctx);
+        theme::set_vision(&cc.egui_ctx, saved.vision);
         let mut setup = crate::ui::setup::Setup::default();
         // Easy to get into (operator, 2026-10-19: "do not ask questions about
         // setting up claude, you give the person their free commands"): in a
@@ -1409,6 +1413,25 @@ impl App {
                                 crate::ui::setup::follow_theme(p, ctx);
                             }
                         }
+                    });
+                    // Colour vision: the state colours (done, building, failed)
+                    // for how this person sees colour (theme::Vision).
+                    let vision_now = theme::vision();
+                    crate::ui::kit::theme::menu_fold(ui, "Colour vision", vision_now.label(), false, |ui| {
+                        for v in theme::Vision::ALL {
+                            let on = vision_now == v;
+                            let t = if on { RichText::new(format!("✓ {}", v.label())).font(theme::display(13.0)).color(theme::text_strong()) } else { RichText::new(format!("   {}", v.label())).size(13.0) };
+                            if ui.add(egui::Button::new(t).frame(false).min_size(egui::vec2(0.0, if small { 36.0 } else { 26.0 }))).clicked() {
+                                self.saved.vision = v;
+                                theme::set_vision(ctx, v);
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            for (c, w) in [(theme::ok(), "done"), (theme::amber(), "working"), (theme::alt(), "failed")] {
+                                ui.label(RichText::new("■").size(16.0).color(c));
+                                ui.label(RichText::new(w).size(12.5).color(theme::text()));
+                            }
+                        });
                     });
                     // Drag a tab to a corner for a window there; this puts them back.
                     if item(ui, "Reset window layout", "") {
@@ -3645,9 +3668,14 @@ impl App {
                 continue;
             }
             let on = m == self.mode;
-            let t = RichText::new(name).size(size).color(if on { theme::text_strong() } else { theme::muted() });
+            let t = if on { RichText::new(name).font(theme::display(size)).color(theme::text_strong()) } else { RichText::new(name).size(size).color(theme::muted()) };
             let b = egui::Button::selectable(on, t).min_size(egui::vec2(w, if small { 34.0 } else { 0.0 }));
-            if ui.add(b).on_hover_text(tip).clicked() && !on {
+            let r = ui.add(b);
+            // Where you are, as a shape: the bar under it (theme::selected_bar).
+            if on {
+                theme::selected_bar(ui.painter(), r.rect);
+            }
+            if r.on_hover_text(tip).clicked() && !on {
                 self.mode = m;
                 if m == Mode::Ide {
                     self.saved.zoom_tab = None;

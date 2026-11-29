@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T04:51Z · Builds › Pipeline: pick an environment and see every package by how far it has got - not built yet, building (and on which machine), failed, built, published to the repo, on this machine - with the set's stages as tiles and each package's journey a click away; submit a package for build there and watch it move
 - 2026-11-29T03:55Z · View() shows up to 10,000 rows of a typical data frame, not 1000, and a click on a column's header sorts it
 - 2026-11-29T03:52Z · Ctrl+/ comments or uncomments the selected lines (Ctrl+Shift+C in the desktop app), at their shared indent, with the file's own mark: # for R, Python, shell and Julia, // for JavaScript and Rust, -- for SQL
 - 2026-11-29T03:34Z · F1 on a name in the editor or a console shows its help - R's page in the Viewer, Python's in the console - and ?topic and help() in R show the page there too

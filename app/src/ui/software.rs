@@ -2555,12 +2555,18 @@ pub fn segment(ui: &mut egui::Ui, name: &str, tip: &str, on: bool) -> egui::Resp
 /// `segment` at a size: the Builds mode's three groups larger than the views
 /// under each, so which question is being answered reads first.
 fn sized_segment(ui: &mut egui::Ui, name: &str, tip: &str, on: bool, size: f32) -> egui::Response {
-    let t = RichText::new(name).size(size).color(if on { theme::text_strong() } else { theme::muted() });
+    // The one in use: bold, outlined in the strongest text colour, a bar
+    // under it (theme::selected_bar) - not a shade of grey (2026-11-29).
+    let t = if on { RichText::new(name).font(theme::display(size)).color(theme::text_strong()) } else { RichText::new(name).size(size).color(theme::muted()) };
     let b = egui::Button::new(t)
         .fill(if on { theme::surface_hi() } else { Color32::TRANSPARENT })
-        .stroke(Stroke::new(1.0, if on { theme::pane_brd() } else { Color32::TRANSPARENT }))
+        .stroke(Stroke::new(if on { 1.5 } else { 1.0 }, if on { theme::text_strong() } else { Color32::TRANSPARENT }))
         .corner_radius(4);
-    ui.add(b).on_hover_text(tip)
+    let r = ui.add(b);
+    if on {
+        theme::selected_bar(ui.painter(), r.rect);
+    }
+    r.on_hover_text(tip)
 }
 
 fn pick_chip(chips: u8, bit: u8) -> u8 {

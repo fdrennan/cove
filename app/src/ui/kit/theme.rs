@@ -121,13 +121,92 @@ token!(/// mute: eyebrows, dividers, idle controls.
     hush);
 token!(/// the one accent - links, focus, primary.
     primary);
-token!(/// the focus mark (the active tab, the cursor), and warnings.
-    amber);
-token!(ok);
-token!(warn);
 // ── status accents ──
+// ok, warn, amber and alt carry states (done, building, failed), and in every
+// palette they were green, amber and red: the pair red-green colour vision
+// cannot tell apart, the most common kind (operator, 2026-11-29: "im seriously
+// color blind"). `Vision` swaps them for Okabe and Ito's colours, which differ
+// in lightness as well as hue; every state also has a word or a shape beside
+// its colour where it is shown.
+/// the focus mark (the active tab, the cursor), and warnings.
+pub fn amber() -> Color32 {
+    vision_color(Role::Warn).unwrap_or_else(|| rgb(pal().amber))
+}
+pub fn ok() -> Color32 {
+    vision_color(Role::Ok).unwrap_or_else(|| rgb(pal().ok))
+}
+pub fn warn() -> Color32 {
+    vision_color(Role::Warn).unwrap_or_else(|| rgb(pal().warn))
+}
 token!(net);
-token!(alt);
+pub fn alt() -> Color32 {
+    vision_color(Role::Bad).unwrap_or_else(|| rgb(pal().alt))
+}
+
+/// How the person sees colour: the state colours follow it (View › Colour
+/// vision, kept with the layout).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Vision {
+    #[default]
+    Standard,
+    /// Deuteranopia and protanopia: red and green alike.
+    RedGreen,
+    /// Tritanopia: blue and yellow alike.
+    BlueYellow,
+}
+
+impl Vision {
+    pub const ALL: [Vision; 3] = [Vision::Standard, Vision::RedGreen, Vision::BlueYellow];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Vision::Standard => "Standard",
+            Vision::RedGreen => "Red-green safe",
+            Vision::BlueYellow => "Blue-yellow safe",
+        }
+    }
+}
+
+static VISION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn vision() -> Vision {
+    match VISION.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Vision::RedGreen,
+        2 => Vision::BlueYellow,
+        _ => Vision::Standard,
+    }
+}
+
+/// Put `v` in effect: the state colours, and the widgets that hold them.
+pub fn set_vision(ctx: &egui::Context, v: Vision) {
+    VISION.store(v as u8, std::sync::atomic::Ordering::Relaxed);
+    set_palette(ctx, current());
+}
+
+#[derive(Clone, Copy)]
+enum Role {
+    Ok,
+    Warn,
+    Bad,
+}
+
+/// A state's colour for the vision in effect; None = the palette's own.
+/// Okabe and Ito (2008): blue, yellow and vermillion for red-green, whose
+/// lightness differs too; sky blue, reddish purple and vermillion for
+/// blue-yellow. Darker shades on the light palettes, for contrast on white.
+fn vision_color(r: Role) -> Option<Color32> {
+    let light = is_light();
+    let h = match (vision(), r) {
+        (Vision::Standard, _) => return None,
+        (Vision::RedGreen, Role::Ok) => if light { 0x0072b2 } else { 0x56b4e9 },
+        (Vision::RedGreen, Role::Warn) => if light { 0x8a6d00 } else { 0xf0e442 },
+        (Vision::RedGreen, Role::Bad) => if light { 0xb34700 } else { 0xe66100 },
+        (Vision::BlueYellow, Role::Ok) => if light { 0x00796b } else { 0x4fd1c5 },
+        (Vision::BlueYellow, Role::Warn) => if light { 0xa0457a } else { 0xcc79a7 },
+        (Vision::BlueYellow, Role::Bad) => if light { 0xc0392b } else { 0xff6b5b },
+    };
+    Some(rgb(h))
+}
 
 // ── the RStudio chrome, in those tokens ──
 /// A pane's tab strip.
@@ -229,8 +308,11 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     v.faint_bg_color = surface();
     v.code_bg_color = surface();
     v.hyperlink_color = primary();
-    v.selection.bg_fill = { let p = primary(); Color32::from_rgba_unmultiplied(p.r(), p.g(), p.b(), if light { 0x38 } else { 0x40 }) };
-    v.selection.stroke = Stroke::new(1.0, primary());
+    // A selected button (and selected text) in a clear tint, its label in
+    // the strongest text colour: selection must read without telling hues
+    // apart (operator, 2026-11-29: "i keep losing ... what tab i am on").
+    v.selection.bg_fill = { let p = primary(); Color32::from_rgba_unmultiplied(p.r(), p.g(), p.b(), if light { 0x50 } else { 0x60 }) };
+    v.selection.stroke = Stroke::new(1.0, text_strong());
     v.window_stroke = Stroke::new(1.0, moss());
     v.text_cursor.stroke = Stroke::new(2.0, amber());
 
@@ -584,12 +666,22 @@ pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut 
     }
 }
 
-/// One tab in a strip, RStudio's way: the active tab takes the pane's colour
-/// and Regolith's amber focus mark along its top. `dot` paints a status light before
-/// the label; `closable` adds an × that reports through the second value.
+/// The mark of what is selected - a tab, a segment, a view: a thick bar in
+/// the strongest text colour along `rect`'s foot. A shape and a lightness,
+/// so it reads whatever colours a person can tell apart (2026-11-29).
+pub fn selected_bar(p: &egui::Painter, rect: Rect) {
+    let r = Rect::from_min_max(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0), egui::pos2(rect.right() - 2.0, rect.bottom()));
+    p.rect_filled(r, 1.5, text_strong());
+}
+
+/// One tab in a strip, RStudio's way: the active tab takes the pane's colour,
+/// a bold label and a bar along its foot (selected_bar). `dot` paints a status
+/// light before the label; `closable` adds an × that reports through the
+/// second value.
 pub fn tab(ui: &mut egui::Ui, label: &str, active: bool, dot: Option<Color32>, closable: bool) -> (Response, bool) {
     let color = if active { text_strong() } else { muted() };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
+    let font = if active { display(12.0) } else { FontId::proportional(12.0) };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let lead = if dot.is_some() { 14.0 } else { 0.0 };
     let tail = if closable { 16.0 } else { 0.0 };
     let size = egui::vec2(galley.size().x + 20.0 + lead + tail, ui.available_height());
@@ -597,7 +689,7 @@ pub fn tab(ui: &mut egui::Ui, label: &str, active: bool, dot: Option<Color32>, c
     let p = ui.painter();
     if active {
         p.rect_filled(rect, 0.0, bg());
-        p.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, amber()));
+        selected_bar(p, rect);
     } else if resp.hovered() {
         p.rect_filled(rect, 0.0, surface_hi());
     }
