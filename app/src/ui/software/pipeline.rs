@@ -262,7 +262,12 @@ impl Pipeline {
                 None => HashMap::new(),
             };
             let subs = self.submissions(&set.set);
-            let mut cells: Vec<(String, Stage)> = f.rows.iter().map(|r| (r.name.clone(), stage_of(r, builds.get(&r.name.to_lowercase()).map_or(&[][..], |v| v.as_slice())))).collect();
+            // Records never built on purpose: `Source: base` comes with R itself,
+            // `windows-only` cannot build on Linux. They were "not built yet"
+            // (stats, RDCOMClient in R/4.6.1-bioc3.23, 2026-11-29).
+            let by_design = |r: &PfRow| matches!(r.source.as_str(), "base" | "windows-only");
+            let skipped: Vec<String> = f.rows.iter().filter(|r| by_design(r)).map(|r| format!("{} ({})", r.name, if r.source == "base" { "comes with R" } else { "Windows only" })).collect();
+            let mut cells: Vec<(String, Stage)> = f.rows.iter().filter(|r| !by_design(r)).map(|r| (r.name.clone(), stage_of(r, builds.get(&r.name.to_lowercase()).map_or(&[][..], |v| v.as_slice())))).collect();
             for (n, _, _) in &subs {
                 if !f.rows.iter().any(|r| r.name.eq_ignore_ascii_case(n)) {
                     cells.push((n.clone(), Stage::Submitted));
@@ -283,6 +288,10 @@ impl Pipeline {
             self.progress_bar(ui, &counts, cells.len());
             ui.add_space(10.0);
             self.attention(ui, &cells);
+            if !skipped.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("Not built here, on purpose: {}", skipped.join(", "))).size(13.0).color(theme::text()));
+            }
             ui.add_space(10.0);
             self.submit_row(ui, ctx, backend, &set);
             ui.add_space(10.0);
