@@ -112,6 +112,10 @@ struct State {
     subs: HashSet<String>,
     /// Code the agent gave while auto-run was on, for the consoles to take.
     outbox: Vec<(Lang, String)>,
+    /// Asks typed while a run was going, waiting their turn, first first
+    /// (operator review, 2026-11-28: "a visible queue per site ... asks become
+    /// tickets, not interruptions"). Each starts when the thread is idle.
+    queue: Vec<String>,
     /// A turn's stand-in key ("+N") to the run id it was given, so the
     /// Inputs page can follow a turn it sent across the swap.
     aliases: HashMap<String, String>,
@@ -299,8 +303,44 @@ pub struct Carry {
     pub as_it_was: bool,
 }
 
+/// The decision a reply asks for: its last line starting `DECISION:`, as
+/// the question and the options written in [brackets] after it.
+fn decision_in(events: &[AgentEvent]) -> Option<(String, Vec<String>)> {
+    let text: String = events.iter().filter(|e| e.kind == "text").map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n");
+    let line = text.lines().rev().map(|l| l.trim().trim_start_matches(['*', '#', '>', ' ']).trim()).find(|l| l.starts_with("DECISION:") || l.starts_with("DECISION NEEDED:"))?;
+    let rest = line.split_once(':').map_or("", |(_, r)| r).trim();
+    let mut options = Vec::new();
+    let mut question = String::new();
+    let mut s = rest;
+    while let Some(a) = s.find('[') {
+        question.push_str(&s[..a]);
+        let Some(b) = s[a..].find(']') else { break };
+        let o = s[a + 1..a + b].trim();
+        if !o.is_empty() {
+            options.push(o.to_owned());
+        }
+        s = &s[a + b + 1..];
+    }
+    question.push_str(s);
+    let question = question.trim().trim_end_matches(['-', ':', ' ']).to_owned();
+    (!question.is_empty()).then_some((question, options))
+}
+
+/// How many projects' threads are kept while their tabs are away.
+const THREADS_KEEP: usize = 24;
+
 pub struct AgentPane {
     st: Arc<Mutex<State>>,
+    /// The threads of the projects switched away from, each with when it
+    /// was left: coming back shows it at once, as it was, its runs followed
+    /// on from where they were (operator review, 2026-11-28: "every tab
+    /// switch reloads the thread", "loading the thread…" on each switch).
+    parked: HashMap<String, (Arc<Mutex<State>>, f64)>,
+    /// The console's last lines as show() last had them, for a queued ask
+    /// started from tick().
+    console_tail: String,
+    /// Replies with a decision whose report has been unfolded.
+    open_reports: HashSet<String>,
     input: String,
     model: String,
     /// How the next turn may act (`MODES`).
@@ -463,6 +503,9 @@ impl Default for AgentPane {
     fn default() -> Self {
         AgentPane {
             st: Default::default(),
+            parked: HashMap::new(),
+            console_tail: String::new(),
+            open_reports: HashSet::new(),
             input: String::new(),
             model: default_model(),
             mode: default_mode(),
@@ -560,8 +603,53 @@ impl AgentPane {
         self.input = text.to_owned();
     }
 
-    fn load(&self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+    /// A parked thread's history asked again, with what is on screen left
+    /// as it is until the answer replaces it (no "loading the thread…").
+    fn refresh(&self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        let st = self.st.clone();
+        let d = domain.to_owned();
+        backend.query(Query::AgentHistory { domain: d.clone() }, ctx, move |r: Result<Vec<AgentTurn>, String>| {
+            let mut s = st.lock().unwrap();
+            if s.loaded_for != d || !s.live.is_empty() {
+                return;
+            }
+            if let Ok(turns) = r {
+                let waiting: Vec<AgentTurn> = s.turns.iter().filter(|t| t.id.starts_with('+') && !t.done).cloned().collect();
+                s.turns = turns.into_iter().filter(|t| t.done || t.id.is_empty()).collect();
+                s.turns.extend(waiting);
+            }
+        });
+    }
+
+    fn load(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
         let now = ctx.input(|i| i.time);
+        // The thread being left is parked; one parked for `domain` comes
+        // back as it was. Callbacks still out write into the state they were
+        // made for, parked or not, so nothing lands in the wrong thread.
+        let leaving = self.st.lock().unwrap().loaded_for.clone();
+        if !leaving.is_empty() && leaving != domain {
+            let back = self.parked.remove(domain);
+            let old = std::mem::replace(&mut self.st, back.as_ref().map(|(st, _)| st.clone()).unwrap_or_default());
+            self.parked.insert(leaving, (old, now));
+            // Kept within THREADS_KEEP: the longest-parked with no run going goes.
+            while self.parked.len() > THREADS_KEEP {
+                let idle = self.parked.iter().filter(|(_, (st, _))| st.lock().unwrap().live.is_empty()).min_by(|a, b| a.1 .1.total_cmp(&b.1 .1)).map(|(k, _)| k.clone());
+                match idle {
+                    Some(k) => self.parked.remove(&k),
+                    None => break,
+                };
+            }
+            if let Some((_, left_at)) = back {
+                // Its runs pick up from their offsets (poll). Away a while
+                // with nothing running: its history is asked again behind
+                // what is shown, for turns made elsewhere meanwhile.
+                let quiet = self.st.lock().unwrap().live.is_empty();
+                if quiet && now - left_at > 30.0 {
+                    self.refresh(backend, ctx, domain);
+                }
+                return;
+            }
+        }
         {
             let mut s = self.st.lock().unwrap();
             // Asked again after a restart: not before its time, and what is on
@@ -860,6 +948,71 @@ impl AgentPane {
         }
         self.poll(backend, ctx);
         self.speak_done(backend, ctx);
+        self.next_queued(backend, ctx, &d.host);
+    }
+
+    /// The first queued ask, once nothing runs in the thread: sent as if
+    /// typed, with what is in the box now and its files set aside and back.
+    fn next_queued(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        let next = {
+            let mut s = self.st.lock().unwrap();
+            if s.loading || !s.live.is_empty() || s.starting > 0 || s.queue.is_empty() || s.loaded_for != domain {
+                return;
+            }
+            s.queue.remove(0)
+        };
+        let draft = std::mem::replace(&mut self.input, next);
+        let files = std::mem::take(&mut *self.attached.lock().unwrap());
+        let spoken = std::mem::take(&mut self.spoken);
+        let carry = self.carry.take();
+        let tail = self.console_tail.clone();
+        self.send(backend, ctx, domain, &tail);
+        self.input = draft;
+        *self.attached.lock().unwrap() = files;
+        self.spoken = spoken;
+        self.carry = carry;
+    }
+
+    /// The queue, over the message box: one line per ask, moved up or down,
+    /// or dropped; the first goes when the run in front finishes.
+    fn queue_rows(&mut self, ui: &mut egui::Ui) {
+        let q = self.st.lock().unwrap().queue.clone();
+        if q.is_empty() {
+            return;
+        }
+        let mut act: Option<(usize, i8)> = None;
+        egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("Queued · {} - each starts when the run going ends", q.len())).size(12.5).strong().color(theme::text_strong()));
+            for (i, text) in q.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).size(12.5).color(theme::text_strong()));
+                    let line = text.lines().next().unwrap_or("");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("✕").on_hover_text("drop it").clicked() {
+                            act = Some((i, 0));
+                        }
+                        if i + 1 < q.len() && ui.small_button("↓").on_hover_text("later").clicked() {
+                            act = Some((i, 1));
+                        }
+                        if i > 0 && ui.small_button("↑").on_hover_text("sooner").clicked() {
+                            act = Some((i, -1));
+                        }
+                        ui.add(egui::Label::new(RichText::new(line).size(12.5).color(theme::text())).truncate()).on_hover_text(text.as_str());
+                    });
+                });
+            }
+        });
+        if let Some((i, how)) = act {
+            let mut s = self.st.lock().unwrap();
+            match how {
+                0 => {
+                    s.queue.remove(i);
+                }
+                1 => s.queue.swap(i, i + 1),
+                _ => s.queue.swap(i, i - 1),
+            }
+        }
     }
 
     /// Each run that finished with Speak on: its reply goes to brief.rs
@@ -1057,6 +1210,8 @@ impl AgentPane {
         let open = *self.show_know.get_or_insert(false);
         let (mut toggle, mut picked) = (false, None);
         let mut resend: Option<String> = None;
+        // A decision's option pressed: sent as the answer.
+        let mut decided: Option<String> = None;
         let (mut listen, mut listen_stop): (Option<(String, String)>, bool) = (None, false);
         {
             let k = self.know.lock().unwrap();
@@ -1200,6 +1355,40 @@ impl AgentPane {
                         continue;
                     }
                     ui.add_space(3.0);
+                    // A finished reply that asks for a decision: the question
+                    // first, one button per option, the report folded under
+                    // it (operator review, 2026-11-28: "the one real question
+                    // ... is the last line"). Agents write it as a line
+                    // `DECISION: <question> [option] [option]`.
+                    let asked = if going { None } else { decision_in(&t.events) };
+                    let folded = asked.is_some() && !self.open_reports.contains(&t.id);
+                    if let Some((q, options)) = &asked {
+                        egui::Frame::new().fill(theme::primary().gamma_multiply(0.14)).stroke(egui::Stroke::new(2.0, theme::primary())).corner_radius(10).inner_margin(12).show(ui, |ui| {
+                            ui.set_width(tw - 26.0);
+                            ui.label(RichText::new("Your decision").size(12.5).strong().color(theme::primary()));
+                            ui.add(egui::Label::new(RichText::new(q).size(15.0).strong().color(theme::text_strong())).wrap());
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for o in options {
+                                    if ui.add(theme::primary_button(o)).on_hover_text("send this as your answer").clicked() {
+                                        decided = Some(o.clone());
+                                    }
+                                }
+                                let word = if folded { "Read the report ▸" } else { "Fold the report ▾" };
+                                if ui.add(egui::Button::new(RichText::new(word).size(13.0)).min_size(egui::vec2(0.0, 28.0))).clicked() {
+                                    if folded {
+                                        self.open_reports.insert(t.id.clone());
+                                    } else {
+                                        self.open_reports.remove(&t.id);
+                                    }
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+                    }
+                    if folded {
+                        continue;
+                    }
                     agent_card(ui, tw, |ui| {
                         let mut left = budget;
                         let mut group = 0usize;
@@ -1332,12 +1521,15 @@ impl AgentPane {
         // Never blocked: a message sent while others work starts its own run
         // beside them, as exec's composer does.
         let mut send = false;
+        // Ctrl/Cmd+Enter runs it now, beside a run going; Enter queues it.
+        let mut run_now = false;
         if ui.memory(|m| m.has_focus(input_id)) {
             send = ui.input_mut(|i| {
                 let mut hit = false;
                 i.events.retain(|e| match e {
                     egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift && !hit => {
                         hit = true;
+                        run_now = modifiers.command;
                         false
                     }
                     _ => true,
@@ -1385,11 +1577,12 @@ impl AgentPane {
                 let w = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left() - 2.0).max(120.0);
                 ui.set_width(w);
                 ui.set_max_width(w);
+                self.queue_rows(ui);
                 self.attachment_chips(ui);
                 self.carry_chip(ui);
                 let hint = match (narrow, going > 0) {
                     (true, _) => "Message the agent…",
-                    (false, true) => "Send another - it runs alongside the ones working · Shift+Enter for a new line",
+                    (false, true) => "Enter queues it for after the run going · Ctrl+Enter runs it now · Shift+Enter for a new line",
                     (false, false) => "Tell the agent what to build · Enter sends · Shift+Enter for a new line",
                 };
                 // Long text scrolls inside the box, which stops growing at
@@ -1515,6 +1708,11 @@ impl AgentPane {
             self.input = q;
             send = true;
         }
+        if let Some(q) = decided {
+            self.input = q;
+            send = true;
+            run_now = true;
+        }
         if listen_stop {
             self.st.lock().unwrap().reading = None;
         }
@@ -1537,8 +1735,22 @@ impl AgentPane {
                 }
             });
         }
+        self.console_tail = console_tail.to_owned();
         if send && !uploading {
-            self.send(backend, ctx, &d.host, console_tail);
+            // A run going: the ask waits its turn (next_queued), unless asked
+            // to run now or it carries files or a thread brought back, which
+            // belong to this moment.
+            let busy = { let s = self.st.lock().unwrap(); !s.live.is_empty() || s.starting > 0 };
+            let plain = self.attached.lock().unwrap().is_empty() && self.carry.is_none() && self.spoken.is_empty();
+            let typed = self.input.trim().to_owned();
+            if busy && !run_now && plain && !typed.is_empty() {
+                self.st.lock().unwrap().queue.push(typed);
+                self.input.clear();
+                self.draft_saved.clear();
+                crate::ui::agent::drafts::save(&d.host, "");
+            } else {
+                self.send(backend, ctx, &d.host, console_tail);
+            }
         }
         run
     }
@@ -2310,6 +2522,16 @@ fn ask_prompt(domain: &str, file: Option<&str>, folder: &str, reach: u8, what: &
 
 #[cfg(test)]
 mod tests {
+
+    /// A reply's decision line becomes the card: its question and options.
+    #[test]
+    fn a_decision_line_is_found_with_its_options() {
+        let ev = |t: &str| vec![super::AgentEvent { kind: "text".into(), text: t.into() }];
+        let r = "Deploys failed twice.\n\n**DECISION:** Dig into the image build now, or wait for exec? [Dig in now] [Wait for exec]\n";
+        assert_eq!(super::decision_in(&ev(r)), Some(("Dig into the image build now, or wait for exec?".into(), vec!["Dig in now".into(), "Wait for exec".into()])));
+        assert_eq!(super::decision_in(&ev("DECISION NEEDED: post it today?")), Some(("post it today?".into(), vec![])));
+        assert_eq!(super::decision_in(&ev("Nothing to decide here.")), None);
+    }
     /// What setup chose is what a new session starts on; anything not in the
     /// menus is ignored, never passed on as a model or a mode.
     #[test]

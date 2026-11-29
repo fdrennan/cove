@@ -10009,7 +10009,9 @@ mod site_frame {
     /// alive) while another site is in front; coming back shows them as they
     /// were. Its `seq` (Ide `site_seqs`) moves only for a change to that site.
     /// At most SITE_KEEP sites are kept; the one shown longest ago goes.
-    const SITE_KEEP: usize = 6;
+    /// Six was fewer than the tabs people keep open: the operator's review
+    /// (2026-11-28, 12 tabs) had a site load from scratch on most switches.
+    const SITE_KEEP: usize = 16;
     fn site_ids(slot: usize) -> [String; 2] {
         [format!("ndexr-viewer-site-{slot}"), format!("ndexr-viewer-site-{slot}-b")]
     }
