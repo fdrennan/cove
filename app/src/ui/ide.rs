@@ -3774,7 +3774,10 @@ impl Ide {
         let found = if self.find.open { self.find_bar(ui, ctx) } else { Vec::new() };
         let current = self.find.at;
         let scroll_line = self.scroll_line.take();
-        let mark = self.debug_mark.clone().filter(|(p, _)| *p == self.docs[self.cur].path).map(|(_, l)| l);
+        // The stopped line, only while the file in front holds it (an edited
+        // or shorter copy cannot be marked past its end).
+        let lines_now = self.docs[self.cur].text.split('\n').count();
+        let mark = self.debug_mark.clone().filter(|(p, l)| *p == self.docs[self.cur].path && *l <= lines_now).map(|(_, l)| l);
         let scroll_to_mark = mark.is_some() && self.debug_scrolled != self.debug_mark;
         if scroll_to_mark {
             self.debug_scrolled = self.debug_mark.clone();
@@ -3873,8 +3876,20 @@ impl Ide {
                             ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, theme::primary()), egui::StrokeKind::Outside);
                         }
                     }
+                    // Down to a line, never sideways: a target as wide as the
+                    // text, centred, scrolled the view right past the line
+                    // numbers and the starts of lines (operator's screenshot,
+                    // 2026-11-29: stopped on line 92, `ui <- fluidPage(`, the
+                    // band showed over the right half of other lines and the
+                    // line itself was off the left edge). A thin strip at the
+                    // left edge, as tall as most of the view and centred on
+                    // the line: the least scroll that shows it puts the line
+                    // mid-view and the first column in sight.
+                    let view_h = ui.clip_rect().height();
+                    let left = ui.min_rect().left();
+                    let reach = |row: egui::Rect| egui::Rect::from_center_size(egui::pos2(left + 1.0, row.center().y), egui::vec2(2.0, (view_h * 0.8).max(row.height())));
                     if let Some(line) = scroll_line {
-                        ui.scroll_to_rect(row_rect(line), Some(egui::Align::Center));
+                        ui.scroll_to_rect(reach(row_rect(line)), None);
                     }
                     // The line R's debugger is stopped on: RStudio's yellow
                     // band and arrow, scrolled into view once per stop.
@@ -3885,7 +3900,7 @@ impl Ide {
                         ui.painter().rect_filled(band, 0.0, theme::amber().gamma_multiply(0.22));
                         ui.painter().text(egui::pos2(te.rect.left() - 4.0, y + row_h / 2.0), egui::Align2::RIGHT_CENTER, "▶", FontId::monospace(EDITOR_FONT * 0.8), theme::amber());
                         if scroll_to_mark {
-                            ui.scroll_to_rect(band, Some(egui::Align::Center));
+                            ui.scroll_to_rect(reach(row), None);
                         }
                     }
                 });
