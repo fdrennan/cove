@@ -171,6 +171,16 @@ pub enum Glyph {
     Grid,
     /// Search: a lens and its handle.
     Search,
+    /// Settings, Customize: a cog.
+    Gear,
+    /// Time, history, sessions: a clock face.
+    Clock,
+    /// Messages: a speech bubble.
+    Chat,
+    /// Account: a head and shoulders.
+    Person,
+    /// The Atlas: a globe, its meridian and equator.
+    Globe,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -282,6 +292,40 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             for (x, y) in [(-6.5f32, -6.0f32), (0.75, -6.0), (-6.5, 0.75), (0.75, 0.75)] {
                 line(&[(x, y), (x + 5.75, y), (x + 5.75, y + 5.25), (x, y + 5.25), (x, y)]);
             }
+        }
+        Glyph::Gear => {
+            let ring = |r: f32| -> Vec<(f32, f32)> { (0..=24).map(|k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; (r * a.cos(), r * a.sin()) }).collect() };
+            line(&ring(4.2));
+            line(&ring(1.6));
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                line(&[(4.2 * a.cos(), 4.2 * a.sin()), (6.6 * a.cos(), 6.6 * a.sin())]);
+            }
+        }
+        Glyph::Clock => {
+            let pts: Vec<(f32, f32)> = (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; (6.0 * a.cos(), 6.0 * a.sin()) }).collect();
+            line(&pts);
+            line(&[(0.0, -3.8), (0.0, 0.0), (2.8, 1.8)]);
+        }
+        Glyph::Chat => {
+            line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]);
+            line(&[(-3.5, -2.0), (3.5, -2.0)]);
+            line(&[(-3.5, 0.5), (1.5, 0.5)]);
+        }
+        Glyph::Person => {
+            let head: Vec<(f32, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; (2.8 * a.cos(), -3.0 + 2.8 * a.sin()) }).collect();
+            line(&head);
+            let shoulders: Vec<(f32, f32)> = (0..=12).map(|k| { let a = std::f32::consts::PI + k as f32 / 12.0 * std::f32::consts::PI; (5.5 * a.cos(), 6.5 + 4.8 * a.sin()) }).collect();
+            line(&shoulders);
+            line(&[(-5.5, 6.5), (5.5, 6.5)]);
+        }
+        Glyph::Globe => {
+            let ell = |rx: f32, ry: f32| -> Vec<(f32, f32)> { (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; (rx * a.cos(), ry * a.sin()) }).collect() };
+            line(&ell(6.2, 6.2));
+            line(&ell(2.6, 6.2));
+            line(&[(-6.2, 0.0), (6.2, 0.0)]);
+            line(&[(-5.2, -3.2), (5.2, -3.2)]);
+            line(&[(-5.2, 3.2), (5.2, 3.2)]);
         }
         Glyph::Search => {
             let pts: Vec<(f32, f32)> = (0..=24).map(|k| {

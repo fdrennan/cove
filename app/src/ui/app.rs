@@ -190,6 +190,9 @@ struct Saved {
     /// How this person sees colour (View › Colour vision; theme::Vision).
     #[serde(default)]
     vision: theme::Vision,
+    /// Vertical tabs and the sidebar (ide/sidebar.rs; Customize, View).
+    #[serde(default)]
+    nav: crate::ui::ide::sidebar::NavPrefs,
     /// First-start setup has been through (or skipped) on this machine / browser.
     #[serde(default)]
     setup_seen: bool,
@@ -1433,6 +1436,21 @@ impl App {
                             }
                         });
                     });
+                    // Vertical tabs and the sidebar (ide/sidebar.rs), as
+                    // Firefox's Customize sidebar; here too, so a hidden one
+                    // comes back.
+                    if !small {
+                        let nav = &mut self.saved.nav;
+                        let words = if nav.vertical && !nav.hidden { "Tabs along the top" } else if nav.vertical { "Show the sidebar" } else { "Vertical tabs" };
+                        if item(ui, words, "") {
+                            if nav.vertical && nav.hidden {
+                                nav.hidden = false;
+                            } else {
+                                nav.vertical = !nav.vertical;
+                                nav.hidden = false;
+                            }
+                        }
+                    }
                     // Drag a tab to a corner for a window there; this puts them back.
                     if item(ui, "Reset window layout", "") {
                         self.saved.grid = Grid::default();
@@ -3618,7 +3636,9 @@ impl App {
                 // navigation" its own level, not inside a menu). In their own
                 // left-to-right box, so the row's right-to-left order does not
                 // reverse them.
-                if !small {
+                // With the sidebar on, the views are in its foot (sidebar.rs
+                // Tool): the bar keeps the menu, full screen and the tabs' row.
+                if !small && !self.ide.tabs_vertical {
                     theme::tool_sep(ui);
                     let font = egui::FontId::proportional(12.5);
                     let pad = ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x;
@@ -4166,6 +4186,69 @@ impl App {
     /// Who sees what is host.rs visible_domains, the platform's own levels;
     /// nothing here widens them.
     /// Account mode: the account pane in one centred column, as Connect lays out.
+    /// The sidebar (ide/sidebar.rs), at the desk when vertical tabs are on:
+    /// the tabs down one side, the tools at its foot. Collapsed it is a column
+    /// of icons, wider while the pointer is over it if asked.
+    fn nav_sidebar(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
+        let small = ctx.content_rect().width() < 600.0;
+        let on = !small && self.saved.nav.vertical && !self.saved.nav.hidden;
+        self.ide.tabs_vertical = on;
+        if !on {
+            return;
+        }
+        let id = egui::Id::new("cove-sidebar-hover");
+        let hovered: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+        let nav = &self.saved.nav;
+        let wide = !nav.collapsed || (nav.expand_on_hover && hovered);
+        let w = if wide { crate::ui::ide::sidebar::WIDE } else { crate::ui::ide::sidebar::NARROW };
+        let frame = egui::Frame::new().fill(theme::ground()).inner_margin(egui::Margin::symmetric(6, 4));
+        let panel = if nav.right { egui::Panel::right("cove-sidebar") } else { egui::Panel::left("cove-sidebar") };
+        let mut prefs = self.saved.nav.clone();
+        use crate::ui::ide::sidebar::{SideIn, Tool};
+        let at = SideIn {
+            on: Some(match self.mode {
+                Mode::Ide => Tool::Workspace,
+                Mode::Connect => Tool::Sites,
+                Mode::Builds => Tool::Builds,
+                Mode::Atlas => Tool::Atlas,
+                Mode::Account => Tool::Account,
+                Mode::Go => Tool::Workspace,
+            }),
+            unread: self.inbox.unread().max(0) as usize,
+        };
+        let r = panel.resizable(false).exact_size(w).frame(frame).show(root, |ui| self.ide.sidebar(ui, ctx, &mut prefs, wide, at));
+        let over = r.response.rect.contains(ctx.pointer_hover_pos().unwrap_or_default());
+        if over != hovered {
+            ctx.data_mut(|d| d.insert_temp(id, over));
+            ctx.request_repaint();
+        }
+        self.saved.nav = prefs;
+        let out = r.inner;
+        if out.chosen {
+            self.mode = Mode::Ide;
+            self.saved.zoom_tab = None;
+        }
+        match out.tool {
+            Some(Tool::Workspace) => {
+                self.mode = Mode::Ide;
+                self.saved.zoom_tab = None;
+            }
+            Some(Tool::Sites) => self.mode = Mode::Connect,
+            Some(Tool::Builds) => self.mode = Mode::Builds,
+            Some(Tool::Atlas) => self.mode = Mode::Atlas,
+            Some(Tool::Account) => self.mode = Mode::Account,
+            Some(Tool::Messages) => {
+                if self.inbox.open {
+                    self.inbox.open = false;
+                } else {
+                    self.inbox.show_requests();
+                }
+            }
+            Some(Tool::Sessions) => self.sessions_open = true,
+            None => {}
+        }
+    }
+
     fn account_view(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         let pad: i8 = if compact(ctx) { 8 } else { 16 };
         // The ground behind white-on-ground cards, as a cloud console's
@@ -4853,6 +4936,12 @@ impl eframe::App for App {
             self.header(root, ctx);
             self.status_bar(root, ctx);
             self.help_panel(root, ctx);
+            self.nav_sidebar(root, ctx);
+        }
+        // A phone's tabs, full screen, when its tab count was tapped.
+        if self.ide.tab_manager(ctx) {
+            self.mode = Mode::Ide;
+            self.saved.zoom_tab = None;
         }
         self.sessions_window(ctx);
         match self.mode {

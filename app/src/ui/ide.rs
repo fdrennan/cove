@@ -20,6 +20,7 @@
 // The panes and pieces of the IDE.
 pub(crate) mod access;
 pub(crate) mod account_tab;
+pub(crate) mod sidebar;
 pub(crate) mod db;
 pub(crate) mod dock;
 pub(crate) mod gitview;
@@ -1543,6 +1544,11 @@ pub struct Ide {
     software: crate::ui::software::SoftwarePane,
     /// The Account tab, asked the first time it shows.
     account: crate::ui::ide::account_tab::AccountPane,
+    /// The project tabs are down the side (sidebar.rs): the top strip keeps
+    /// only its menu, + and Recap.
+    pub tabs_vertical: bool,
+    /// The phone's full-screen list of tabs is open (sidebar.rs tab_manager).
+    pub tab_manager_open: bool,
     /// The open project's app settings (settings_tab.rs), in the tab that was
     /// Account's.
     settings: crate::ui::ide::settings_tab::SettingsPane,
@@ -2062,6 +2068,8 @@ impl Ide {
             pkg_asked: [false; 4],
             software: Default::default(),
             account: Default::default(),
+            tabs_vertical: false,
+            tab_manager_open: false,
             settings: Default::default(),
             glimpse: Default::default(),
             glimpse_said: None,
@@ -6946,8 +6954,13 @@ impl Ide {
             // ⌄, every tab and the closed ones, at the strip's left end as
             // Chrome has it (operator, 2026-11-15: "tabs in chrome need the
             // menu to the left").
+            // On a phone, the tab count a phone's browser shows: every tab,
+            // full screen, a tap away (sidebar.rs tab_manager).
+            if small {
+                self.tab_count_button(ui);
+            }
             let list = egui::Button::new(RichText::new("⌄").size(15.0).color(theme::text_strong())).frame(false).min_size(egui::vec2(side, side));
-            egui::containers::menu::MenuButton::from_button(list).ui(ui, |ui| {
+            if !small { egui::containers::menu::MenuButton::from_button(list).ui(ui, |ui| {
                 theme::chrome_menu(ui, 260.0);
                 ui.label(RichText::new(format!("{} open", self.tabs.open.len())).size(12.0).strong().color(theme::text_strong()));
                 for host in self.tabs.open.clone() {
@@ -7004,7 +7017,7 @@ impl Ide {
                         ui.close();
                     }
                 }
-            });
+            }); }
             // + after the last tab, as in Chrome: its room is kept.
             // Room after the tabs for + and Recap (it was + alone, and Recap
             // ran over Workspace beside it: "RecWorkspace", 2026-11-22).
@@ -7016,7 +7029,7 @@ impl Ide {
             // the tabs on mobile ... the scrolling on the mobile is just too
             // hard"): + opens Projects, the same place a tab leads, and ⌄ lists
             // what is open.
-            if !small {
+            if !small && !self.tabs_vertical {
             let strip = egui::ScrollArea::horizontal().id_salt("project-tabs").max_width(room).auto_shrink([true, true]).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // The gap between tabs; the front tab's flares reach into it.
