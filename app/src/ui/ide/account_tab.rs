@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder};
 
-use crate::api::{AccountView, Query};
+use crate::api::{AccountView, ClaudeView, DomainInfo, OpenAiView, Query, SettingsView};
 use crate::backend::Backend;
 use crate::ui::kit::icons::Glyph;
 use crate::ui::kit::{bar, theme};
@@ -34,6 +34,47 @@ pub struct AccountPane {
     filter: String,
     /// Every domain listed, not the first page.
     all_domains: bool,
+    /// Where this Cove runs (`Place`): its settings, asked beside the account.
+    settings: Slot<Result<SettingsView, String>>,
+    /// A Cove with no ndexr account behind it shows the machine instead:
+    /// its AI providers and its projects.
+    claude: Slot<Result<ClaudeView, String>>,
+    openai: Slot<Result<OpenAiView, String>>,
+    projects: Slot<Result<Vec<DomainInfo>, String>>,
+    machine_asked: bool,
+    /// What a card asked the app to open (app.rs account_view takes it).
+    pub want: Option<Want>,
+}
+
+/// What the Account page asks the rest of the app to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    ConnectClaude,
+    ConnectOpenAi,
+    Settings,
+}
+
+/// Where this Cove runs, read from what answers (operator, 2026-11-29: "Cove
+/// account needs to be smart enough to know if its hook into a ndexr domain or
+/// a hosted domain on another system"): an ndexr account answered - the
+/// platform, a cell, the desktop signed in; none did and this is not the
+/// platform - a server of the person's own (by the name it is reached at) or
+/// this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Ndexr,
+    OwnServer(String),
+    ThisComputer,
+}
+
+/// The place, once both answers are in; None while either is out.
+pub fn place(account: Option<&Result<AccountView, String>>, settings: Option<&Result<SettingsView, String>>) -> Option<Place> {
+    match (account, settings) {
+        (Some(Ok(_)), _) => Some(Place::Ndexr),
+        (Some(Err(_)), Some(Ok(s))) if !s.platform => Some(if s.served_as.trim().is_empty() { Place::ThisComputer } else { Place::OwnServer(s.served_as.trim().to_owned()) }),
+        (Some(Err(_)), Some(Err(_))) => Some(Place::ThisComputer),
+        _ => None,
+    }
 }
 
 impl AccountPane {
@@ -64,6 +105,21 @@ impl AccountPane {
         }
         let q = if revoking { Query::RevokeKey { key_id: revoke } } else { Query::Account };
         backend.query(q, ctx, done);
+        if !revoking {
+            let slot = self.settings.clone();
+            backend.query(Query::Settings, ctx, move |r: Result<SettingsView, String>| *slot.lock().unwrap() = Some(r));
+        }
+    }
+
+    /// The machine's own answers, for a Cove with no ndexr account.
+    fn ask_machine(&mut self, backend: &Backend, ctx: &egui::Context) {
+        self.machine_asked = true;
+        let c = self.claude.clone();
+        backend.query(Query::ClaudeStatus, ctx, move |r: Result<ClaudeView, String>| *c.lock().unwrap() = Some(r));
+        let o = self.openai.clone();
+        backend.query(Query::OpenAiStatus, ctx, move |r: Result<OpenAiView, String>| *o.lock().unwrap() = Some(r));
+        let p = self.projects.clone();
+        backend.query(Query::ListDomains, ctx, move |r: Result<Vec<DomainInfo>, String>| *p.lock().unwrap() = Some(r));
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) {
@@ -73,41 +129,77 @@ impl AccountPane {
         let busy = self.busy.load(Ordering::Relaxed);
         let got = self.got.lock().unwrap().clone();
         let note = self.note.lock().unwrap().clone();
+        let settings = self.settings.lock().unwrap().clone();
+        // The desktop app signed in to ndexr asked api.ndexr.io, not its
+        // server: an answer is enough there.
+        let place = match (&got, &settings) {
+            (Some(Ok(_)), _) => Some(Place::Ndexr),
+            _ => place(got.as_ref(), settings.as_ref()),
+        };
 
-        // The page's head, as a console's (operator, 2026-11-26: "needs to be
-        // 100x more professional, think amazon, anthropic, openai, google"):
-        // its name large, what it is about beside, one control at the right.
+        // The head: the page's name, where this Cove runs, one control.
         let mut refresh = false;
         ui.add_space(6.0);
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 36.0), Layout::right_to_left(Align::Center), |ui| {
-            refresh = bar::glyph(ui, Glyph::Refresh, "read your account again", !busy).clicked();
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 40.0), Layout::right_to_left(Align::Center), |ui| {
+            refresh = bar::glyph(ui, Glyph::Refresh, "read it again", !busy).clicked();
             if busy {
                 ui.spinner();
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.label(RichText::new("Account").font(theme::display(24.0)).color(theme::text_strong()));
+                ui.add_space(12.0);
+                if let Some(p) = &place {
+                    let (what, c) = match p {
+                        Place::Ndexr => ("ndexr account".to_owned(), theme::primary()),
+                        Place::OwnServer(h) => (format!("Your own server · {h}"), theme::ok()),
+                        Place::ThisComputer => ("This computer".to_owned(), theme::ok()),
+                    };
+                    badge(ui, &what, c);
+                }
             });
         });
-        ui.add_space(14.0);
+        ui.add_space(12.0);
         if refresh {
             self.confirm = None;
+            self.machine_asked = false;
             self.ask(backend, ctx, String::new());
         }
 
-        let v = match got {
-            None => {
-                ui.add_space(24.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Reading your account").color(theme::text()));
-                });
+        // On ndexr's platform an account that did not answer is an error
+        // to show, not a place to guess.
+        if place.is_none() {
+            if let (Some(Err(e)), Some(Ok(_))) = (&got, &settings) {
+                banner(ui, e, theme::alt());
                 return;
             }
+        }
+        let Some(place) = place else {
+            ui.add_space(24.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Finding out where this Cove runs").color(theme::text()));
+            });
+            return;
+        };
+        if place != Place::Ndexr {
+            if !self.machine_asked {
+                self.ask_machine(backend, ctx);
+            }
+            let s = settings.and_then(Result::ok);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 14.0);
+                self.machine(ui, &place, s.as_ref());
+                ui.add_space(24.0);
+            });
+            return;
+        }
+        let v = match got {
+            Some(Ok(v)) => v,
             Some(Err(e)) => {
                 banner(ui, &e, theme::alt());
                 return;
             }
-            Some(Ok(v)) => v,
+            None => return,
         };
 
         let mut revoke: Option<String> = None;
@@ -119,10 +211,14 @@ impl AccountPane {
             if let Some(n) = &note {
                 banner(ui, n, theme::alt());
             }
+            // A dashboard (operator, 2026-11-29: "cleaner and less spread ...
+            // should look like a dashboard"): who, then the numbers, then the
+            // cards two by two where there is room.
             profile(ui, &v);
             ui.add_space(GAP);
             tiles(ui, &v);
             ui.add_space(GAP);
+            let wide = ui.available_width() > 1000.0;
             if ui.available_width() > 820.0 {
                 ui.columns(2, |c| {
                     cell_card(&mut c[0], &v);
@@ -134,10 +230,19 @@ impl AccountPane {
                 claude_card(ui, &v);
             }
             ui.add_space(GAP);
-            self.domains(ui, &v);
-            ui.add_space(GAP);
-            if let Some(k) = self.keys(ui, &v) {
-                revoke = Some(k);
+            if wide {
+                let mut k = None;
+                ui.columns(2, |c| {
+                    self.domains(&mut c[0], &v);
+                    k = self.keys(&mut c[1], &v);
+                });
+                revoke = k;
+            } else {
+                self.domains(ui, &v);
+                ui.add_space(GAP);
+                if let Some(k) = self.keys(ui, &v) {
+                    revoke = Some(k);
+                }
             }
             ui.add_space(GAP);
             events(ui, &v);
@@ -146,6 +251,138 @@ impl AccountPane {
         if let Some(k) = revoke {
             self.confirm = None;
             self.ask(backend, ctx, k);
+        }
+    }
+
+    /// A Cove with no ndexr account: the machine is the account - where it
+    /// is reached, its AI providers, its projects and its stack, as a
+    /// dashboard; and what an ndexr account would add, in one line.
+    fn machine(&mut self, ui: &mut egui::Ui, place: &Place, s: Option<&SettingsView>) {
+        let claude = self.claude.lock().unwrap().clone();
+        let openai = self.openai.lock().unwrap().clone();
+        let projects = self.projects.lock().unwrap().clone();
+        let n_projects = match &projects {
+            Some(Ok(p)) => p.len().to_string(),
+            Some(Err(_)) => "?".into(),
+            None => "…".into(),
+        };
+        let claude_word = match &claude {
+            Some(Ok(c)) if c.kind != "none" && c.kind != "unknown" => ("Connected".to_owned(), if c.label.is_empty() { c.title.clone() } else { c.label.clone() }, true),
+            Some(Ok(_)) => ("Not connected".to_owned(), "Help › Connect Claude…".to_owned(), false),
+            Some(Err(e)) => ("Unknown".to_owned(), e.clone(), false),
+            None => ("…".to_owned(), String::new(), false),
+        };
+        let openai_word = match &openai {
+            Some(Ok(o)) if o.ready => ("Connected".to_owned(), o.how.clone(), true),
+            Some(Ok(_)) => ("Not connected".to_owned(), "Help › Connect OpenAI…".to_owned(), false),
+            Some(Err(e)) => ("Unknown".to_owned(), e.clone(), false),
+            None => ("…".to_owned(), String::new(), false),
+        };
+        let stack = s.map(|s| if s.stack_in_use.is_empty() { if s.stack.ok { "ndexr".to_owned() } else { "not mounted".to_owned() } } else { s.stack_in_use.clone() }).unwrap_or_default();
+        let revision = s.map(|s| if s.stack.revision.is_empty() { String::new() } else { format!("revision {}", s.stack.revision) }).unwrap_or_default();
+        let where_ = match place {
+            Place::OwnServer(h) => h.clone(),
+            _ => "this computer".to_owned(),
+        };
+        // The numbers across the top.
+        let items: [(&str, String, String, Color32); 4] = [
+            ("Projects", n_projects.clone(), format!("on {where_}"), theme::text_strong()),
+            ("Claude", claude_word.0.clone(), claude_word.1.clone(), if claude_word.2 { theme::ok() } else { theme::text_strong() }),
+            ("OpenAI", openai_word.0.clone(), openai_word.1.clone(), if openai_word.2 { theme::ok() } else { theme::text_strong() }),
+            ("Stack", stack, revision, theme::text_strong()),
+        ];
+        tile_row(ui, &items);
+        ui.add_space(GAP);
+        let two = ui.available_width() > 820.0;
+        let server_card = |ui: &mut egui::Ui| -> Option<Want> {
+            let mut want = None;
+            section(ui, if matches!(place, Place::OwnServer(_)) { "This server" } else { "This computer" }, "", |ui| {
+                if link(ui, "Settings").clicked() {
+                    want = Some(Want::Settings);
+                }
+            }, |ui| {
+                padded(ui, |ui| {
+                    row(ui, "Reached at", |ui| {
+                        ui.label(RichText::new(match place { Place::OwnServer(h) => h.as_str(), _ => "this computer only" }).size(13.0).color(theme::text_strong()));
+                    });
+                    let names = s.map(SettingsView::domains).unwrap_or_default();
+                    row(ui, "New projects", |ui| {
+                        let w = if names.is_empty() { "<name>.localhost".to_owned() } else { names.iter().map(|d| format!("<name>.{d}")).collect::<Vec<_>>().join(", ") };
+                        ui.add(egui::Label::new(RichText::new(w).size(13.0).color(theme::text_strong())).wrap());
+                    });
+                    row(ui, "Cove", |ui| {
+                        ui.label(RichText::new(format!("version {}", env!("CARGO_PKG_VERSION"))).size(13.0).color(theme::text_strong()));
+                    });
+                    row(ui, "ndexr account", |ui| {
+                        ui.add(egui::Label::new(RichText::new("None: this Cove runs on its own. Requests, messages and spoken replies go through ndexr's servers, so they are not here.").size(13.0).color(theme::text())).wrap());
+                    });
+                });
+            });
+            want
+        };
+        let ai_card = |ui: &mut egui::Ui| -> Option<Want> {
+            let mut want = None;
+            section(ui, "AI providers", "", |_| {}, |ui| {
+                padded(ui, |ui| {
+                    for (name, w, act) in [("Claude", &claude_word, Want::ConnectClaude), ("OpenAI", &openai_word, Want::ConnectOpenAi)] {
+                        row(ui, name, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                light(ui, if w.2 { theme::ok() } else { theme::hush() });
+                                ui.label(RichText::new(&w.0).size(13.0).color(theme::text_strong()));
+                                if !w.1.is_empty() && w.2 {
+                                    ui.label(RichText::new(&w.1).size(12.5).color(theme::text()));
+                                }
+                                if link(ui, if w.2 { "Change" } else { "Connect" }).clicked() {
+                                    want = Some(act);
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+            want
+        };
+        let mut want = None;
+        if two {
+            ui.columns(2, |c| {
+                want = server_card(&mut c[0]).or(want);
+                want = ai_card(&mut c[1]).or(want);
+            });
+        } else {
+            want = server_card(ui);
+            ui.add_space(GAP);
+            want = ai_card(ui).or(want);
+        }
+        ui.add_space(GAP);
+        // The projects, a table: name, what it is built with, what it is.
+        section(ui, "Projects", &n_projects, |_| {}, |ui| match &projects {
+            Some(Ok(p)) if p.is_empty() => empty(ui, "No projects yet. Make one from the + beside the project tabs."),
+            Some(Ok(p)) => {
+                let cols = [
+                    Col { title: "Project", w: FLEX, from: 0.0, right: false },
+                    Col { title: "Built with", w: 160.0, from: 520.0, right: false },
+                    Col { title: "What it is", w: FLEX, from: 700.0, right: false },
+                ];
+                table(ui, "acct-projects", &cols, p.len().min(PAGE), |ui, r, c| {
+                    let d = &p[r];
+                    match c {
+                        0 => {
+                            ui.add(egui::Label::new(RichText::new(&d.host).size(13.0).color(theme::text_strong())).truncate());
+                        }
+                        1 => {
+                            ui.add(egui::Label::new(RichText::new(if d.framework.is_empty() { d.language.as_str() } else { d.framework.as_str() }).size(12.5).color(theme::text())).truncate());
+                        }
+                        _ => {
+                            ui.add(egui::Label::new(RichText::new(&d.title).size(12.5).color(theme::text())).truncate());
+                        }
+                    }
+                });
+            }
+            Some(Err(e)) => empty(ui, e),
+            None => empty(ui, "Reading the projects…"),
+        });
+        if want.is_some() {
+            self.want = want;
         }
     }
 
@@ -569,6 +806,11 @@ fn tiles(ui: &mut egui::Ui, v: &AccountView) {
         ("Cell", cs.to_owned(), v.cell_last_seen.as_deref().map(|t| format!("Seen {}", when(Some(t), ""))).unwrap_or_default(), cc),
         ("Claude", claude, claude_sub, theme::text_strong()),
     ];
+    tile_row(ui, &items);
+}
+
+/// Four numbers across the page: what it is, the number, one line under it.
+fn tile_row(ui: &mut egui::Ui, items: &[(&str, String, String, Color32); 4]) {
     let n = if ui.available_width() > 620.0 { 4 } else { 2 };
     ui.columns(n, |cols| {
         for (i, (what, val, sub, c)) in items.iter().enumerate() {
@@ -735,4 +977,25 @@ fn events(ui: &mut egui::Ui, v: &AccountView) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Where this Cove runs, from what answered: an ndexr account wins;
+    /// without one, the platform's flag and the name it is reached at.
+    #[test]
+    fn the_place_follows_what_answers() {
+        use super::{place, Place};
+        use crate::api::{AccountView, SettingsView};
+        let acct: Result<AccountView, String> = Ok(AccountView::default());
+        let none: Result<AccountView, String> = Err("This Cove runs on its own".into());
+        let own = Ok(SettingsView { served_as: "cove.ndexr.dev".into(), ..Default::default() });
+        let laptop = Ok(SettingsView::default());
+        let platform = Ok(SettingsView { platform: true, served_as: "cove.ndexr.io".into(), ..Default::default() });
+        assert_eq!(place(Some(&acct), None), Some(Place::Ndexr), "an account is enough");
+        assert_eq!(place(Some(&none), Some(&own)), Some(Place::OwnServer("cove.ndexr.dev".into())));
+        assert_eq!(place(Some(&none), Some(&laptop)), Some(Place::ThisComputer));
+        assert_eq!(place(Some(&none), Some(&platform)), None, "the platform without an account is an error to show, not a place");
+        assert_eq!(place(None, Some(&own)), None, "still asking");
+    }
 }

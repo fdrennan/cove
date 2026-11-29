@@ -6199,6 +6199,12 @@ impl Ide {
         account.show(ui, ctx, backend);
     }
 
+    /// What the Account page's cards asked for (Connect Claude, Settings…),
+    /// once: app.rs account_view acts on it.
+    pub fn take_account_want(&mut self) -> Option<crate::ui::ide::account_tab::Want> {
+        self.account.want.take()
+    }
+
     pub fn files(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let current = self.listing.lock().unwrap().clone();
         let path = match &current {

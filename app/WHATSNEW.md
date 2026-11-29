@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T13:12Z · On a phone, Convert and Create in the project chooser stay on screen: the list of frameworks makes room for them (the button had been below the screen's edge)
 - 2026-11-29T06:07Z · Builds › Pipeline redrawn: the set's name and counts in one line, its stages as one track (✓ ok, ! behind, ✕ missing, each said in words), the fix in its own strip, the packages as one bar, and the ones not on this machine listed by name under their stage - the wall of squares only when asked for
 - 2026-11-29T05:49Z · Sites looks cleaner: one bar with the search, Focus and Grid and a View menu for tiles across, zoom and height; each site a rounded card with its framework, a running or stopped label, Site · Agent · Logs as tabs and an Open button, and the selected site outlined and underlined
 - 2026-11-29T05:31Z · Switching project tabs keeps each one's agent thread and site as they were: no "loading the thread…" and no reload of the site, for up to 16 sites

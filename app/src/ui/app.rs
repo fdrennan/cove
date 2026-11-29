@@ -4181,6 +4181,16 @@ impl App {
                 });
             });
         });
+        use crate::ui::ide::account_tab::Want;
+        match self.ide.take_account_want() {
+            Some(Want::ConnectClaude) => self.setup.start_claude(ctx),
+            Some(Want::ConnectOpenAi) => self.openai.open = true,
+            Some(Want::Settings) => {
+                self.mode = Mode::Ide;
+                self.ide.bring(crate::ui::ide::Tab::Account);
+            }
+            None => {}
+        }
     }
 
     /// Sites › Open tabs: the wall (sites.rs), in the same centred page as
