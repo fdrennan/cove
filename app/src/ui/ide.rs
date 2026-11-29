@@ -8592,7 +8592,16 @@ impl Ide {
                     });
                     ui.label(RichText::new(cat.what).size(14.5).color(theme::text()));
                     ui.add_space(10.0);
-                    egui::ScrollArea::vertical().max_height(max_h - 60.0).min_scrolled_height(max_h - 60.0).max_width(w).auto_shrink([true, false]).show(ui, |ui| {
+                    // The list leaves room for what is under it - the convert
+                    // choice and the button - measured the frame before: at
+                    // max_h - 60 it took a phone's whole screen and the button
+                    // was below its edge, out of reach (operator, 2026-11-29,
+                    // IMG_9013: "I can't push it").
+                    let foot_id = egui::Id::new("chooser-foot-h");
+                    let foot_h: f32 = ui.ctx().data(|d| d.get_temp(foot_id)).unwrap_or(if c.convert { 150.0 } else { 70.0 });
+                    let head_h = ui.min_rect().height();
+                    let list_h = (max_h - head_h - foot_h - 24.0).max(140.0);
+                    egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).max_width(w).auto_shrink([true, false]).show(ui, |ui| {
                         for (j, way) in cat.ways.iter().enumerate().filter(|(_, w)| offered(w)) {
                             let can = way.starter.is_some();
                             let on = c.way == Some(j);
@@ -8637,6 +8646,7 @@ impl Ide {
                         }
                     });
                     ui.add_space(6.0);
+                    let foot_top = ui.cursor().top();
                     let picked = c.way.and_then(|j| cat.ways.get(j)).filter(|w| w.starter.is_some());
                     // What the agent makes of the old app in the new framework.
                     if c.convert && picked.is_some() {
@@ -8672,6 +8682,11 @@ impl Ide {
                     if let Some(Err(e)) = c.outcome.lock().unwrap().as_ref() {
                         ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(format!("{}: {e}", if c.convert { "Not converted" } else { "Not created" })).size(14.0).color(theme::warn())).wrap());
+                    }
+                    let foot = ui.min_rect().bottom() - foot_top;
+                    if (foot - foot_h).abs() > 2.0 {
+                        ui.ctx().data_mut(|d| d.insert_temp(foot_id, foot));
+                        ui.ctx().request_repaint();
                     }
                 }
             }
