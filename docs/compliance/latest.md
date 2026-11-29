@@ -1,4 +1,4 @@
-# Licence compliance - 2026-11-29T03:46:54Z
+# Licence compliance - 2026-11-29T03:55:45Z
 
 Cove commit `dff3b8c0`. 11 pass, 0 fail, 2 skipped. Written by `onprem/compliance.py`; the duties are explained in `docs/ideas-and-licences.md`. Engineering evidence, not a legal opinion.
 
@@ -8,7 +8,7 @@ Cove commit `dff3b8c0`. 11 pass, 0 fail, 2 skipped. Written by `onprem/complianc
 | skip | `cove.dependency-licences` (gate) | Cove | Every crate linked into Cove is usable under a permissive licence (nothing copyleft reaches Cove's code) | no cargo metadata given (--metadata) |
 | skip | `cove.notices-current` (gate) | Cove | THIRD-PARTY-NOTICES.txt matches the Cargo.lock being built | no cargo metadata given (--metadata) |
 | PASS | `cove.notices-packaged` (gate) | Cove | Every package Cove ships carries LICENSE and the notices | deb, dmg, linux and windows builds copy LICENSE + THIRD-PARTY-NOTICES.txt |
-| PASS | `cove.not-derivative` (gate) | Cove | No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only) | 78583 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match |
+| PASS | `cove.not-derivative` (gate) | Cove | No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only) | 78698 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match |
 | PASS | `platform.no-marks-in-hostnames` (gate) | Cove + Inlet | No Posit mark (RStudio, Posit, Positron, Shiny) in any served ndexr hostname | 401 vhosts, none names a Posit mark |
 | PASS | `positron.not-hosted` (gate) | Positron | Positron (Elastic License 2.0) is not offered to others: no enabled vhost routes its sessions | no enabled vhost includes positron_sessions.conf |
 | PASS | `inlet.licence-text` | Inlet | The installed Inlet carries the AGPLv3 text and RStudio's NOTICE | COPYING is AGPLv3: yes; NOTICE 865416 bytes |
