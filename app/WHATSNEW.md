@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-29T20:31Z · The editor holds still when the debugger stops near the top or bottom of a file, or in a short function: it had kept re-scrolling, and the text jittered and blurred
 - 2026-11-29T20:08Z · The debugger shows where it stopped: the editor scrolls down to the marked line and keeps the line numbers and the start of the line in view, where it used to slide sideways past them; Find in files jumps the same way
 - 2026-11-29T19:23Z · A project's mark and title follow what it becomes: the tabs read them again every minute and when an agent finishes, so a converted app shows its new framework without a reload; Convert also starts the new app, as a new project does
 - 2026-11-29T19:23Z · Sharing a Cove link shows a proper card (title, line and picture), Safari gets a PNG icon, the loading page holds still for those who ask their system for less motion, and the app's files are cached until the next release

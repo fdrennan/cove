@@ -3885,9 +3885,21 @@ impl Ide {
                     // left edge, as tall as most of the view and centred on
                     // the line: the least scroll that shows it puts the line
                     // mid-view and the first column in sight.
+                    // The strip stays inside the text: one reaching past its
+                    // first or last line (a line near either end, a stopped
+                    // function's few lines of source) can never be shown
+                    // whole, and the editor chased it every frame - the text
+                    // jittered and blurred while stopped (operator,
+                    // 2026-11-29: "blurry text in the debugging window ...
+                    // fast jittering").
                     let view_h = ui.clip_rect().height();
                     let left = ui.min_rect().left();
-                    let reach = |row: egui::Rect| egui::Rect::from_center_size(egui::pos2(left + 1.0, row.center().y), egui::vec2(2.0, (view_h * 0.8).max(row.height())));
+                    let (top, bottom) = (te.rect.top(), te.rect.bottom());
+                    let reach = |row: egui::Rect| {
+                        let h = (view_h * 0.8).max(row.height()).min((bottom - top).max(row.height()));
+                        let y0 = (row.center().y - h / 2.0).clamp(top, (bottom - h).max(top));
+                        egui::Rect::from_min_size(egui::pos2(left, y0), egui::vec2(2.0, h))
+                    };
                     if let Some(line) = scroll_line {
                         ui.scroll_to_rect(reach(row_rect(line)), None);
                     }
