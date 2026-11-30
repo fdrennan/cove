@@ -60,6 +60,8 @@ enum Item<'a> {
 /// Which requests the list shows.
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Show {
+    /// What is new: answers not read yet, requests waiting on the team.
+    New,
     #[default]
     Active,
     Done,
@@ -103,6 +105,9 @@ pub struct Inbox {
     note: Option<String>,
     /// Requests whose thread this session has told the server it read.
     seen: std::collections::HashSet<(i64, usize)>,
+    /// Requests read in this window: they stay under New until it closes,
+    /// so the list does not jump while one is being read.
+    read_here: std::collections::HashSet<i64>,
     /// A request to hand to Exec: app.rs takes it, asks Exec, and gives the
     /// turn's key back through `handed`.
     pub to_exec: Option<(i64, String)>,
@@ -194,6 +199,22 @@ impl Inbox {
         self.open = true;
         self.tab = Tab::Requests;
         self.asked = f64::NEG_INFINITY;
+        self.read_here.clear();
+        // Open where the new things are: the badge said "10 new" and the
+        // window opened on Open requests, which held none of them (operator,
+        // 2026-11-30).
+        let (reqs, chat) = match self.view.lock().unwrap().as_ref() {
+            Some(Ok(v)) => (v.requests_new(), v.chat_new()),
+            _ => (0, 0),
+        };
+        if reqs > 0 {
+            self.show = Show::New;
+            self.picked = None;
+        } else if chat > 0 {
+            self.tab = Tab::Chat;
+        } else if self.show == Show::New {
+            self.show = Show::Active;
+        }
     }
 
     /// Exec's turn for request `id` started, as `key`.
@@ -311,10 +332,10 @@ impl Inbox {
                 }
             };
             ui.horizontal(|ui| {
-                let unread_people: i64 = v.people.iter().map(|p| p.unread).sum();
+                let (reqs, chat) = (v.requests_new(), v.chat_new());
                 let tabs = [
-                    (Tab::Requests, if v.admin && v.open > 0 { format!("Requests · {} open", v.open) } else { "Requests".to_owned() }),
-                    (Tab::Chat, if unread_people > 0 { format!("Chat · {unread_people} new") } else { "Chat".to_owned() }),
+                    (Tab::Requests, if reqs > 0 { format!("Requests · {reqs} new") } else if v.admin && v.open > 0 { format!("Requests · {} open", v.open) } else { "Requests".to_owned() }),
+                    (Tab::Chat, if chat > 0 { format!("Chat · {chat} new") } else { "Chat".to_owned() }),
                 ];
                 for (t, label) in tabs {
                     if crate::ui::software::segment(ui, &label, "", self.tab == t).clicked() && self.tab != t {
@@ -369,9 +390,25 @@ impl Inbox {
                 }
                 ui.separator();
             }
-            for (s, word) in [(Show::Active, "Open"), (Show::Done, "Done"), (Show::Every, "All")] {
-                if crate::ui::software::segment(ui, word, "", self.show == s).clicked() {
+            let fresh = v.requests.iter().filter(|r| r.unread || self.read_here.contains(&r.id)).count();
+            if fresh == 0 && self.show == Show::New {
+                self.show = Show::Active;
+            }
+            let new_word = format!("New · {fresh}");
+            let shows = [(Show::New, new_word.as_str()), (Show::Active, "Open"), (Show::Done, "Done"), (Show::Every, "All")];
+            for (s, word) in shows.into_iter().filter(|(s, _)| *s != Show::New || fresh > 0) {
+                if crate::ui::software::segment(ui, word, "", self.show == s).clicked() && self.show != s {
                     self.show = s;
+                    self.picked = None;
+                }
+            }
+            // Answers to my own requests can be put away in one go; others'
+            // requests waiting on the team stay until they are answered.
+            let mine_new: Vec<i64> = v.requests.iter().filter(|r| r.mine && r.unread).map(|r| r.id).collect();
+            if self.show == Show::New && !mine_new.is_empty() && ui.button(format!("Mark {} read", if mine_new.len() == 1 { "it".to_owned() } else { format!("all {}", mine_new.len()) })).clicked() {
+                for id in mine_new {
+                    self.read_here.insert(id);
+                    self.act(backend, ctx, InboxAct::Seen { id });
                 }
             }
         });
@@ -379,6 +416,7 @@ impl Inbox {
             .requests
             .iter()
             .filter(|r| match self.show {
+                Show::New => r.unread || self.read_here.contains(&r.id),
                 Show::Active => matches!(r.status.as_str(), "open" | "working"),
                 Show::Done => matches!(r.status.as_str(), "resolved" | "wontfix"),
                 Show::Every => true,
@@ -408,8 +446,9 @@ impl Inbox {
                 let picked = self.picked.and_then(|id| v.requests.iter().find(|r| r.id == id)).cloned();
                 match picked {
                     Some(r) => self.request(ui, ctx, backend, v, &r),
+                    None if list.is_empty() => {}
                     None => {
-                        ui.label(RichText::new("Pick a request.").color(theme::muted()));
+                        ui.label(RichText::new("Choose a request on the left to read it and reply.").size(13.0).color(theme::text()));
                     }
                 }
             });
@@ -435,9 +474,10 @@ impl Inbox {
                             if done == 1 { "request is" } else { "requests are" },
                             if v.admin && !self.mine_only { format!(" ({others} from other people)") } else { String::new() }
                         ),
+                        (Show::New, _) => "Nothing new: you have read every answer.".to_owned(),
                         _ => "Nothing here.".to_owned(),
                     };
-                    ui.label(RichText::new(words).color(theme::muted()));
+                    ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::text())).wrap());
                     if !v.requests.is_empty() && self.show != Show::Every && ui.button("Show all requests").clicked() {
                         self.show = Show::Every;
                         self.picked = None;
@@ -452,8 +492,10 @@ impl Inbox {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
+                                // In words, not only a coloured dot.
                                 if r.unread {
-                                    ui.label(RichText::new("●").color(theme::primary()));
+                                    let word = if r.mine { "● New reply" } else { "● Waiting on you" };
+                                    ui.label(RichText::new(word).size(11.0).strong().color(theme::text_strong()));
                                 }
                                 ui.label(RichText::new(format!("#{}", r.id)).monospace().size(11.0).color(theme::muted()));
                                 ui.label(RichText::new(status_word(&r.status)).size(11.0).strong().color(status_color(&r.status)));
@@ -485,6 +527,7 @@ impl Inbox {
     fn request(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, v: &InboxView, r: &RequestView) {
         // Read: the sender's unread answers stop being new.
         if r.mine && r.unread && self.seen.insert((r.id, r.messages.len())) {
+            self.read_here.insert(r.id);
             self.act(backend, ctx, InboxAct::Seen { id: r.id });
         }
         // Its first line as the heading, then whose and where, then what can

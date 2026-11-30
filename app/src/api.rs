@@ -2556,8 +2556,20 @@ pub struct ShareView {
 impl InboxView {
     /// What the toolbar's Messages badge counts.
     pub fn unread(&self) -> i64 {
+        self.requests_new() + self.chat_new()
+    }
+
+    /// New on the Requests tab: answers to mine not read yet, and (an admin)
+    /// others' requests waiting on the team.
+    pub fn requests_new(&self) -> i64 {
         self.requests.iter().filter(|r| r.unread).count() as i64
-            + self.people.iter().map(|p| p.unread).sum::<i64>()
+    }
+
+    /// New on the Chat tab: messages, and asks to connect, join or share.
+    /// The two tabs' counts add up to the badge, so it never counts what
+    /// neither tab shows (operator, 2026-11-30: "says 10 messages, see none").
+    pub fn chat_new(&self) -> i64 {
+        self.people.iter().map(|p| p.unread).sum::<i64>()
             + self.connections.iter().filter(|c| c.incoming).count() as i64
             + self.groups.iter().filter(|g| !g.member).count() as i64
             + self.shares.iter().filter(|s| !s.mine && s.status == "offered").count() as i64
@@ -2641,6 +2653,22 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The badge is the two tabs' counts added: "10 new" with nothing to
+    /// see in either tab was the operator's 2026-11-30 screenshot.
+    #[test]
+    fn the_badge_is_what_the_tabs_show() {
+        let req = |mine: bool, unread: bool| RequestView { mine, unread, status: "resolved".into(), ..Default::default() };
+        let v = InboxView {
+            requests: vec![req(true, true), req(true, false), req(false, true)],
+            people: vec![Person { unread: 3, ..Default::default() }],
+            groups: vec![GroupView { member: false, ..Default::default() }, GroupView { member: true, ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(v.requests_new(), 2);
+        assert_eq!(v.chat_new(), 4);
+        assert_eq!(v.unread(), 6);
+    }
     #[test]
     fn a_failed_preflight_names_the_failed_item() {
         let out: Vec<String> = ["  \u{2714} arch          x86_64", "  ✘ fuse          /dev/fuse missing — the mount cannot work here", "                → containers need --device /dev/fuse", "", "Error: preflight failed — fix the ✘ items above"].iter().map(|s| s.to_string()).collect();
