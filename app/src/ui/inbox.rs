@@ -78,6 +78,14 @@ pub struct Inbox {
     view: Slot<Result<InboxView, String>>,
     asked: f64,
     in_flight: Arc<Mutex<bool>>,
+    /// Actions sent and not yet answered, and how many have been answered:
+    /// a refresh that left before an action landed carries the old state, so
+    /// it is dropped and asked again instead of undoing what was shown.
+    acts_out: Arc<std::sync::atomic::AtomicUsize>,
+    acts_done: Arc<std::sync::atomic::AtomicU64>,
+    again: Arc<std::sync::atomic::AtomicBool>,
+    /// Ids for messages shown before the server has them (negative).
+    pending_id: i64,
     /// An admin looking at only their own requests. Off by default: an admin
     /// opened on "mine" never saw anyone else's (operator, 2026-10-18: "I
     /// still can't see if other users have requested anything of me").
@@ -252,9 +260,16 @@ impl Inbox {
         self.asked = now;
         *self.in_flight.lock().unwrap() = true;
         let (slot, busy, c) = (self.view.clone(), self.in_flight.clone(), ctx.clone());
+        use std::sync::atomic::Ordering::SeqCst;
+        let (out, done, again) = (self.acts_out.clone(), self.acts_done.clone(), self.again.clone());
+        let started = done.load(SeqCst);
         let (chat, find) = if self.tab == Tab::Chat { (if self.chat_with == TEAM { String::new() } else { self.chat_with.clone() }, self.find.trim().to_owned()) } else { Default::default() };
         backend.query(Query::Inbox { all: !self.mine_only, chat, find }, ctx, move |r: Result<InboxView, String>| {
-            *slot.lock().unwrap() = Some(r);
+            if out.load(SeqCst) == 0 && done.load(SeqCst) == started {
+                *slot.lock().unwrap() = Some(r);
+            } else {
+                again.store(true, SeqCst);
+            }
             *busy.lock().unwrap() = false;
             c.request_repaint();
         });
@@ -277,16 +292,32 @@ impl Inbox {
         self.note.as_deref()
     }
 
+    /// Do `act`: shown at once (operator, 2026-11-30: "when we interact with
+    /// a message it needs to feel resolved, passed over etc immediately -
+    /// there are waits with the button pushes"), then sent; the next refresh
+    /// brings the server's word, and an error puts the truth back.
     fn act(&mut self, backend: &Backend, ctx: &egui::Context, act: InboxAct) {
-        let (slot, c) = (self.sent.clone(), ctx.clone());
+        use std::sync::atomic::Ordering::SeqCst;
+        self.pending_id -= 1;
+        if let Some(Ok(v)) = self.view.lock().unwrap().as_mut() {
+            show_now(v, &act, self.pending_id, &utc_stamp(crate::ui::software::now_secs()));
+        }
+        self.acts_out.fetch_add(1, SeqCst);
+        let (slot, c, out, done) = (self.sent.clone(), ctx.clone(), self.acts_out.clone(), self.acts_done.clone());
         backend.query(Query::InboxAct { act }, ctx, move |r: Result<serde_json::Value, String>| {
+            done.fetch_add(1, SeqCst);
+            out.fetch_sub(1, SeqCst);
             *slot.lock().unwrap() = Some(r.map(|_| String::new()));
             c.request_repaint();
         });
+        ctx.request_repaint();
     }
 
     /// Every frame: keep it current, and draw the window when open.
     pub fn ui(&mut self, ctx: &egui::Context, backend: &Backend) {
+        if self.again.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.asked = f64::NEG_INFINITY;
+        }
         self.ask(backend, ctx, false);
         if let Some(r) = self.sent.lock().unwrap().take() {
             self.note = match r {
@@ -940,7 +971,7 @@ impl Inbox {
                     Item::Dm(m) => {
                         let name = if m.mine { "you" } else if group.is_some() { m.who.as_str() } else { who.as_str() };
                         // ✓ sent, ✓✓ read - on mine, between two people.
-                        let at = if m.mine && group.is_none() { format!("{} {}", m.at, if m.read { "✓✓" } else { "✓" }) } else { m.at.clone() };
+                        let at = if m.id < 0 { "sending…".to_owned() } else if m.mine && group.is_none() { format!("{} {}", m.at, if m.read { "✓✓" } else { "✓" }) } else { m.at.clone() };
                         match m.kind.as_str() {
                             "file" => card(ui, name, &at, m.mine, |ui| {
                                 ui.label(RichText::new(format!("⎙ {}", m.body)).strong().color(theme::text_strong()));
@@ -1491,4 +1522,147 @@ fn back(ui: &mut egui::Ui, word: &str) -> bool {
     let b = ui.add(egui::Button::new(RichText::new(word).size(14.0)).min_size(egui::vec2(0.0, 34.0))).clicked();
     ui.add_space(2.0);
     b
+}
+
+/// "YYYY-MM-DD HH:MM" in UTC, the server's stamp, so a message shown before
+/// the server has it sorts where it will land.
+fn utc_stamp(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+}
+
+/// What `act` changes, made to the view on screen before the server answers.
+/// What needs the server's own answer (a new group's id, a share's invitee)
+/// waits for the refresh.
+fn show_now(v: &mut InboxView, act: &InboxAct, pending: i64, now: &str) {
+    let me = v.me.clone();
+    let admin = v.admin;
+    match act {
+        InboxAct::Post { id, body } => {
+            if let Some(r) = v.requests.iter_mut().find(|r| r.id == *id) {
+                r.messages.push(crate::api::ThreadMsg { who: me, body: body.clone(), at: now.to_owned(), mine: true, team: admin || !r.mine, ..Default::default() });
+                // Answered: no longer waiting on the team.
+                if !r.mine {
+                    r.unread = false;
+                }
+            }
+        }
+        InboxAct::Status { id, status } => {
+            if let Some(r) = v.requests.iter_mut().find(|r| r.id == *id) {
+                let was_open = matches!(r.status.as_str(), "open" | "working");
+                r.status = status.clone();
+                let open = matches!(r.status.as_str(), "open" | "working");
+                if !open {
+                    r.unread = false;
+                }
+                if admin && was_open != open {
+                    v.open += if open { 1 } else { -1 };
+                }
+            }
+        }
+        InboxAct::Seen { id } => {
+            if let Some(r) = v.requests.iter_mut().find(|r| r.id == *id) {
+                r.unread = false;
+            }
+        }
+        InboxAct::Dm { to, body, kind, file: None } => {
+            v.chat.push(crate::api::DmView { id: pending, mine: true, kind: kind.clone(), body: body.clone(), at: now.to_owned(), who: me, ..Default::default() });
+            if let Some(p) = v.people.iter_mut().find(|p| p.username.eq_ignore_ascii_case(to)) {
+                p.last = body.clone();
+                p.last_at = now.to_owned();
+            }
+        }
+        InboxAct::Connect { to } => {
+            if !v.connections.iter().any(|c| c.username.eq_ignore_ascii_case(to)) {
+                v.connections.push(crate::api::Connection { username: to.clone(), status: "pending".into(), ..Default::default() });
+            }
+        }
+        InboxAct::Connection { with, accept } => {
+            if *accept {
+                for c in v.connections.iter_mut().filter(|c| c.username.eq_ignore_ascii_case(with)) {
+                    c.status = "accepted".into();
+                    c.incoming = false;
+                }
+            } else {
+                v.connections.retain(|c| !c.username.eq_ignore_ascii_case(with));
+            }
+        }
+        InboxAct::GroupJoin { id, accept } => {
+            if *accept {
+                for g in v.groups.iter_mut().filter(|g| g.id == *id) {
+                    g.member = true;
+                    g.invited.retain(|w| !w.eq_ignore_ascii_case(&me));
+                    g.members.push(me.clone());
+                }
+            } else {
+                v.groups.retain(|g| g.id != *id);
+            }
+        }
+        InboxAct::GroupLeave { id } => v.groups.retain(|g| g.id != *id),
+        InboxAct::GroupInvite { id, who } => {
+            for g in v.groups.iter_mut().filter(|g| g.id == *id && !g.invited.iter().any(|w| w.eq_ignore_ascii_case(who))) {
+                g.invited.push(who.clone());
+            }
+        }
+        InboxAct::ShareDecide { id, accept } => {
+            if *accept {
+                for sh in v.shares.iter_mut().filter(|sh| sh.id == *id) {
+                    sh.status = "accepted".into();
+                }
+            } else {
+                v.shares.retain(|sh| sh.id != *id);
+            }
+        }
+        InboxAct::ShareRevoke { id } => v.shares.retain(|sh| sh.id != *id),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod show_now_tests {
+    use super::*;
+    use crate::api::{Connection, RequestView};
+
+    #[test]
+    fn utc_stamps_match_the_server() {
+        assert_eq!(utc_stamp(0), "1970-01-01 00:00");
+        assert_eq!(utc_stamp(1_795_990_394), "2026-11-29 22:13");
+        assert_eq!(utc_stamp(1_709_164_800), "2024-02-29 00:00");
+    }
+
+    #[test]
+    fn an_action_shows_before_the_server_answers() {
+        let mut v = InboxView {
+            me: "freddy".into(),
+            admin: true,
+            open: 1,
+            requests: vec![RequestView { id: 7, status: "open".into(), unread: true, ..Default::default() }, RequestView { id: 8, mine: true, status: "resolved".into(), unread: true, ..Default::default() }],
+            connections: vec![Connection { username: "ana".into(), status: "pending".into(), incoming: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let now = "2026-11-30 19:00";
+        show_now(&mut v, &InboxAct::Post { id: 7, body: "on it".into() }, -1, now);
+        assert_eq!(v.requests[0].messages.last().map(|m| m.body.as_str()), Some("on it"));
+        assert!(!v.requests[0].unread, "answered: not waiting on the team");
+        show_now(&mut v, &InboxAct::Status { id: 7, status: "resolved".into() }, -2, now);
+        assert_eq!((v.requests[0].status.as_str(), v.open), ("resolved", 0));
+        show_now(&mut v, &InboxAct::Seen { id: 8 }, -3, now);
+        assert_eq!(v.requests_new(), 0);
+        show_now(&mut v, &InboxAct::Connection { with: "ana".into(), accept: true }, -4, now);
+        assert_eq!(v.chat_new(), 0);
+        show_now(&mut v, &InboxAct::Dm { to: "ana".into(), body: "hi".into(), kind: String::new(), file: None }, -5, now);
+        assert_eq!((v.chat[0].id, v.chat[0].at.as_str()), (-5, now));
+        assert_eq!(v.unread(), 0);
+    }
 }

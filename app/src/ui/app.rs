@@ -3093,7 +3093,8 @@ impl App {
             if ctx.input(|i| i.time) > *until {
                 self.toast = None;
             } else {
-                egui::Area::new("toast".into()).anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0]).show(ctx, |ui| {
+                // Foreground: the App pane's page leaves room for it (ide.rs notice_cut).
+                egui::Area::new("toast".into()).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0]).show(ctx, |ui| {
                     egui::Frame::new().fill(theme::surface_hi()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                         ui.set_max_width(420.0);
                         ui.label(msg.as_str())

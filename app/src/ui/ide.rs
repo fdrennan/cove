@@ -9817,10 +9817,15 @@ impl Ide {
         if ctx.any_popup_open() || self.launch.is_some() {
             return;
         }
+        // A notice in the corner (a toast, the launch note) is a small box
+        // over the pane's bottom edge: the page gives up that strip while it
+        // shows, and keeps the rest. It had drawn over "... pin one with it
+        // in ☰ › Project › Settings" (operator's screenshot, 2026-11-30).
+        let cut = notice_cut(ctx, rect);
         #[cfg(target_arch = "wasm32")]
-        site_frame::place_site(ctx, rect, &url, self.site_seq);
+        site_frame::place_site(ctx, rect, &url, self.site_seq, cut);
         #[cfg(not(target_arch = "wasm32"))]
-        if !crate::desktop::webview::place(ctx, rect, &url, self.site_seq) {
+        if !crate::desktop::webview::place(ctx, egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - cut)), &url, self.site_seq) {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.add_space(12.0);
                 ui.vertical_centered(|ui| {
@@ -10197,15 +10202,18 @@ mod site_frame {
         })
     }
 
-    pub fn place_site(ctx: &egui::Context, rect: egui::Rect, base: &str, seq: u64) {
+    /// `cut`: points at the bottom the page leaves uncovered (clip-path,
+    /// so it does not lay out again) for a notice drawn there.
+    pub fn place_site(ctx: &egui::Context, rect: egui::Rect, base: &str, seq: u64, cut: f32) {
         let src = format!("{base}?ide_reload={seq}");
         let now = ctx.input(|i| i.time);
         let z = ctx.zoom_factor();
         let style = |shown: bool| {
             format!(
-                "position:absolute;left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px;border:0;background:{};z-index:{};display:block;visibility:{};pointer-events:{}",
+                "position:absolute;left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px;border:0;background:{};z-index:{};display:block;visibility:{};pointer-events:{};clip-path:inset(0 0 {:.1}px 0)",
                 rect.left() * z, rect.top() * z, rect.width() * z, rect.height() * z, SITE.2,
-                if shown { 2 } else { 1 }, if shown { "visible" } else { "hidden" }, if shown { "auto" } else { "none" }
+                if shown { 2 } else { 1 }, if shown { "visible" } else { "hidden" }, if shown { "auto" } else { "none" },
+                cut.max(0.0) * z
             )
         };
         let set = |e: &web_sys::Element, attr: &str, v: &str| {
@@ -11666,4 +11674,20 @@ fn category_picture(p: &egui::Painter, r: egui::Rect, i: usize) {
             p.text(page.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(28.0), theme::muted());
         }
     }
+}
+
+/// How much of `rect`'s bottom a corner notice covers: a small box on the
+/// foreground layer reaching down to (or past) the bottom edge. Windows and
+/// menus are not notices: the page steps aside for those entirely.
+fn notice_cut(ctx: &egui::Context, rect: egui::Rect) -> f32 {
+    ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .iter()
+            .filter(|l| l.order == egui::Order::Foreground)
+            .filter_map(|l| m.area_rect(l.id))
+            .filter(|a| a.intersects(rect) && a.height() < 240.0 && a.width() < rect.width() && a.bottom() >= rect.bottom() - 4.0)
+            .map(|a| rect.bottom() - a.top() + 6.0)
+            .fold(0.0, f32::max)
+    })
 }
