@@ -2282,6 +2282,9 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         };
+        // R with Python, whatever this machine's saved console environment is
+        // (in this process only; the saved settings are not touched).
+        live().lock().unwrap().insert(Lang::R, std::env::var("COVE_TEST_ENV").unwrap_or_else(|_| "env/r4.6_py3.13-release".into()));
         eval(Lang::R, "").unwrap();
         wait("R to start", &|v| v.alive && !v.busy && !v.banner.is_empty());
         eval(Lang::R, "f <- function() { x <- 1; browser(); y <- x + 1; y * 10 }").unwrap();
