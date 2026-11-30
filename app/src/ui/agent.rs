@@ -2300,8 +2300,9 @@ fn trust_legend(ui: &mut egui::Ui) {
 }
 
 /// Where to start, on an empty thread: a click sends it.
-const SUGGESTIONS: [&str; 4] = [
+const SUGGESTIONS: [&str; 5] = [
     "What is this domain, and how is it wired together?",
+    "Check this site's identity in .cove/site/ - its name, line, colour and icon - and make it say what the site is for.",
     "Run this domain's checks from its docs and tell me what fails.",
     "Which stack software does this app use, and what could it use?",
     "Add one small, useful feature to the app and show it in App.",
@@ -2313,10 +2314,13 @@ pub const SITE_TITLE: &str = "Your site";
 
 /// Where to start on that site. What the button says, and what it sends: enough
 /// for the agent to build something real at once, for a person to correct.
-const SITE_IDEAS: [(&str, &str); 4] = [
+const SITE_IDEAS: [(&str, &str); 5] = [
     ("A portfolio of my work", "Make this a portfolio of my work: a strong headline, three project cards and a contact link. Write believable placeholder text I can replace."),
     ("A landing page for my idea", "Make this a landing page for an idea of mine: a headline, three reasons it matters and a sign-up box. Invent a plausible idea, then ask me for the real one."),
     ("A small game", "Make this a small game I can play with a mouse or a finger, with a score and a restart button. Keep it simple and make it feel good."),
+    // The identity from the first minute (2026-11-30): what the site is called,
+    // its line and its icon, as phones, WhatsApp and Cove's own tabs show them.
+    ("Name it and give it an icon", "Ask me what this site is for, then write its identity in .cove/site/site.json - a name, a short name, one line saying what a visitor gets, a colour - and give it an icon that shows its subject (ndexr-media --dir .cove/site icon \"<subject>\"). It is what Cove's tabs, a browser tab, a phone's home screen and a WhatsApp link preview show."),
     ("A live chart of something interesting", "Make this a page with a large animated chart of something interesting, with a control I can drag to change what it shows. Generate the data in the page."),
 ];
 

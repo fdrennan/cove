@@ -2348,9 +2348,10 @@ mod tests {
         let pypath = pyfile.display().to_string();
         eval_at(Lang::Python, pysrc, Some(&(pypath.clone(), 1))).unwrap();
         let v = wait("the stop in the .py file", &|v| v.debug == "Python" && v.debug_line > 0);
-        assert_eq!((v.debug_file.as_str(), v.debug_line), (pypath.as_str(), 5));
+        // Python 3.13 stops on the breakpoint() line itself.
+        assert_eq!((v.debug_file.as_str(), v.debug_line), (pypath.as_str(), 4));
         eval(Lang::Python, "n").unwrap();
-        wait("the loop again", &|v| v.debug == "Python" && v.debug_line == 3 && v.debug_file == pypath);
+        wait("the next line", &|v| v.debug == "Python" && v.debug_line == 5 && v.debug_file == pypath);
         eval(Lang::Python, "c").unwrap();
         eval(Lang::Python, "c").unwrap();
         let v = wait("the file to finish", &|v| !v.busy && v.lines.iter().any(|l| l.text.contains("total 3")));

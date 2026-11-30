@@ -65,6 +65,8 @@ pub enum Query {
     Stop { lang: Lang },
     /// One of a kernel's plots, as base64 PNG.
     Plot { lang: Lang, n: usize },
+    /// A site's own icon, 64 px PNG (PlotData), from its .cove/site/ (site-identity.py).
+    SiteIcon { host: String },
     /// The interpreter's installed packages (R: installed.packages; Python: pip).
     Packages { lang: Lang },
     /// One object of a kernel's global environment as a table (the data
@@ -961,6 +963,14 @@ pub struct DomainInfo {
     /// CONTEXT.md's title line, if it has one.
     #[serde(default)]
     pub title: String,
+    /// What the site is called for its visitors, from .cove/site/site.json
+    /// (2026-11-30: "less framework and more whatever the site is for"); ""
+    /// when it has none or only the starter's placeholder.
+    #[serde(default)]
+    pub site_name: String,
+    /// It has its own icon (.cove/site/icon-64.png): Query::SiteIcon gets it.
+    #[serde(default)]
+    pub site_icon: bool,
     /// Has a module.r: there is a site to view.
     #[serde(default)]
     pub module: bool,

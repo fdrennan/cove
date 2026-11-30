@@ -1454,6 +1454,11 @@ impl App {
                             }
                         }
                     }
+                    // Sites by what they are called, or by their domain (2026-11-30).
+                    let names = if self.saved.nav.domain_names { "Name tabs by the site" } else { "Name tabs by the domain" };
+                    if item(ui, names, "") {
+                        self.saved.nav.domain_names = !self.saved.nav.domain_names;
+                    }
                     // Drag a tab to a corner for a window there; this puts them back.
                     if item(ui, "Reset window layout", "") {
                         self.saved.grid = Grid::default();

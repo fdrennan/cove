@@ -13,4 +13,5 @@ pub(crate) mod md;
 pub(crate) mod paste;
 pub(crate) mod pick;
 pub(crate) mod shots;
+pub(crate) mod site_icon;
 pub(crate) mod theme;

@@ -33,11 +33,14 @@ pub struct NavPrefs {
     pub right: bool,
     /// Not shown (the Cove menu and Customize bring it back).
     pub hidden: bool,
+    /// Tabs name sites by their domain, not by what they are called
+    /// (.cove/site/site.json); off by default (2026-11-30).
+    pub domain_names: bool,
 }
 
 impl Default for NavPrefs {
     fn default() -> Self {
-        NavPrefs { vertical: false, collapsed: false, expand_on_hover: true, right: false, hidden: false }
+        NavPrefs { vertical: false, collapsed: false, expand_on_hover: true, right: false, hidden: false, domain_names: false }
     }
 }
 
@@ -156,11 +159,24 @@ impl Ide {
                     p.rect_filled(rect, 8.0, theme::surface_hi());
                 }
                 let icon = egui::Rect::from_center_size(egui::pos2(if wide { rect.left() + 22.0 } else { rect.center().x }, rect.center().y), egui::vec2(18.0, 18.0));
+                // The site's own icon first, its framework as a small badge on
+                // it (2026-11-30: "less framework and more whatever the site is
+                // for"); the framework's mark alone until a site has one.
                 let mark = mark_of(&listed, host);
-                let drawn = !mark.is_empty() && {
+                let own = listed.iter().any(|d| d.host == *host && d.site_icon) && {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon));
+                    crate::ui::kit::site_icon::draw(&mut child, &self.backend, host, 18.0)
+                };
+                if own && !mark.is_empty() {
+                    let badge = egui::Rect::from_center_size(icon.right_bottom() + egui::vec2(-1.0, -1.0), egui::vec2(10.0, 10.0));
+                    ui.painter().circle_filled(badge.center(), 6.0, theme::surface());
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(badge));
+                    crate::ui::kit::frameworks::icon(&mut child, mark, 10.0);
+                }
+                let drawn = own || (!mark.is_empty() && {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon));
                     crate::ui::kit::frameworks::icon(&mut child, mark, 18.0).is_some()
-                };
+                });
                 if !drawn {
                     let first = Tabs::short(host).chars().next().unwrap_or('?').to_ascii_uppercase();
                     p.text(icon.center(), egui::Align2::CENTER_CENTER, first, theme::display(13.0), theme::text_strong());
@@ -176,7 +192,7 @@ impl Ide {
                     let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), egui::vec2(22.0, 22.0));
                     let right = if show_x { x_rect.left() - 4.0 } else { rect.right() - 8.0 };
                     let font = if on { theme::display(13.0) } else { egui::FontId::proportional(13.0) };
-                    let mut job = egui::text::LayoutJob::single_section(Tabs::short(host).to_owned(), egui::TextFormat { font_id: font, color: if on { theme::text_strong() } else { theme::text() }, ..Default::default() });
+                    let mut job = egui::text::LayoutJob::single_section(listed.iter().find(|d| d.host == *host).filter(|d| !prefs.domain_names && !d.site_name.is_empty()).map_or_else(|| Tabs::short(host).to_owned(), |d| d.site_name.clone()), egui::TextFormat { font_id: font, color: if on { theme::text_strong() } else { theme::text() }, ..Default::default() });
                     job.wrap = egui::text::TextWrapping::truncate_at_width((right - icon.right() - 10.0).max(20.0));
                     let g = p.layout_job(job);
                     p.galley(egui::pos2(icon.right() + 10.0, rect.center().y - g.size().y / 2.0), g, theme::text());

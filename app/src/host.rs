@@ -81,6 +81,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
             serde_json::to_value(kernel::poll(*lang, usize::MAX))
         }
         Query::Plot { lang, n } => serde_json::to_value(PlotData { png_b64: b64_encode(&kernel::plot(*lang, *n)?) }),
+        Query::SiteIcon { host } => serde_json::to_value(PlotData { png_b64: b64_encode(&site_icon_png(host)?) }),
         Query::Packages { lang } => serde_json::to_value(packages(*lang)?),
         Query::View { lang, name } => {
             kernel::view(*lang, name)?;
@@ -2229,7 +2230,8 @@ pub(crate) fn domain_at(p: &Path) -> Option<crate::api::DomainInfo> {
     // where there is one (app.rs connect_view) - folders were copied across
     // in the 2026-08-29 move, so their birth times say that day.
     let created = std::fs::metadata(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    Some(crate::api::DomainInfo { host, path: p.display().to_string(), title, module, env, target, app, owner: String::new(), modified, language, env_default, framework, created })
+    let (site_name, site_icon) = site_identity(p);
+    Some(crate::api::DomainInfo { host, path: p.display().to_string(), title, site_name, site_icon, module, env, target, app, owner: String::new(), modified, language, env_default, framework, created })
 }
 
 /// A domain's mark (apps.rs framework), else its app kind's: a Rust app kept
@@ -2493,6 +2495,46 @@ fn domains_root(project: &Path) -> PathBuf {
 
 /// A new domain's folder, shaped like the shared contract (AGENTS-shared §2):
 /// the id is the hostname, the server is wrapped in measured().
+/// A site's name and whether it has its own icon, from .cove/site/ (the
+/// identity scripts/site-identity.py publishes). A starter's placeholder names
+/// nothing, so the domain shows until the agent writes the real one.
+fn site_identity(dir: &Path) -> (String, bool) {
+    let site = dir.join(".cove/site");
+    let meta: serde_json::Value = std::fs::read_to_string(site.join("site.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let placeholder = meta["placeholder"].as_bool().unwrap_or(false);
+    let name = if placeholder { String::new() } else { meta["name"].as_str().unwrap_or("").trim().to_owned() };
+    (name, !placeholder && site.join("icon-64.png").is_file())
+}
+
+/// The open project's own icon, 64 px, for Cove's tabs and sidebar.
+fn site_icon_png(host: &str) -> Result<Vec<u8>, String> {
+    let d = list_domains().into_iter().find(|d| d.host == host).ok_or_else(|| format!("{host}: not one of your domains"))?;
+    std::fs::read(Path::new(&d.path).join(".cove/site/icon-64.png")).map_err(|e| format!("{host}: no icon ({e})"))
+}
+
+/// A new project's identity until its agent writes the real one: the domain as
+/// its name and the framework's mark as its icon, marked a placeholder, which
+/// the agent's brief tells it to replace on its first build (2026-11-30: "each
+/// framework needs its default head/icon").
+fn seed_identity(dir: &Path) {
+    let site = dir.join(".cove/site");
+    if site.join("site.json").exists() {
+        return;
+    }
+    let host = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let key = domain_at(dir).map(|d| d.framework).unwrap_or_default();
+    let _ = std::fs::create_dir_all(&site);
+    if let Some(m) = crate::ui::kit::frameworks::mark(&key) {
+        let _ = std::fs::write(site.join("icon.png"), m.png());
+    }
+    let meta = serde_json::json!({
+        "name": host, "short_name": host.split('.').next().unwrap_or(&host), "description": "",
+        "theme_color": "#0f172a", "icon": "icon.png", "preview": "", "placeholder": true,
+        "by": "Cove's starter default: the agent replaces it on its first build"
+    });
+    let _ = std::fs::write(site.join("site.json"), serde_json::to_string_pretty(&meta).unwrap_or_default() + "\n");
+}
+
 fn create_domain(host: &str, parent: &str, starter: &str) -> Result<crate::api::DomainInfo, String> {
     use crate::project::starters::{RUST_APP, SHINY_BLANK, SHINY_CHAOS};
     let folder = starter_files(starter);
@@ -2540,7 +2582,7 @@ fn create_domain(host: &str, parent: &str, starter: &str) -> Result<crate::api::
         // the strip shows as compiling (apps.rs `compiling`).
         seed_into(&dir, starter);
         let _ = capture_within(&format!("cd {} && git init -q && git add -A", shell_quote(&dir.display().to_string())), Duration::from_secs(20));
-        let info = domain_at(&dir).ok_or_else(|| "created, but it does not read back as a domain".to_owned())?;
+        let info = { seed_identity(&dir); domain_at(&dir) }.ok_or_else(|| "created, but it does not read back as a domain".to_owned())?;
         let app = crate::host::apps::status(&dir);
         if app.kind == "port" && app.verbs.iter().any(|v| v == "up") {
             let _ = crate::host::apps::start_new(&host, &dir);
@@ -2576,7 +2618,7 @@ fn create_domain(host: &str, parent: &str, starter: &str) -> Result<crate::api::
     crate::project::dotcove::write(&dir, &crate::project::dotcove::lay(&host, files, &starter_files))?;
     // Each domain is its own repo; `ndexr push` / Push all gives it a remote.
     let _ = capture_within(&format!("cd {} && git init -q && git add -A", shell_quote(&dir.display().to_string())), Duration::from_secs(20));
-    domain_at(&dir).ok_or_else(|| "created, but it does not read back as a domain".into())
+    { seed_identity(&dir); domain_at(&dir) }.ok_or_else(|| "created, but it does not read back as a domain".into())
 }
 
 /// The app in `dir` moved, whole, to `dir/<was_rel>`: every file but its
@@ -3732,7 +3774,7 @@ fn brief_text(domain: &str, env: &str) -> String {
          files land in images/ with their source and licence in images/SOURCES.md. \
          The site's identity lives in .cove/site/ for every framework: site.json (name, short_name, description, theme_color, icon, preview) \
          with its own icon (ndexr-media --dir .cove/site icon \"<subject>\" writes it to .cove/site/images/; set \"icon\" to that file) and optionally preview.png (1200x630). \
-         If .cove/site/site.json is missing, write it on this first build from what the site is for: a description unique to this site, \
+         If .cove/site/site.json is missing, or marked \"placeholder\": true (Cove's starter default), write it on this first build from what the site is for: a description unique to this site, \
          an icon that shows its subject. Update it whenever the site's purpose changes. nginx publishes it within five minutes as the \
          favicon, phone home-screen icon and the link preview WhatsApp and browsers show, so do not hand-write description, og: or \
          twitter: tags in the page's head. \
@@ -4663,10 +4705,6 @@ fn strip_fences(t: &str) -> String {
 }
 
 /// `transcribe_as` the person this server runs for.
-pub fn transcribe(data_url: &str) -> Result<String, String> {
-    transcribe_via(data_url, "")
-}
-
 /// `via`: "own" runs on the person's OpenAI key; "" on ndexr's, or on
 /// theirs where there is no ndexr platform to ask.
 pub fn transcribe_via(data_url: &str, via: &str) -> Result<String, String> {

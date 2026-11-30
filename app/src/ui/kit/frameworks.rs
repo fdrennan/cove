@@ -42,6 +42,13 @@ pub const MARKS: &[Mark] = &[
     mark!("code", "An IDE", true),
 ];
 
+impl Mark {
+    /// The mark's PNG, for a new project's default icon (host.rs seed_identity).
+    pub fn png(&self) -> &'static [u8] {
+        self.png
+    }
+}
+
 pub fn mark(key: &str) -> Option<&'static Mark> {
     MARKS.iter().find(|m| m.key == key)
 }
