@@ -4,6 +4,9 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-30T03:10Z · On a phone, a window's tab row that runs past the edge fades out there, so it reads as one to swipe, and a tab you tap scrolls fully into view
+- 2026-11-30T02:30Z · On a phone: a new project's "What should … be?" shows from its top instead of cut off above the suggestions, and the note that a site is coming live sits above the bottom bar instead of covering Workspace, Sites and Builds
+- 2026-11-29T23:10Z · Help › Credentials and AWS…: sign in to your own AWS with Okta (through IAM Identity Center, or an Okta app directly) or an AWS profile, keep your Claude and OpenAI keys in your AWS Secrets Manager instead of a file, and run Claude on Amazon Bedrock; Cove gets short-lived AWS keys and keeps no secret on the computer
 - 2026-11-29T21:53Z · Messages sent while an agent works go together when it is free: one turn, each message its own numbered request, instead of one run after another
 - 2026-11-29T21:05Z · While Cove opens, "Play game.ndexr.io while Cove opens" puts the game over the loading screen; Cove keeps loading underneath and says when it is ready, with Enter Cove, instead of taking the game away (on a Cove of your own the game opens in a new tab and this tab's title says when Cove is ready)
 - 2026-11-29T20:59Z · Projects opens large on a desktop - most of the window, a full-height list, a bigger name box and Create row - and keeps its size while you type a new name

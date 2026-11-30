@@ -1280,7 +1280,11 @@ impl AgentPane {
                     0.0
                 }
             });
-            let mut area = egui::ScrollArea::vertical().id_salt(("agent-thread", self.ns())).stick_to_bottom(auto == 0.0).auto_shrink([false, false]);
+            // A new project's thread (the heading and the suggestions) starts at its
+            // top: stuck to the bottom, a phone showed the last suggestion and cut
+            // "What should <site> be?" off above it (operator's iPhone, 2026-11-30).
+            let fresh = self.st.lock().unwrap().turns.is_empty();
+            let mut area = egui::ScrollArea::vertical().id_salt(("agent-thread", self.ns())).stick_to_bottom(auto == 0.0 && !fresh).auto_shrink([false, false]);
             if auto != 0.0 {
                 area = area.vertical_scroll_offset((self.thread_off + auto).max(0.0));
                 ctx.request_repaint();

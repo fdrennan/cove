@@ -8010,7 +8010,12 @@ impl Ide {
         };
         if seen_here && !live && !failed && !l.expanded {
             let mut open = false;
-            egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            // Above the bottom bars, not in the screen's corner: on a phone that
+            // corner is the bar with Workspace, Sites and Builds, and the note
+            // covered it (operator's iPhone, 2026-11-30). The status bar is 30 px
+            // (app.rs rs-status); the mode bar is a bar of bar::metrics' height.
+            let lift = 30.0 + crate::ui::kit::bar::metrics(ctx).h + 12.0;
+            egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -lift)).order(egui::Order::Foreground).show(ctx, |ui| {
                 egui::Frame::window(&ctx.global_style()).fill(theme::surface_hi().gamma_multiply(0.9)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     let r = ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(12.0));

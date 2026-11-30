@@ -2284,7 +2284,7 @@ impl App {
                     }
                     self.ide.tab_tools(ui, ctx, front);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        egui::ScrollArea::horizontal()
+                        let scrolled = egui::ScrollArea::horizontal()
                             .id_salt(("pane-tabs", at))
                             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                             .show(ui, |ui| {
@@ -2306,6 +2306,8 @@ impl App {
                                         let r = if tip.is_empty() || self.drag.tab.is_some() { r } else { r.on_hover_text(tip) };
                                         if r.clicked() {
                                             click = Some((t, home));
+                                            // The tab tapped comes all the way into view.
+                                            r.scroll_to_me(Some(egui::Align::Center));
                                         }
                                         if solo_url(t).is_some() {
                                             r.context_menu(|ui| {
@@ -2318,6 +2320,30 @@ impl App {
                                     }
                                 });
                             });
+                        // More tabs past an edge: that edge fades out, so a row cut
+                        // at "Viewe" reads as one to swipe (operator's iPhone,
+                        // 2026-11-30: the scroll bar is hidden, and nothing else
+                        // said there was more).
+                        let (vr, off, w) = (scrolled.inner_rect, scrolled.state.offset.x, scrolled.content_size.x);
+                        let fade = |ui: &egui::Ui, x0: f32, x1: f32, solid_left: bool| {
+                            let bg = theme::pane_hdr();
+                            let mut m = egui::Mesh::default();
+                            let (a, b) = if solid_left { (bg, egui::Color32::TRANSPARENT) } else { (egui::Color32::TRANSPARENT, bg) };
+                            let rr = egui::Rect::from_x_y_ranges(x0..=x1, vr.y_range());
+                            m.colored_vertex(rr.left_top(), a);
+                            m.colored_vertex(rr.right_top(), b);
+                            m.colored_vertex(rr.right_bottom(), b);
+                            m.colored_vertex(rr.left_bottom(), a);
+                            m.add_triangle(0, 1, 2);
+                            m.add_triangle(0, 2, 3);
+                            ui.painter().add(egui::Shape::mesh(m));
+                        };
+                        if off + vr.width() < w - 1.0 {
+                            fade(ui, vr.right() - 28.0, vr.right(), false);
+                        }
+                        if off > 1.0 {
+                            fade(ui, vr.left(), vr.left() + 28.0, true);
+                        }
                     });
                 });
                 ui.max_rect()

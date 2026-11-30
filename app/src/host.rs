@@ -2595,7 +2595,9 @@ fn move_aside(dir: &Path, was_rel: &str) -> Result<String, String> {
     let dot = dir.join(".cove");
     for e in std::fs::read_dir(&dot).map_err(|e| format!("{}: {e}", dot.display()))?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if !matches!(n.as_str(), "was" | "run") {
+        // site/ is the site's identity (name, description, icon, preview), the
+        // same whatever framework serves it: a conversion keeps it (2026-11-29).
+        if !matches!(n.as_str(), "was" | "run" | "site") {
             std::fs::rename(e.path(), was.join(".cove").join(&n)).map_err(|err| format!(".cove/{n}: {err}"))?;
         }
     }
