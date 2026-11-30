@@ -627,7 +627,11 @@ fn start(lang: Lang) -> Result<(), String> {
         .env("COVE_PLOTS", &plots)
         .env("COVE_HELPERS", &dir)
         .env("COVE_CWD", &cwd)
-        .env("COVE_MODULE", s.module(lang))
+        // The environment this console loads (`mods`), which a project's own
+        // pin can make differ from the saved choice: R checked for the saved
+        // one, did not find it, and Python refused to start ("... did not
+        // load"), 2026-11-30.
+        .env("COVE_MODULE", mods.as_str())
         .env("COVE_MODULES", mods.as_str())
         .env("COVE_ENV_LOCAL", crate::catalog::source::env_local_modules().map(|d| d.display().to_string()).unwrap_or_default())
         .env("MPLBACKEND", "Agg")
