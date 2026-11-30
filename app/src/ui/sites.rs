@@ -94,6 +94,9 @@ pub struct SitesWall {
     lens: HashMap<String, Lens>,
     tiles: HashMap<String, Tile>,
     pub find: String,
+    /// This frame's pages are still previews (a phone's Grid): a drag over
+    /// one scrolls the wall, a tap opens it in Focus.
+    preview: bool,
 }
 
 impl SitesWall {
@@ -219,6 +222,42 @@ impl SitesWall {
         let area = ui.available_rect_before_wrap();
         let gap = 12.0;
         let phone = area.width() < 700.0;
+        // A phone (operator, 2026-11-30, IMG_9036: "hard to scroll page vs
+        // pages"): every site was a screen tall in one scrolling wall, so a
+        // drag always scrolled the page under the finger and never reached the
+        // next site. Focus shows one site, with Previous and Next to move
+        // between them; Grid shows still previews the wall scrolls over.
+        self.preview = phone && self.grid;
+        if phone && !self.grid {
+            let n = open.len();
+            let i = active.and_then(|a| open.iter().position(|(h, _)| h == a)).unwrap_or(0);
+            {
+                use crate::ui::kit::bar::{self, Weight};
+                use crate::ui::kit::icons::ctl;
+                let mut tb = bar::Toolbar::new(ui, theme::bg());
+                {
+                    let r = tb.right();
+                    if bar::button_if(r, i + 1 < n, &ctl::SITES_NEXT, Weight::Primary).clicked() {
+                        act = Some(WallAct::Select(open[i + 1].0.clone()));
+                    }
+                    if bar::button_if(r, i > 0, &ctl::SITES_PREV, Weight::Secondary).clicked() {
+                        act = Some(WallAct::Select(open[i - 1].0.clone()));
+                    }
+                }
+                let mut l = tb.left();
+                l.label(RichText::new(format!("{} of {n}", i + 1)).font(theme::display(14.0)).color(theme::text_strong()));
+            }
+            ui.add_space(4.0);
+            let area = ui.available_rect_before_wrap();
+            let (r, _) = ui.allocate_exact_size(egui::vec2(area.width(), (area.height() - 4.0).max(240.0)), Sense::hover());
+            let (host, d) = &open[i];
+            let clip = ui.clip_rect();
+            if let Some(a) = self.tile(ui, ctx, backend, r, clip, host, d.as_ref(), true, now) {
+                act = Some(a);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+            return act;
+        }
         let cols = if self.cols > 0 { self.cols } else if phone { 1 } else if self.grid { ((area.width() / 460.0).floor() as usize).clamp(1, 3) } else { ((area.width() / 380.0).floor() as usize).clamp(1, 4) };
         egui::ScrollArea::vertical().id_salt("sites-wall").auto_shrink([false, false]).show(ui, |ui| {
             let clip = ui.clip_rect();
@@ -246,8 +285,8 @@ impl SitesWall {
                 Some(1) => 340.0,
                 Some(2) => 520.0,
                 Some(_) => fit.max(200.0),
-                // A phone: one site per screen's height, scrolled between.
-                None if phone => (area.height() - 4.0).max(320.0),
+                // A phone's Grid: previews, several to a screen.
+                None if phone => 300.0,
                 None if self.grid => fit.max(260.0),
                 None => 280.0,
             };
@@ -350,7 +389,14 @@ impl SitesWall {
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min)).id_salt(("tile-body", host)));
         cui.set_clip_rect(body.intersect(clip));
         match (lens, d) {
-            (Lens::Site, _) => site(&mut cui, ctx, backend, t, body, clip, host, zoom),
+            (Lens::Site, _) => {
+                site(&mut cui, ctx, backend, t, body, clip, host, zoom, self.preview);
+                // The preview takes no touches: a tap on it reaches here.
+                if self.preview && ui.interact(body.intersect(clip), egui::Id::new(("tile-preview", host)), Sense::click()).clicked() {
+                    self.grid = false;
+                    act = Some(WallAct::Select(host.to_owned()));
+                }
+            }
             (Lens::Agent, Some(d)) => agent(&mut cui, ctx, backend, t, d, now),
             (Lens::Logs, Some(d)) => logs(&mut cui, ctx, backend, t, d, now),
             (_, None) => {
@@ -387,7 +433,7 @@ fn site_url(backend: &Backend, t: &Tile, host: &str) -> String {
 /// its own address. In a browser a frame over the tile, kept loaded while
 /// the tile is on screen; the desktop app opens it in the browser.
 #[allow(unused_variables)]
-fn site(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &Tile, body: egui::Rect, clip: egui::Rect, host: &str, zoom: f32) {
+fn site(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &Tile, body: egui::Rect, clip: egui::Rect, host: &str, zoom: f32, still: bool) {
     let url = site_url(backend, t, host);
     #[cfg(target_arch = "wasm32")]
     {
@@ -406,7 +452,7 @@ fn site(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &Tile, bod
         // it steps aside while one lies over its tile.
         let covered = ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order >= egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.intersects(seen))));
         if seen.height() > 24.0 && seen.width() > 24.0 && !covered {
-            frames::place(ctx, host, body, seen, &url, zoom);
+            frames::place(ctx, host, body, seen, &url, zoom, still);
         }
     }
     #[cfg(not(target_arch = "wasm32"))]

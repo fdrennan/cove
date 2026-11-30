@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-30T18:56Z · Sites on a phone: Focus shows one site at a time, filling the screen, with Previous and Next above it and "3 of 25" - dragging scrolls that page, and moving to another site is a tap; Grid shows the sites as previews you scroll past, and a tap opens one in Focus
 - 2026-11-30T15:37Z · Messages opens where the new things are: "Messages · 10 new" now opens on a New list of exactly those (replies to your requests you have not read, requests waiting on you), each marked "New reply" or "Waiting on you" in words, with Mark all read; the Requests and Chat tabs say how many are new on each, and the two add up to the badge
 - 2026-11-30T03:10Z · On a phone, a window's tab row that runs past the edge fades out there, so it reads as one to swipe, and a tab you tap scrolls fully into view
 - 2026-11-30T02:30Z · On a phone: a new project's "What should … be?" shows from its top instead of cut off above the suggestions, and the note that a site is coming live sits above the bottom bar instead of covering Workspace, Sites and Builds

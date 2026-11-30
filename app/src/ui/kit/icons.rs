@@ -456,6 +456,8 @@ pub mod ctl {
     pub const NEW_TAB: Ctl = Ctl::new(Glyph::Plus, "New tab", "go to a project, or create one (Projects)");
     pub const SITES_FOCUS: Ctl = Ctl::new(Glyph::Focus, "Focus", "the selected tab large, the others under it");
     pub const SITES_GRID: Ctl = Ctl::new(Glyph::Grid, "Grid", "every open tab the same size");
+    pub const SITES_PREV: Ctl = Ctl::new(Glyph::Back, "Previous", "the open tab before this one");
+    pub const SITES_NEXT: Ctl = Ctl::new(Glyph::Forward, "Next", "the open tab after this one");
     pub const SITES_VIEW: Ctl = Ctl::new(Glyph::More, "View", "tiles across, page zoom and tile height");
     pub const OPEN_SITE: Ctl = Ctl::new(Glyph::Open, "Open", "open the site in a new browser tab");
     pub const VERSIONS: Ctl = Ctl::new(Glyph::Undo, "Versions", "every saved version of this project: see what changed, restore one");

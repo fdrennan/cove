@@ -38,7 +38,9 @@ fn element(id: &str) -> Option<web_sys::Element> {
 /// page as it is, not squeezed into what is left.
 /// `scale`: the page lays out in a frame 1/scale as big as `rect` and is
 /// drawn scaled to fit it - more of the page in the tile.
-pub fn place(ctx: &egui::Context, host: &str, rect: egui::Rect, seen: egui::Rect, src: &str, scale: f32) {
+/// `still`: a preview that takes no touches, so a drag over it scrolls the
+/// wall and a tap reaches Cove (a phone's Grid).
+pub fn place(ctx: &egui::Context, host: &str, rect: egui::Rect, seen: egui::Rect, src: &str, scale: f32, still: bool) {
     let id = id_of(host);
     let Some(e) = element(&id) else { return };
     let z = ctx.zoom_factor();
@@ -48,11 +50,12 @@ pub fn place(ctx: &egui::Context, host: &str, rect: egui::Rect, seen: egui::Rect
     let (top, bottom) = ((seen.top() - rect.top()).max(0.0) * z / k, (rect.bottom() - seen.bottom()).max(0.0) * z / k);
     let (left, right) = ((seen.left() - rect.left()).max(0.0) * z / k, (rect.right() - seen.right()).max(0.0) * z / k);
     let style = format!(
-        "position:absolute;left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px;transform:scale({k:.3});transform-origin:0 0;border:0;background:#fff;z-index:2;display:block;clip-path:inset({top:.1}px {right:.1}px {bottom:.1}px {left:.1}px round 0 0 11px 11px)",
+        "position:absolute;left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px;transform:scale({k:.3});transform-origin:0 0;border:0;background:#fff;z-index:2;display:block;pointer-events:{};clip-path:inset({top:.1}px {right:.1}px {bottom:.1}px {left:.1}px round 0 0 11px 11px)",
         rect.left() * z,
         rect.top() * z,
         rect.width() * z / k,
-        rect.height() * z / k
+        rect.height() * z / k,
+        if still { "none" } else { "auto" }
     );
     if e.get_attribute("style").as_deref() != Some(style.as_str()) {
         let _ = e.set_attribute("style", &style);
