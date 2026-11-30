@@ -2353,6 +2353,8 @@ mod tests {
         eval(Lang::Python, "n").unwrap();
         wait("the next line", &|v| v.debug == "Python" && v.debug_line == 5 && v.debug_file == pypath);
         eval(Lang::Python, "c").unwrap();
+        // The loop's second pass stops at the breakpoint again.
+        wait("the second pass", &|v| v.debug == "Python" && v.debug_line == 4 && v.lines.iter().rev().take(4).any(|l| l.text.starts_with("(Pdb) c")));
         eval(Lang::Python, "c").unwrap();
         let v = wait("the file to finish", &|v| !v.busy && v.lines.iter().any(|l| l.text.contains("total 3")));
         assert_eq!(v.debug_line, 0, "no stop once it finished");

@@ -1,0 +1,21 @@
+{
+  "name": "Cove: agent workspace for R and Python",
+  "short_name": "Cove",
+  "description": "Build scientific apps with an agent beside your code: R and Python consoles, source, files, plots and a live app on the ndexr stack.",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#1f3a4d",
+  "background_color": "#1f3a4d",
+  "icons": [
+    {
+      "src": "/__site/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/__site/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

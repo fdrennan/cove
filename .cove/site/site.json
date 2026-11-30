@@ -1,0 +1,9 @@
+{
+  "name": "Cove: agent workspace for R and Python",
+  "short_name": "Cove",
+  "description": "Build scientific apps with an agent beside your code: R and Python consoles, source, files, plots and a live app on the ndexr stack.",
+  "theme_color": "#1f3a4d",
+  "icon": "images/laptop-code-outline-flowbite.svg",
+  "preview": "",
+  "by": "site-identity-backfill 2026-11-30 (Claude Haiku from the site's own CONTEXT.md / registry / title); replace freely"
+}

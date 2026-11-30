@@ -4,6 +4,9 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-30T22:19Z · Python's debugger shows where it is: run a .py file and stop at breakpoint(), and the file opens with the stopped line marked - a strong band, an outline, a bar and an arrow - moving with Next, Step Into and Continue, as R's does
+- 2026-11-30T22:19Z · When speech can't be turned into text (ndexr's OpenAI account out of credit, a refused key), the mic says so in words with what to do: Try with my OpenAI key (the same recording, kept), Try again, or Speak again with the browser's own dictation
+- 2026-11-30T22:19Z · Python starts in a project whose pinned environment differs from your saved one: it had refused with "... did not load"
 - 2026-11-30T21:42Z · When the mic's recording cannot become text, a box says why in words ("Speech to text is out of credit" instead of Whisper's raw error), keeps the recording, and offers Try with my OpenAI key, Try again, or Speak again with the browser's dictation (Chrome, Edge and Safari turn speech into text themselves, with no key)
 - 2026-11-30T20:25Z · A notice in the corner ("R is not in this project's environment ...") shows over the App pane's live page instead of under it: the page leaves that strip clear while the notice is up
 - 2026-11-30T20:25Z · Messages answers at once: a reply, a status, marking read, accepting or declining shows the moment you press it (a chat message says "sending…" until it lands), and a refresh already on its way can no longer put the old state back
