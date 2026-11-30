@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-11-30T20:25Z · A notice in the corner ("R is not in this project's environment ...") shows over the App pane's live page instead of under it: the page leaves that strip clear while the notice is up
+- 2026-11-30T20:25Z · Messages answers at once: a reply, a status, marking read, accepting or declining shows the moment you press it (a chat message says "sending…" until it lands), and a refresh already on its way can no longer put the old state back
 - 2026-11-30T20:22Z · Messages answer at once: a reply, a message, Resolve, Mark read, Accept or Leave shows the moment you press it (a message says "sending…" until the server has it), instead of after the next refresh
 - 2026-11-30T18:56Z · Sites on a phone: Focus shows one site at a time, filling the screen, with Previous and Next above it and "3 of 25" - dragging scrolls that page, and moving to another site is a tap; Grid shows the sites as previews you scroll past, and a tap opens one in Focus
 - 2026-11-30T15:37Z · Messages opens where the new things are: "Messages · 10 new" now opens on a New list of exactly those (replies to your requests you have not read, requests waiting on you), each marked "New reply" or "Waiting on you" in words, with Mark all read; the Requests and Chat tabs say how many are new on each, and the two add up to the badge
