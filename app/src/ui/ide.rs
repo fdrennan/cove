@@ -3033,7 +3033,7 @@ impl Ide {
         if code.trim().is_empty() {
             return;
         }
-        let at = saved.then_some(path).filter(|_| lang == Lang::R).map(|p| (p, first));
+        let at = saved.then_some(path).filter(|_| matches!(lang, Lang::R | Lang::Python)).map(|p| (p, first));
         if self.consoles[ix(lang.session())].view.lock().unwrap().busy {
             self.interrupt(lang.session(), ctx);
             self.after_stop = Some((ctx.input(|i| i.time), lang, code, at, false));
@@ -3060,7 +3060,7 @@ impl Ide {
         if !code.trim().is_empty() {
             // From a saved R file: R keeps the file and its lines (kernel.rs
             // eval_at), so its debugger stops are shown in this file.
-            let at = path.filter(|_| lang == Lang::R).map(|p| (p, line));
+            let at = path.filter(|_| matches!(lang, Lang::R | Lang::Python)).map(|p| (p, line));
             // What the console is running stops first: the editor's run
             // takes its place (a Shiny app, a long loop), never queues behind it.
             if self.consoles[ix(lang.session())].view.lock().unwrap().busy {
@@ -3397,7 +3397,8 @@ impl Ide {
     /// the stopped function's own source opens instead, read-only, marked.
     fn follow_debugger(&mut self, ctx: &egui::Context) {
         let v = self.consoles[ix(Lang::R)].view.lock().unwrap().clone_debug();
-        if v.debug != "R" || v.debug_line == 0 {
+        // R's browser, or pdb in reticulate's Python (kernel.rs pdb_stop).
+        if !matches!(v.debug.as_str(), "R" | "Python") || v.debug_line == 0 {
             self.debug_mark = None;
             self.debug_seen = None;
             return;
@@ -3909,8 +3910,13 @@ impl Ide {
                         let row = row_rect(line);
                         let (y, row_h) = (row.top(), row.height());
                         let band = egui::Rect::from_min_size(egui::pos2(te.rect.left() - 40.0, y), egui::vec2(te.rect.width() + 40.0, row_h));
-                        ui.painter().rect_filled(band, 0.0, theme::amber().gamma_multiply(0.22));
-                        ui.painter().text(egui::pos2(te.rect.left() - 4.0, y + row_h / 2.0), egui::Align2::RIGHT_CENTER, "▶", FontId::monospace(EDITOR_FONT * 0.8), theme::amber());
+                        // Strong enough to find at a glance, by shape as well
+                        // as colour (the operator is colour blind): a filled
+                        // band, an outline, a bar at its left and the arrow.
+                        ui.painter().rect_filled(band, 0.0, theme::amber().gamma_multiply(0.38));
+                        ui.painter().rect_stroke(band, 0.0, egui::Stroke::new(1.5, theme::text_strong()), egui::StrokeKind::Inside);
+                        ui.painter().rect_filled(egui::Rect::from_min_size(band.min, egui::vec2(4.0, row_h)), 0.0, theme::text_strong());
+                        ui.painter().text(egui::pos2(te.rect.left() - 4.0, y + row_h / 2.0), egui::Align2::RIGHT_CENTER, "▶", FontId::monospace(EDITOR_FONT * 0.95), theme::text_strong());
                         if scroll_to_mark {
                             ui.scroll_to_rect(reach(row), None);
                         }
@@ -5682,7 +5688,8 @@ impl Ide {
             }
         }
         if let Some(e) = self.console_mic.error() {
-            self.assist_note = Some(format!("microphone: {e}"));
+            // A server's failure in its words, not its code ("voice-no-credit|...").
+            self.assist_note = Some(format!("microphone: {}", e.split_once('|').map_or(e, |x| x.1)));
         }
         if submit {
             let code = std::mem::take(&mut self.consoles[ix(Lang::R)].input);

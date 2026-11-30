@@ -4464,6 +4464,13 @@ fn audio_kind(b: &[u8]) -> Option<&'static str> {
 /// A recording (a browser's data URL: `data:audio/webm;codecs=opus;base64,…`)
 /// as text, for `owner`.
 pub fn transcribe_as(owner: &str, data_url: &str) -> Result<String, String> {
+    transcribe_with(owner, data_url, None)
+}
+
+/// As `transcribe_as`, on `own_key` (the person's OpenAI key) when given,
+/// else on ndexr's. A failure comes back as `voice-<kind>|<words>`
+/// (`voice_error`), which the mic turns into a box with what to do.
+pub fn transcribe_with(owner: &str, data_url: &str, own_key: Option<String>) -> Result<String, String> {
     let (head, b64) = data_url.trim().split_once(',').ok_or("not a recording")?;
     let mime = head.trim_start_matches("data:").split(';').next().unwrap_or("");
     let ext = match mime {
@@ -4493,10 +4500,76 @@ pub fn transcribe_as(owner: &str, data_url: &str) -> Result<String, String> {
         shell_quote(&flac.display().to_string())
     );
     let send = if capture_within(&convert, Duration::from_secs(60)).is_some_and(|o| o.trim().ends_with("converted")) && flac.is_file() { flac.clone() } else { f.clone() };
-    let v = platform_r_as(owner, "transcribe.R", TRANSCRIBE_R, &[&send.display().to_string()], 180);
+    let mine = own_key.is_some();
+    let got = match own_key {
+        Some(k) => whisper_direct(&k, &send),
+        None => platform_r_as(owner, "transcribe.R", TRANSCRIBE_R, &[&send.display().to_string()], 180)
+            .and_then(|v| match v["error"].as_str() {
+                Some(e) => Err(e.to_owned()),
+                None => v["text"].as_str().map(|t| t.trim().to_owned()).ok_or_else(|| "no text came back".to_owned()),
+            }),
+    };
     let _ = std::fs::remove_file(&f);
     let _ = std::fs::remove_file(&flac);
-    v?["text"].as_str().map(|t| t.trim().to_owned()).ok_or_else(|| "no text came back".into())
+    got.map_err(|e| voice_error(&e, mine))
+}
+
+/// Whisper on the person's own OpenAI key, straight from here: the key goes
+/// to curl on stdin (`-H @-`), never on its command line.
+fn whisper_direct(key: &str, file: &Path) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("curl")
+        .args(["-s", "-m", "170", "-H", "@-", "-F"])
+        .arg(format!("file=@{}", file.display()))
+        .args(["-F", "model=whisper-1", "-F", "response_format=text", "-w", "\n%{http_code}", "https://api.openai.com/v1/audio/transcriptions"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not start curl: {e}"))?;
+    child.stdin.take().unwrap().write_all(format!("Authorization: Bearer {}\n", key.trim()).as_bytes()).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body, code) = text.trim_end().rsplit_once('\n').unwrap_or(("", text.trim()));
+    match code.trim() {
+        "200" => Ok(body.trim().to_owned()),
+        "" | "000" => Err("could not reach OpenAI".into()),
+        c => Err(format!("Whisper error {c}: {body}")),
+    }
+}
+
+/// A transcription failure as `voice-<kind>|<words to act on>`. `mine`: it
+/// ran on the person's own key, not ndexr's. Whisper's raw answer ("Whisper
+/// error 429: { "error": { "message": "You have no credits remaining ...")
+/// was what the box showed (operator, 2026-11-30: "this needs to be a better
+/// error in the UI").
+pub(crate) fn voice_error(raw: &str, mine: bool) -> String {
+    let l = raw.to_ascii_lowercase();
+    let whose = if mine { "Your OpenAI account" } else { "ndexr's OpenAI account, which turns speech into text here," };
+    let (kind, words) = if l.contains("insufficient_quota") || l.contains("no credits") || l.contains("exceeded your current quota") || (l.contains("429") && l.contains("billing")) {
+        ("no-credit", format!("{whose} has no credit left."))
+    } else if l.contains("429") || l.contains("rate limit") {
+        ("busy", format!("{whose} is being asked too often. Wait a minute and try again."))
+    } else if l.contains("401") || l.contains("invalid_api_key") || l.contains("incorrect api key") {
+        ("key", if mine { "OpenAI did not accept your API key. Replace it in Help › Connect OpenAI.".to_owned() } else { "ndexr's OpenAI key was refused.".to_owned() })
+    } else if l.contains("openai_api_key not set") || l.contains(&localagent::ON_ITS_OWN[..30].to_ascii_lowercase()) {
+        ("no-service", "This Cove has no speech-to-text service of its own.".to_owned())
+    } else if l.contains("could not reach") || l.contains("timed out") || l.contains("timeout") {
+        ("offline", "Could not reach OpenAI to turn the recording into text.".to_owned())
+    } else {
+        let short: String = raw.trim().trim_start_matches("could not transcribe:").trim().chars().take(160).collect();
+        ("failed", format!("The recording could not be turned into text: {short}"))
+    };
+    format!("voice-{kind}|{words}")
+}
+
+/// The person's own OpenAI key, for speech when ndexr's cannot: the key they
+/// connected (a file in their home, or their AWS Secrets Manager), else one
+/// in the environment Cove runs in.
+pub fn own_openai_key(home: &Path) -> Option<String> {
+    localagent::codex::saved_key_in(home)
+        .or_else(|| secrets::env_for(false).into_iter().find(|(k, _)| k == "OPENAI_API_KEY").map(|(_, v)| v))
+        .or_else(|| std::env::var("OPENAI_API_KEY").ok().filter(|k| k.starts_with("sk-")))
 }
 
 /// The OpenAI key: the server's own environment, else the platform's .env
@@ -4591,8 +4664,19 @@ fn strip_fences(t: &str) -> String {
 
 /// `transcribe_as` the person this server runs for.
 pub fn transcribe(data_url: &str) -> Result<String, String> {
+    transcribe_via(data_url, "")
+}
+
+/// `via`: "own" runs on the person's OpenAI key; "" on ndexr's, or on
+/// theirs where there is no ndexr platform to ask.
+pub fn transcribe_via(data_url: &str, via: &str) -> Result<String, String> {
     let owner = std::env::var("COVE_OWNER").ok().filter(|o| !o.is_empty()).or_else(|| std::env::var("USER").ok()).unwrap_or_default();
-    transcribe_as(&owner, data_url)
+    let own = own_openai_key(Path::new(&home()));
+    if via == "own" && own.is_none() {
+        return Err("voice-no-key|There is no OpenAI key of yours here. Add one in Help › Connect OpenAI, or in Help › Credentials and AWS.".into());
+    }
+    let no_platform = !Path::new(PLATFORM_DOMAINS).ancestors().nth(2).is_some_and(|r| r.join("src/r/host.r").is_file());
+    transcribe_with(&owner, data_url, if via == "own" || no_platform { own } else { None })
 }
 
 /// One line of claude's stream-json, as the events the panel shows, and the
@@ -5179,6 +5263,22 @@ fn write_file(path: &str, text: &str) -> Result<FileText, String> {
     }
     std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(FileText { path: p.display().to_string(), text: String::new() })
+}
+
+#[cfg(test)]
+mod voice_error_tests {
+    use super::voice_error;
+
+    #[test]
+    fn whispers_answers_become_words_to_act_on() {
+        let raw = r#"could not transcribe: Whisper error 429: { "error": { "message": "You have no credits remaining. Add credits to continue using the API", "type": "insufficient_quota" } }"#;
+        assert_eq!(voice_error(raw, false), "voice-no-credit|ndexr's OpenAI account, which turns speech into text here, has no credit left.");
+        assert_eq!(voice_error(raw, true), "voice-no-credit|Your OpenAI account has no credit left.");
+        assert!(voice_error("Whisper error 401: Incorrect API key provided", true).starts_with("voice-key|"));
+        assert!(voice_error("Whisper error 429: Rate limit reached", false).starts_with("voice-busy|"));
+        assert!(voice_error("could not reach OpenAI", true).starts_with("voice-offline|"));
+        assert!(voice_error("something odd", false).starts_with("voice-failed|"));
+    }
 }
 
 #[cfg(test)]

@@ -509,6 +509,31 @@
     st.take = function () { var r = st.result; st.result = null; return r; };
     return st;
   })();
+  // The browser's own dictation (Web Speech), for when speech to text on a
+  // server cannot (src/ui/agent/voice.rs problem): it listens live, so it is
+  // a new take. Chrome, Edge and Safari have it; Firefox does not.
+  window.coveDictate = (function () {
+    var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var rec = null, said = "", result = null;
+    return {
+      supported: function () { return !!R; },
+      start: function () {
+        if (!R) { result = "ERROR:this browser has no dictation"; return; }
+        if (window.covePlay) window.covePlay.stop();
+        said = ""; result = null;
+        rec = new R();
+        rec.continuous = true; rec.interimResults = false; rec.lang = navigator.language || "en-US";
+        rec.onresult = function (e) {
+          for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) said += (said ? " " : "") + e.results[i][0].transcript.trim();
+        };
+        rec.onerror = function (e) { if (e.error !== "no-speech" && e.error !== "aborted") result = "ERROR:" + e.error; };
+        rec.onend = function () { if (result === null) result = said; rec = null; };
+        try { rec.start(); } catch (e) { result = "ERROR:" + (e && e.message || e); rec = null; }
+      },
+      stop: function () { if (rec) rec.stop(); },
+      take: function () { var r = result; result = null; return r; }
+    };
+  })();
   // Go's Briefing (src/voice.rs play): an mp3 made on the server (brief.rs),
   // handed over as base64 and played through one <audio> element.
   window.covePlay = (function () {

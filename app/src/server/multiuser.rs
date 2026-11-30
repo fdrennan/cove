@@ -2972,7 +2972,15 @@ fn handle(ctx: &Ctx, mut req: Request) {
                         if !ours {
                             html(403, page("transcribe", "<main><p>Recordings come from Cove.</p></main>".into()))
                         } else {
-                            match crate::host::transcribe_as(&user, &body) {
+                            // "Try with my OpenAI key": the person's key, read from
+                            // their home here, as Assist does.
+                            let own = if q.contains("via=own") { account(&user).and_then(|a| crate::host::own_openai_key(Path::new(&a.home))) } else { None };
+                            let got = if q.contains("via=own") && own.is_none() {
+                                Err("voice-no-key|There is no OpenAI key of yours here. Add one in Help › Connect OpenAI.".to_owned())
+                            } else {
+                                crate::host::transcribe_with(&user, &body, own)
+                            };
+                            match got {
                                 Ok(t) => Response::from_data(serde_json::json!({ "text": t }).to_string().into_bytes()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
                                 Err(e) => Response::from_data(e.into_bytes()).with_status_code(500),
                             }

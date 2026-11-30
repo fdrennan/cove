@@ -127,7 +127,12 @@ impl State {
     /// with a source reference) or `Called from: f()` (browser() reached).
     fn note_stop(&mut self, text: &str) {
         let t = text.rsplit_once("]> ").map_or(text, |(p, rest)| if p.starts_with("Browse[") { rest } else { text });
-        if t.starts_with("Called from: ") {
+        if let Some((file, n)) = pdb_stop(text) {
+            // pdb's `> /p/f.py(19)<module>()`: a file Cove ran (eval_at), or
+            // one Python imported; `<python>` (typed code) has no file.
+            self.dbg_line = n;
+            self.dbg_file = if file.starts_with('/') { file.to_owned() } else { String::new() };
+        } else if t.starts_with("Called from: ") {
             self.dbg_line = 0;
         } else if let Some(rest) = t.strip_prefix("debug at ") {
             let loc = rest.split_once(": ").map_or(rest, |(l, _)| l);
@@ -148,9 +153,30 @@ fn is_browse(p: &str) -> bool {
     p.starts_with("Browse[") && p.trim_end().ends_with("]>")
 }
 
+/// Where pdb says it stopped: `> /p/f.py(19)<module>()` → ("/p/f.py", 19).
+fn pdb_stop(text: &str) -> Option<(&str, usize)> {
+    let t = text.trim_start_matches("(Pdb) ").strip_prefix("> ")?;
+    let open = t.find('(')?;
+    let close = open + t[open..].find(')')?;
+    let n = t[open + 1..close].parse().ok()?;
+    Some((&t[..open], n))
+}
+
 /// pdb's prompt (Python's breakpoint(), pdb.set_trace()).
 fn is_pdb(p: &str) -> bool {
     matches!(p.trim_end(), "(Pdb)" | "ipdb>")
+}
+
+#[cfg(test)]
+mod pdb_stop_tests {
+    #[test]
+    fn pdbs_word_on_where_it_stopped() {
+        assert_eq!(super::pdb_stop("> /home/a/debug.py(19)<module>()"), Some(("/home/a/debug.py", 19)));
+        assert_eq!(super::pdb_stop("(Pdb) > /home/a/debug.py(20)price_after_discount()"), Some(("/home/a/debug.py", 20)));
+        assert_eq!(super::pdb_stop("> <python>(21)<module>()"), Some(("<python>", 21)));
+        assert_eq!(super::pdb_stop("-> total += price"), None);
+        assert_eq!(super::pdb_stop("> 3 + 4"), None);
+    }
 }
 
 impl State {
@@ -797,6 +823,13 @@ pub fn eval_at(lang: Lang, code: &str, at: Option<&(String, usize)>) -> Result<(
         Some((path, line)) if lang == Lang::R && !waiting(Lang::R) && !code.trim().is_empty() && path.starts_with('/') => {
             let code = code.trim_end_matches(['\n', '\r', ' ', '\t']);
             send(Lang::R, &format!("{TOOLS}.ndexr_src({}, {}L, {})", r_string(path), (*line).max(1), r_string(code)), Some((Lang::R, code)))
+        }
+        // Python from a saved file, through reticulate: run under the file's
+        // name and lines, so pdb's `> /p/f.py(19)` points into it (operator,
+        // 2026-11-30: "should be obvious where the debugger is").
+        Some((path, line)) if lang == Lang::Python && !py_primary() && !waiting(Lang::R) && !code.trim().is_empty() && path.starts_with('/') => {
+            let code = code.trim_end_matches(['\n', '\r', ' ', '\t']);
+            send(Lang::R, &format!("{TOOLS}.ndexr_py({}, {}, {}L)", r_string(code), r_string(path), (*line).max(1)), Some((Lang::Python, code)))
         }
         _ => eval(lang, code),
     }
@@ -1484,10 +1517,10 @@ local({
     py_version <<- reticulate::py_eval("__import__('platform').python_version()")
     invisible(cfg)
   }
-  py_run <- function(code) {
+  py_run <- function(code, file = "<python>", line = 1L) {
     if (is.null(pyh)) stop("Python is not running in this R session: ", py_why, call. = FALSE)
     flush(stdout())
-    err <- pyh$run(code)
+    err <- pyh$run(code, file, as.integer(line))
     if (nzchar(err)) say("ERR", sub("\n+$", "", err))
     invisible()
   }
@@ -1674,18 +1707,22 @@ def complete(line, cursor):
     return [cursor - len(word), out]
 
 
-def run(src):
+def run(src, file="<python>", first=1):
     """Python as a console runs it: every statement, then the last expression
-    printed. Returns "" or the error, which the R driver shows as one."""
+    printed. Returns "" or the error, which the R driver shows as one. From a
+    file, `file` and the line it starts on: pdb and tracebacks then name the
+    file and its own line numbers, so the editor marks where pdb stopped."""
     g = sys.modules["__main__"].__dict__
     try:
-        tree = ast.parse(src, "<python>", "exec")
+        tree = ast.parse(src, file, "exec")
+        if int(first) > 1:
+            ast.increment_lineno(tree, int(first) - 1)
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last = ast.Expression(tree.body.pop().value)
-        exec(compile(tree, "<python>", "exec"), g)
+        exec(compile(tree, file, "exec"), g)
         if last is not None:
-            v = eval(compile(last, "<python>", "eval"), g)
+            v = eval(compile(last, file, "eval"), g)
             if v is not None:
                 g["_"] = v
                 print(repr(v))

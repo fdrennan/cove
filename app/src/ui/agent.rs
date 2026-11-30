@@ -1588,8 +1588,10 @@ impl AgentPane {
                 Err(e) => self.paste_err = Some(format!("Paste: {e}")),
             }
         }
-        if let Some(e) = self.mic.error().or(self.paste_err.as_deref()).or(self.dup_note.as_deref()) {
-            ui.label(RichText::new(e).size(11.0).color(theme::alt()));
+        if !self.mic.problem(ui, ctx, backend) {
+            if let Some(e) = self.mic.error().or(self.paste_err.as_deref()).or(self.dup_note.as_deref()) {
+                ui.label(RichText::new(e).size(11.0).color(theme::alt()));
+            }
         }
         // The composer, one rounded box (operator, 2026-10-15: "could be
         // improved and cleaner"): what is attached, the words on a full-width

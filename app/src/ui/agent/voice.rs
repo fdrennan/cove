@@ -25,6 +25,9 @@ enum Phase {
     /// Stopped; the browser is still packing the clip.
     Packing,
     Transcribing,
+    /// The browser's own dictation is listening (after a server could not
+    /// transcribe): the words come from the browser, not a recording.
+    Dictating,
 }
 
 #[derive(Default)]
@@ -44,6 +47,13 @@ pub struct Mic {
     /// The transcript that just landed in the box, for its owner to take: the
     /// composer remembers it as spoken (spoken.rs).
     last: Option<String>,
+    /// The recording that failed to become text, kept to try again: the clip
+    /// and where it was saved.
+    retry: Option<(String, Option<(String, String)>)>,
+    /// The last try ran on the person's own OpenAI key.
+    tried_own: bool,
+    /// Takes go to the browser's dictation from now on (chosen in the box).
+    dictate: bool,
 }
 
 /// A recording's extension, from its data URL's type.
@@ -84,6 +94,28 @@ mod js {
     pub fn take() -> Option<String> {
         call("take")?.as_string()
     }
+
+    fn dictation() -> Option<JsValue> {
+        let w = web_sys::window()?;
+        let d = js_sys::Reflect::get(&w, &"coveDictate".into()).ok()?;
+        (!d.is_undefined() && !d.is_null()).then_some(d)
+    }
+
+    /// The browser's dictation (web/index.html `window.coveDictate`).
+    pub fn dictate(name: &str) -> Option<JsValue> {
+        let d = dictation()?;
+        let f: js_sys::Function = js_sys::Reflect::get(&d, &name.into()).ok()?.dyn_into().ok()?;
+        f.call0(&d).ok()
+    }
+
+    pub fn dictate_supported() -> bool {
+        dictate("supported").and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+
+    /// What was dictated once it stopped ("" for nothing, "ERROR:why").
+    pub fn dictate_take() -> Option<String> {
+        dictate("take")?.as_string()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,6 +127,15 @@ mod js {
         None
     }
     pub fn take() -> Option<String> {
+        None
+    }
+    pub fn dictate(_: &str) -> Option<()> {
+        None
+    }
+    pub fn dictate_supported() -> bool {
+        false
+    }
+    pub fn dictate_take() -> Option<String> {
         None
     }
 }
@@ -148,6 +189,8 @@ impl Mic {
                             }
                         }
                         let done = self.done.clone();
+                        self.retry = Some((clip.clone(), self.kept.clone()));
+                        self.tried_own = false;
                         backend.transcribe(ctx, clip, move |r| *done.lock().unwrap() = Some(r));
                     }
                 }
@@ -162,6 +205,9 @@ impl Mic {
                     let md = format!("# {name}\n\nTranscript of {name}, recorded with the mic in Cove.\n\n{}\n", t.trim());
                     backend.upload(&docs, &format!("{name}.md"), md.into_bytes(), ctx, |_| {});
                 }
+            }
+            if r.is_ok() {
+                self.retry = None;
             }
             match r {
                 Ok(t) if !t.trim().is_empty() => {
@@ -179,7 +225,29 @@ impl Mic {
             }
         }
 
+        if self.phase == Phase::Dictating {
+            if let Some(got) = js::dictate_take() {
+                self.phase = Phase::Idle;
+                match got.strip_prefix("ERROR:") {
+                    Some(why) => self.error = Some(format!("voice-dictate|The browser's dictation stopped: {why}.")),
+                    None if got.trim().is_empty() => self.error = Some("heard nothing - try again, closer to the mic".into()),
+                    None => {
+                        let t = got.trim();
+                        self.last = Some(t.to_owned());
+                        if text.trim().is_empty() {
+                            *text = t.to_owned();
+                        } else {
+                            text.push_str("\n\n");
+                            text.push_str(t);
+                        }
+                    }
+                }
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         let tip = match self.phase {
+            Phase::Dictating => "the browser is listening - tap to stop; the words land in the box",
+            Phase::Idle if self.dictate => "speak instead of typing, with the browser's dictation - tap, talk, tap again",
             Phase::Idle => "speak instead of typing - tap, talk, tap again; the words land in the box to read over",
             Phase::Recording => "listening - tap to stop and transcribe",
             Phase::Packing | Phase::Transcribing => "turning it into text",
@@ -187,7 +255,7 @@ impl Mic {
         let r = match self.phase {
             Phase::Idle if d > 40.0 => crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Mic, d, theme::primary(), theme::bg(), true),
             Phase::Idle => crate::ui::kit::icons::quiet(ui, crate::ui::kit::icons::Icon::Mic, d),
-            Phase::Recording => {
+            Phase::Recording | Phase::Dictating => {
                 // A slow pulse while it listens, and how long it has been.
                 let on = (now * 2.0).floor() as i64 % 2 == 0;
                 let r = crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Stop, d, if on { theme::alt() } else { theme::alt().gamma_multiply(0.75) }, theme::bg(), true);
@@ -206,6 +274,7 @@ impl Mic {
         };
         if r.clicked() {
             match self.phase {
+                Phase::Idle if self.dictate => self.start_dictating(now),
                 Phase::Idle => {
                     self.error = None;
                     js::call("start");
@@ -216,12 +285,88 @@ impl Mic {
                     js::call("stop");
                     self.phase = Phase::Packing;
                 }
+                Phase::Dictating => {
+                    js::dictate("stop");
+                }
                 _ => {}
             }
         }
         if self.phase == Phase::Recording {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+
+    fn start_dictating(&mut self, now: f64) {
+        self.error = None;
+        js::dictate("start");
+        self.phase = Phase::Dictating;
+        self.since = now;
+    }
+
+    /// The last failure, as a box with what to do (operator, 2026-11-30:
+    /// "this needs to be a better error in the UI ... allow push a button to
+    /// fall back"): try the kept recording again, on ndexr's key or the
+    /// person's own OpenAI key, or speak again through the browser's own
+    /// dictation. Claude takes no audio, so it is not a choice here. Returns
+    /// false when the failure is not one of these (the caller shows a line).
+    pub fn problem(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) -> bool {
+        let Some(e) = self.error.clone() else { return false };
+        let Some((kind, words)) = e.find("voice-").and_then(|i| e[i + 6..].split_once('|')) else { return false };
+        let head = match kind {
+            "no-credit" => "Speech to text is out of credit",
+            "key" => "The OpenAI key was refused",
+            "no-key" => "No OpenAI key of yours here",
+            "busy" => "Speech to text is busy",
+            "no-service" => "No speech to text on this Cove",
+            "offline" => "Speech to text could not be reached",
+            "dictate" => "The browser's dictation stopped",
+            _ => "The recording did not become text",
+        };
+        let kept = self.retry.is_some();
+        let body = if kept { format!("{words} Your recording is kept, so nothing you said is lost.") } else { words.to_owned() };
+        let can_dictate = js::dictate_supported();
+        let mut close = false;
+        let now = ui.input(|i| i.time);
+        egui::Frame::new().fill(theme::warn().gamma_multiply(0.10)).stroke(egui::Stroke::new(1.0, theme::warn().gamma_multiply(0.6))).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("✕ {head}")).size(13.5).strong().color(theme::text_strong()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Dismiss").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add(egui::Label::new(RichText::new(body).size(12.5).color(theme::text())).wrap());
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if let Some((clip, keep)) = self.retry.clone() {
+                    let mut again = |via: &str, own: bool, this: &mut Self| {
+                        this.error = None;
+                        this.phase = Phase::Transcribing;
+                        this.kept = keep.clone();
+                        this.tried_own = own;
+                        let done = this.done.clone();
+                        backend.transcribe_via(ctx, clip.clone(), via, move |r| *done.lock().unwrap() = Some(r));
+                    };
+                    if !self.tried_own && kind != "no-key" && ui.add(theme::primary_button("Try with my OpenAI key")).on_hover_text("the same recording, on your own OpenAI account: it bills you, not ndexr").clicked() {
+                        again("own", true, self);
+                    } else if ui.button(if self.tried_own { "Try my key again" } else { "Try again" }).clicked() {
+                        let (via, own) = if self.tried_own { ("own", true) } else { ("", false) };
+                        again(via, own, self);
+                    }
+                }
+                if can_dictate && kind != "dictate" && ui.button("Speak again with the browser's dictation").on_hover_text("your browser turns speech into text itself, with no key: tap the mic to stop. Chrome, Edge and Safari have it").clicked() {
+                    self.dictate = true;
+                    self.start_dictating(now);
+                }
+            });
+        });
+        if close {
+            self.error = None;
+            self.retry = None;
+        }
+        true
     }
 
     /// The last failure, for a line under the box (cleared by the next try).

@@ -479,7 +479,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
         let _ = req.as_reader().take(40 << 20).read_to_string(&mut body);
         let resp = match ours {
             false => text(403, "recordings come from Cove"),
-            true => match crate::host::transcribe(&body) {
+            true => match crate::host::transcribe_via(&body, if url.contains("via=own") { "own" } else { "" }) {
                 Ok(t) => json(200, &serde_json::json!({ "text": t })),
                 Err(e) => text(500, &e),
             },

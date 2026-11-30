@@ -237,7 +237,16 @@ impl Backend {
     /// A recording as text (`POST transcribe`, host.rs transcribe_as): the
     /// browser's data URL in, `{"text": …}` back.
     pub fn transcribe(&self, ctx: &egui::Context, data_url: String, cb: impl FnOnce(Result<String, String>) + Send + 'static) {
+        self.transcribe_via(ctx, data_url, "", cb)
+    }
+
+    /// `via`: "own" for the person's own OpenAI key (the mic's "Try with my
+    /// OpenAI key"), "" for the default.
+    pub fn transcribe_via(&self, ctx: &egui::Context, data_url: String, via: &str, cb: impl FnOnce(Result<String, String>) + Send + 'static) {
         let ctx = ctx.clone();
+        let q = if via.is_empty() { String::new() } else { format!("?via={via}") };
+        #[cfg(not(target_arch = "wasm32"))]
+        let via = via.to_owned();
         let done = move |r| {
             cb(r);
             ctx.request_repaint();
@@ -245,13 +254,13 @@ impl Backend {
         let mut req = match self {
             #[cfg(not(target_arch = "wasm32"))]
             Backend::Local => {
-                std::thread::spawn(move || done(crate::host::transcribe(&data_url)));
+                std::thread::spawn(move || done(crate::host::transcribe_via(&data_url, &via)));
                 return;
             }
-            Backend::Http { base } => ehttp::Request::post(format!("{base}/transcribe"), data_url.into_bytes()),
+            Backend::Http { base } => ehttp::Request::post(format!("{base}/transcribe{q}"), data_url.into_bytes()),
             #[cfg(not(target_arch = "wasm32"))]
             Backend::Cell { base, session } => {
-                let mut r = ehttp::Request::post(format!("{base}/transcribe"), data_url.into_bytes());
+                let mut r = ehttp::Request::post(format!("{base}/transcribe{q}"), data_url.into_bytes());
                 r.headers.insert("Cookie", format!("ndx_token={}", session.lock().unwrap()));
                 r
             }
