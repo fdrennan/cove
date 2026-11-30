@@ -2333,6 +2333,21 @@ mod tests {
         wait("pdb printed a", &|v| v.debug == "Python" && v.lines.iter().any(|l| l.text.trim_end().ends_with("41")));
         eval(Lang::Python, "c").unwrap();
         wait("g() to return", &|v| !v.busy && v.lines.iter().any(|l| l.text.contains("got 42")));
+        // Python from a file: pdb names the file and its own lines, and the
+        // line moves with each step (2026-11-30, the editor marks it).
+        let pyfile = dir.join("steps.py");
+        let pysrc = "# a file\ntotal = 0\nfor x in [1, 2]:\n    breakpoint()\n    total += x\nprint('total', total)\n";
+        std::fs::write(&pyfile, pysrc).unwrap();
+        let pypath = pyfile.display().to_string();
+        eval_at(Lang::Python, pysrc, Some(&(pypath.clone(), 1))).unwrap();
+        let v = wait("the stop in the .py file", &|v| v.debug == "Python" && v.debug_line > 0);
+        assert_eq!((v.debug_file.as_str(), v.debug_line), (pypath.as_str(), 5));
+        eval(Lang::Python, "n").unwrap();
+        wait("the loop again", &|v| v.debug == "Python" && v.debug_line == 3 && v.debug_file == pypath);
+        eval(Lang::Python, "c").unwrap();
+        eval(Lang::Python, "c").unwrap();
+        let v = wait("the file to finish", &|v| !v.busy && v.lines.iter().any(|l| l.text.contains("total 3")));
+        assert_eq!(v.debug_line, 0, "no stop once it finished");
         shutdown_all();
     }
 }
