@@ -2791,8 +2791,12 @@ impl Ide {
         // is theirs; else the explorer on it, its starter picked, waiting for
         // the person's Create - only for a name Projects itself would offer.
         // An explorer already on it is the same ask (the link and the bridge
-        // both carry Learn's); another one waits for that to close.
-        if let Some((host, starter)) = self.new_ask.clone().filter(|_| self.own_new_done) {
+        // both carry Learn's); another one waits for that to close. It waits
+        // for the start to settle (own site, a ?folder=, the last project,
+        // home): opened before, it was covered a frame later by the project
+        // the session would have opened anyway (measured 2026-12-01).
+        let settled = self.own_new_done && self.folder_domain.is_none() && self.restore.is_none() && (self.own_opened || self.domain.is_some());
+        if let Some((host, starter)) = self.new_ask.clone().filter(|_| settled) {
             if self.choosing.as_ref().is_some_and(|c| c.host == host) {
                 self.new_ask = None;
             } else if self.choosing.is_none() {
@@ -8965,7 +8969,7 @@ impl Ide {
                             for row in cats.chunks(cols) {
                                 ui.horizontal_top(|ui| {
                                     for (i, cat) in row {
-                                        if category_card(ui, cat, *i, cw).clicked() {
+                                        if category_card(ui, cat, *i, cw, &offered).clicked() {
                                             c.cat = Some(*i);
                                             c.way = CATEGORIES[*i].ways.iter().position(|w| w.starter.is_some() && offered(w));
                                         }
@@ -11773,15 +11777,17 @@ fn app_state(s: &crate::api::AppStatus, job: Option<&JobView>, verb: &str) -> (t
     }
 }
 
-fn category_card(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32) -> egui::Response {
-    let ready = crate::project::starters::ready_count(cat);
+/// `offered`: the rows this person may pick (the chooser's filter: platform and
+/// starter policy), so a card names only frameworks its page will offer.
+fn category_card(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
+    let ready = cat.ways.iter().filter(|w| w.starter.is_some() && offered(w)).count();
     // Top-down inside its own column: inside the chooser's horizontal row the
     // card's picture, title and words were laid side by side, and the words
     // got one letter's width (operator's screenshot, 2026-10-24).
-    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| category_card_body(ui, cat, i, w, ready)).inner
+    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| category_card_body(ui, cat, i, w, ready, offered)).inner
 }
 
-fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, ready: usize) -> egui::Response {
+fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, ready: usize, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
     egui::Frame::new()
         .fill(theme::surface())
         .stroke(egui::Stroke::new(1.0, theme::pane_brd()))
@@ -11800,7 +11806,7 @@ fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Categor
             // Each language once ("ready in R, R" said R twice), and how many
             // experiments the category holds.
             let mut langs: Vec<(&str, &str)> = Vec::new();
-            for w in cat.ways.iter().filter(|w| w.starter.is_some()) {
+            for w in cat.ways.iter().filter(|w| w.starter.is_some() && offered(w)) {
                 let key = crate::ui::kit::frameworks::of_way(w.lang, w.framework);
                 if !langs.iter().any(|(l, k)| *l == w.lang && *k == key) {
                     langs.push((w.lang, key));
