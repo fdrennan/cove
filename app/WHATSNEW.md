@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T18:03Z · Julia has a debugger in Cove: run a .jl file, then type @run f(x) (or @enter f(x)) in the Julia console - it stops at @bp with the line marked in the file, and Next, Step Into, Finish, Continue and Stop step it; anything else you type runs in the stopped function. It needs Debugger.jl once, and when Julia says a package is missing, an Install button adds it for you
+- 2026-12-01T18:03Z · The R console starts Python again when the environment loads more than one module ("env/... Julia/1.11.7 did not load")
 - 2026-12-01T17:08Z · Rust, C, C++ and Go files have ▶ Build & Run and Debug instead of a greyed-out Source: Cove builds the file (or the Cargo crate it is in) with the stack's compiler in the Terminal and runs it, or runs it under gdb (rust-gdb for Rust), which stops at each breakpoint
 - 2026-12-01T17:08Z · The R console starts Python again in a project whose environment loads more than one module ("env/r4.6_py3.13-release Julia/1.11.7 did not load")
 - 2026-12-01T15:39Z · The Agents tab opens at the newest turn of the thread, every time you come back to it or switch project, instead of at the top

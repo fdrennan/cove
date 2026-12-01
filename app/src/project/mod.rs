@@ -8,4 +8,5 @@ pub(crate) mod dotcove;
 pub(crate) mod agent_keep;
 pub(crate) mod diff;
 pub(crate) mod find;
+pub(crate) mod library;
 pub(crate) mod starters;

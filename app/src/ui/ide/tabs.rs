@@ -27,6 +27,10 @@ pub struct Tabs {
     /// first in Projects and searchable on their own. Newest star last.
     #[serde(default)]
     pub favorites: Vec<String>,
+    /// Status, collections, genealogy and how Projects is shown
+    /// (project/library.rs), kept where the favorites are.
+    #[serde(default)]
+    pub library: crate::project::library::Library,
 }
 
 impl Tabs {
@@ -162,6 +166,7 @@ impl Tabs {
         self.pinned.retain(|h| self.open.contains(h));
         self.closed.retain(|h| listed.contains(h));
         self.favorites.retain(|h| listed.contains(h));
+        self.library.follow(listed);
     }
 
     pub fn is_favorite(&self, host: &str) -> bool {
