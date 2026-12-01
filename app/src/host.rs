@@ -4505,10 +4505,6 @@ fn audio_kind(b: &[u8]) -> Option<&'static str> {
 
 /// A recording (a browser's data URL: `data:audio/webm;codecs=opus;base64,…`)
 /// as text, for `owner`.
-pub fn transcribe_as(owner: &str, data_url: &str) -> Result<String, String> {
-    transcribe_with(owner, data_url, None)
-}
-
 /// As `transcribe_as`, on `own_key` (the person's OpenAI key) when given,
 /// else on ndexr's. A failure comes back as `voice-<kind>|<words>`
 /// (`voice_error`), which the mic turns into a box with what to do.

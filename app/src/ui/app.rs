@@ -1256,6 +1256,13 @@ impl App {
         if hit(Key::N) {
             self.ide.new_script(Lang::R);
         }
+        // Projects from anywhere (operator, 2026-12-01: "a quick project
+        // switcher accessible from anywhere in Cove"): Ctrl+K, as browsers
+        // and chat apps jump.
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))) {
+            self.mode = Mode::Ide;
+            self.ide.start_new_project();
+        }
         if hit(Key::F10) {
             self.ide.restart(self.ide.lang, ctx);
         }

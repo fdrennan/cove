@@ -66,10 +66,12 @@ fn project_ring(opened: &[String], all: &[DomainInfo]) -> Vec<DomainInfo> {
 /// list reads as a column rather than a ragged run of buttons.
 /// What a project row says beside its name, in the Projects dialog: open in a
 /// tab, its agent at work. Read once per frame (Ide::row_facts).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct RowFacts {
     tab: bool,
     going: u32,
+    /// What the person said about it (project/library.rs).
+    meta: crate::project::library::Meta,
 }
 
 /// One project in the Projects dialog, as much as is known of it at a glance
@@ -136,6 +138,17 @@ fn project_row(ui: &mut egui::Ui, d: &DomainInfo, on: bool, fav: bool, f: RowFac
     }
     if f.tab {
         facts.push("open in a tab".to_owned());
+    }
+    // Its status in a shape and a word, never a colour alone; Active says
+    // nothing, being the usual.
+    if f.meta.status != crate::project::library::Status::Active {
+        facts.insert(0, format!("{} {}", f.meta.status.mark(), f.meta.status.word()));
+    }
+    if !f.meta.collections.is_empty() {
+        facts.push(f.meta.collections.join(", "));
+    }
+    if !f.meta.from.is_empty() {
+        facts.push(format!("made from {}", crate::ui::ide::tabs::Tabs::short(&f.meta.from)));
     }
     let mut low = egui::text::LayoutJob::single_section(facts.join("  ·  "), egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::text(), ..Default::default() });
     low.wrap = egui::text::TextWrapping::truncate_at_width(room);
@@ -350,18 +363,6 @@ fn chrome_tab_shape(p: &egui::Painter, rect: egui::Rect, fill: egui::Color32) {
 /// order. Typed whole, the project is the first row and Enter opens it: a
 /// typed "ndexr.io" was told "already yours - open it below" over a list that
 /// did not show it (operator's screenshot, 2026-11-14).
-fn find_projects(q: &str, ring: &[DomainInfo]) -> Vec<DomainInfo> {
-    let q = q.trim().to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let mut starts: Vec<&DomainInfo> = ring.iter().filter(|d| d.host.to_lowercase().starts_with(&q)).collect();
-    starts.sort_by_key(|d| d.host.to_lowercase() != q);
-    let holds = ring.iter().filter(|d| !d.host.to_lowercase().starts_with(&q) && (d.host.to_lowercase().contains(&q) || d.title.to_lowercase().contains(&q)));
-    // Every match: the list scrolls (operator, 2026-11-15: "should allow
-    // you to scroll through all projects not just n recent ones").
-    starts.into_iter().chain(holds).cloned().collect()
-}
 
 fn recent_projects(opened: &[String], all: &[DomainInfo]) -> Vec<DomainInfo> {
     let mut out: Vec<DomainInfo> = opened.iter().filter_map(|h| all.iter().find(|d| d.host == *h).cloned()).take(RECENT_MAX).collect();
@@ -1706,6 +1707,8 @@ pub struct Ide {
     pub tabs: crate::ui::ide::tabs::Tabs,
     /// Projects shows only the favorites (its ★ Favorites filter).
     fav_only: bool,
+    /// A collection being named in a project's menu (Projects).
+    new_collection: String,
     /// This computer's installed stack and its build (localstack.rs), shown
     /// in Software and Builds when the stack is installed here.
     pub local: crate::ui::ide::localstack::LocalPane,
@@ -2148,6 +2151,7 @@ impl Ide {
             tab_busy_at: -10.0,
             tab_drag: None,
             fav_only: false,
+            new_collection: String::new(),
             local: Default::default(),
             tabs: Default::default(),
             recent_hosts: Vec::new(),
@@ -8333,10 +8337,12 @@ impl Ide {
         let ring = project_ring(&self.recent_hosts, &all);
         let here = self.domain.as_ref().and_then(|d| ring.iter().position(|x| x.host == d.host));
         // Favorites first among the matches; with ★ Favorites on, only them.
-        let mut hits = find_projects(&text, &ring);
+        // Every dimension: name, what it is, framework, language, owner,
+        // status and collections (library.rs score); the name first.
+        let mut hits = library_hits(&text, &ring, &self.tabs.library);
         if self.fav_only {
             let favs: Vec<DomainInfo> = all.iter().filter(|d| self.tabs.is_favorite(&d.host)).cloned().collect();
-            hits = if text.is_empty() { favs } else { find_projects(&text, &favs) };
+            hits = if text.is_empty() { favs } else { library_hits(&text, &favs, &self.tabs.library) };
         }
         hits.sort_by_key(|d| !self.tabs.is_favorite(&d.host));
         let mut offers = if text.is_empty() { Vec::new() } else { self.name_offers(&text, &all) };
@@ -8378,7 +8384,11 @@ impl Ide {
         let w = if desk { (screen.width() * 0.86).clamp(860.0, 1180.0) } else { (screen.width() - 32.0).clamp(260.0, 980.0) };
         let busy = self.tab_busy.lock().unwrap().clone().unwrap_or_default();
         let open_tabs = self.tabs.open.clone();
-        let facts = |h: &str| RowFacts { tab: open_tabs.iter().any(|t| t == h), going: busy.get(h).copied().unwrap_or(0) };
+        let mut lib = self.tabs.library.clone();
+        let lib_seen = lib.clone();
+        let mut new_collection = std::mem::take(&mut self.new_collection);
+        let mut lib_acts: Vec<LibAct> = Vec::new();
+        let facts = |h: &str| RowFacts { tab: open_tabs.iter().any(|t| t == h), going: busy.get(h).copied().unwrap_or(0), meta: lib_seen.meta(h) };
         let (mut open, mut create, mut restore, mut accept, mut close, mut step) = (None, None, None, None, false, None::<isize>);
         let mut star_toggle: Option<String> = None;
         let mut fav_only = self.fav_only;
@@ -8423,6 +8433,7 @@ impl Ide {
                     }
                 });
             }
+            library_controls(ui, &mut lib, desk);
             if let Some(n) = &note {
                 ui.label(RichText::new(n).size(13.5).color(theme::warn()));
             }
@@ -8437,7 +8448,38 @@ impl Ide {
                         *accept = Some(o.clone());
                     }
                 };
-                if text.is_empty() && !fav_only {
+                if text.is_empty() && !fav_only && lib.organised() {
+                    let current = self.domain.as_ref().map(|d| d.host.clone());
+                    let now = crate::ui::software::now_secs().max(0) as u64;
+                    let listed = sorted(lib.sort, &self.recent_hosts, all.iter().filter(|d| lib.shows(&d.host)).collect());
+                    if listed.is_empty() {
+                        ui.label(RichText::new("No project is in this view - Show: Everything lists them all").size(13.0).color(theme::text()));
+                    }
+                    for (g, ds) in crate::project::library::groups(lib.group, &listed, &lib, now) {
+                        if !g.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(format!("{g} · {}", ds.len())).size(13.0).strong().color(theme::text_strong()));
+                        }
+                        let picked = if lib.view == crate::project::library::View::Gallery {
+                            gallery(ui, &ds, current.as_deref(), &|h| facts(h))
+                        } else {
+                            let mut picked = None;
+                            for d in ds {
+                                let (r, s) = project_row(ui, d, current.as_deref() == Some(d.host.as_str()), self.tabs.is_favorite(&d.host), facts(&d.host));
+                                if s {
+                                    star_toggle = Some(d.host.clone());
+                                } else if r.clicked() {
+                                    picked = Some(d.clone());
+                                }
+                                row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
+                            }
+                            picked
+                        };
+                        if picked.is_some() {
+                            open = picked;
+                        }
+                    }
+                } else if text.is_empty() && !fav_only {
                     if !offered.is_empty() {
                         ui.label(RichText::new("Shared with you, waiting for you").size(12.5).strong().color(theme::text_strong()));
                         for o in &offered {
@@ -8465,6 +8507,24 @@ impl Ide {
                                 } else if r.clicked() {
                                     open = Some(d.clone());
                                 }
+                                row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
+                            }
+                            ui.add_space(4.0);
+                        }
+                        // Project rediscovery: real work not opened in a while.
+                        let now = crate::ui::software::now_secs().max(0) as u64;
+                        let every: Vec<&DomainInfo> = all.iter().collect();
+                        let again = crate::project::library::forgotten(&every, &self.recent_hosts, &lib_seen, now);
+                        if !again.is_empty() {
+                            ui.label(RichText::new("Worth another look").size(12.5).strong().color(theme::text()));
+                            for d in again {
+                                let (r, s) = project_row(ui, d, false, self.tabs.is_favorite(&d.host), facts(&d.host));
+                                if s {
+                                    star_toggle = Some(d.host.clone());
+                                } else if r.clicked() {
+                                    open = Some(d.clone());
+                                }
+                                row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
                             }
                             ui.add_space(4.0);
                         }
@@ -8476,6 +8536,7 @@ impl Ide {
                             } else if r.clicked() {
                                 open = Some(d.clone());
                             }
+                            row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
                         }
                         // Then every other project, newest changed first, to
                         // scroll through - not only the recent few.
@@ -8490,6 +8551,7 @@ impl Ide {
                                 } else if r.clicked() {
                                     open = Some(d.clone());
                                 }
+                                row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
                             }
                         }
                     }
@@ -8508,6 +8570,7 @@ impl Ide {
                         } else if r.clicked() {
                             open = Some(d.clone());
                         }
+                        row_menu(&r, &d.host, &lib_seen, &mut new_collection, &mut lib_acts);
                     }
                     if hits.is_empty() && self.fav_only {
                         ui.label(RichText::new("No favorite matches - ★ Favorites off searches everything").size(13.0).color(theme::text()));
@@ -8558,6 +8621,14 @@ impl Ide {
             close = true;
         }
         self.fav_only = fav_only;
+        for a in lib_acts {
+            match a {
+                LibAct::Status(h, st) => lib.set_status(&h, st),
+                LibAct::Collection(h, c) => lib.toggle_collection(&h, &c),
+            }
+        }
+        self.tabs.library = lib;
+        self.new_collection = new_collection;
         if let Some(h) = star_toggle {
             self.tabs.toggle_favorite(&h);
         }
@@ -11141,15 +11212,15 @@ mod tests {
         let ring = super::project_ring(&["system.fdrennan.ndexr.io".to_owned()], &all);
         let hosts = |v: Vec<DomainInfo>| v.into_iter().map(|d| d.host).collect::<Vec<_>>();
         assert_eq!(hosts(ring.clone()), ["system.fdrennan.ndexr.io", "blender.fdrennan.ndexr.io", "myblog.ndexr.io"], "opened first, then newest");
-        assert_eq!(hosts(super::find_projects("bl", &ring)), ["blender.fdrennan.ndexr.io", "myblog.ndexr.io"], "starts-with before contains");
-        assert_eq!(hosts(super::find_projects("monitor", &ring)), ["system.fdrennan.ndexr.io"], "titles count");
-        assert!(super::find_projects("  ", &ring).is_empty());
+        assert_eq!(hosts(super::library_hits_plain("bl", &ring)), ["blender.fdrennan.ndexr.io", "myblog.ndexr.io"], "starts-with before contains");
+        assert_eq!(hosts(super::library_hits_plain("monitor", &ring)), ["system.fdrennan.ndexr.io"], "titles count");
+        assert!(super::library_hits_plain("  ", &ring).is_empty());
         // Every match, however many: the list scrolls.
         let many: Vec<DomainInfo> = (0..40).map(|i| DomainInfo { host: format!("lab{i}.ndexr.io"), ..Default::default() }).collect();
-        assert_eq!(super::find_projects("lab", &many).len(), 40);
+        assert_eq!(super::library_hits_plain("lab", &many).len(), 40);
         let named = |hs: &[&str]| hs.iter().map(|h| DomainInfo { host: (*h).to_owned(), ..Default::default() }).collect::<Vec<_>>();
         let mine = named(&["ndexr.io.archive.ndexr.io", "100days.ndexr.io", "ndexr.io", "ndexr.ndexr.io"]);
-        assert_eq!(hosts(super::find_projects("ndexr.io", &mine))[0], "ndexr.io", "the name typed whole is first, before ring order");
+        assert_eq!(hosts(super::library_hits_plain("ndexr.io", &mine))[0], "ndexr.io", "the name typed whole is first, before ring order");
     }
 
     #[test]
@@ -11793,4 +11864,164 @@ mod julia_pkg_tests {
         assert_eq!(super::julia_pkg_to_add("Pkg.add(\"a b\")"), None);
         assert_eq!(super::julia_pkg_to_add("total: 149.5"), None);
     }
+}
+
+/// A change to the library from a project's menu, applied after the dialog.
+enum LibAct {
+    Status(String, crate::project::library::Status),
+    Collection(String, String),
+}
+
+/// Projects matching `q` across every dimension, best first.
+fn library_hits(q: &str, ring: &[DomainInfo], lib: &crate::project::library::Library) -> Vec<DomainInfo> {
+    if q.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(u32, usize, &DomainInfo)> = ring.iter().enumerate().filter_map(|(i, d)| crate::project::library::score(q, d, &lib.meta(&d.host)).map(|s| (s, i, d))).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, d)| d.clone()).collect()
+}
+
+/// `ds` in the order the person picked.
+fn sorted<'a>(by: crate::project::library::Sort, opened: &[String], mut ds: Vec<&'a DomainInfo>) -> Vec<&'a DomainInfo> {
+    use crate::project::library::Sort;
+    match by {
+        Sort::Name => ds.sort_by_key(|d| d.host.to_lowercase()),
+        Sort::Changed => ds.sort_by(|a, b| b.modified.cmp(&a.modified)),
+        Sort::Created => ds.sort_by(|a, b| b.created.cmp(&a.created)),
+        Sort::Recent => ds.sort_by_key(|d| (opened.iter().position(|h| *h == d.host).unwrap_or(usize::MAX), std::cmp::Reverse(d.modified))),
+    }
+    ds
+}
+
+/// View, group, sort and filter, one row; each choice is remembered.
+fn library_controls(ui: &mut egui::Ui, lib: &mut crate::project::library::Library, desk: bool) {
+    use crate::project::library::{GroupBy, Sort, Status, View};
+    ui.horizontal_wrapped(|ui| {
+        for (v, word) in [(View::List, "List"), (View::Gallery, "Gallery")] {
+            // Picked: bold with a tick, not only a fill (colour blind).
+            let on = lib.view == v;
+            let t = if on { RichText::new(format!("✓ {word}")).strong() } else { RichText::new(word) };
+            if ui.add(egui::Button::selectable(on, t.size(12.5)).min_size(egui::vec2(0.0, 30.0))).clicked() {
+                lib.view = v;
+            }
+        }
+        ui.add_space(6.0);
+        egui::ComboBox::from_id_salt("projects-group").selected_text(format!("Group: {}", lib.group.word())).width(if desk { 190.0 } else { 150.0 }).show_ui(ui, |ui| {
+            for g in GroupBy::ALL {
+                ui.selectable_value(&mut lib.group, g, g.word());
+            }
+        });
+        egui::ComboBox::from_id_salt("projects-sort").selected_text(format!("Sort: {}", lib.sort.word())).width(if desk { 200.0 } else { 160.0 }).show_ui(ui, |ui| {
+            for o in Sort::ALL {
+                ui.selectable_value(&mut lib.sort, o, o.word());
+            }
+        });
+        let shown = if lib.only.is_empty() { "Everything".to_owned() } else { lib.only.clone() };
+        egui::ComboBox::from_id_salt("projects-only").selected_text(format!("Show: {shown}")).width(if desk { 190.0 } else { 150.0 }).show_ui(ui, |ui| {
+            ui.selectable_value(&mut lib.only, String::new(), "Everything");
+            for st in Status::ALL {
+                ui.selectable_value(&mut lib.only, st.word().to_owned(), format!("{} {}", st.mark(), st.word()));
+            }
+            for c in lib.collections() {
+                ui.selectable_value(&mut lib.only, c.clone(), c);
+            }
+        });
+        ui.checkbox(&mut lib.show_archived, "Archived too");
+    });
+}
+
+/// A project's own menu (right-click, or a long press): how alive it is and
+/// the collections it is in.
+fn row_menu(r: &egui::Response, host: &str, lib: &crate::project::library::Library, new_name: &mut String, acts: &mut Vec<LibAct>) {
+    use crate::project::library::Status;
+    r.context_menu(|ui| {
+        let m = lib.meta(host);
+        ui.label(RichText::new(crate::ui::ide::tabs::Tabs::short(host)).strong());
+        ui.separator();
+        ui.label(RichText::new("Status").size(12.0).strong());
+        for st in Status::ALL {
+            let on = m.status == st;
+            if ui.add(egui::Button::selectable(on, format!("{} {}{}", st.mark(), st.word(), if on { "  ✓" } else { "" }))).clicked() {
+                acts.push(LibAct::Status(host.to_owned(), st));
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("Collections").size(12.0).strong());
+        for c in lib.collections() {
+            let on = m.collections.iter().any(|x| x.eq_ignore_ascii_case(&c));
+            if ui.add(egui::Button::selectable(on, format!("{c}{}", if on { "  ✓" } else { "" }))).clicked() {
+                acts.push(LibAct::Collection(host.to_owned(), c));
+            }
+        }
+        ui.horizontal(|ui| {
+            let t = ui.add(egui::TextEdit::singleline(new_name).hint_text("new collection").desired_width(150.0));
+            let go = ui.add_enabled(!new_name.trim().is_empty(), egui::Button::new("Add")).clicked() || (t.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !new_name.trim().is_empty());
+            if go {
+                acts.push(LibAct::Collection(host.to_owned(), std::mem::take(new_name)));
+            }
+        });
+    });
+}
+
+/// Projects as tiles: their mark large, the name, what it is for and its
+/// state - several to a row, the same on a phone (two across).
+fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: &dyn Fn(&str) -> RowFacts) -> Option<DomainInfo> {
+    let w = ui.available_width();
+    let across = ((w / 210.0).floor() as usize).clamp(2, 6);
+    let gap = 8.0;
+    let tw = (w - gap * (across as f32 - 1.0)) / across as f32;
+    let th = 118.0;
+    let mut picked = None;
+    for row in ds.chunks(across) {
+        let (band, _) = ui.allocate_exact_size(egui::vec2(w, th), egui::Sense::hover());
+        for (k, d) in row.iter().enumerate() {
+            let r = egui::Rect::from_min_size(egui::pos2(band.left() + k as f32 * (tw + gap), band.top()), egui::vec2(tw, th));
+            let resp = ui.interact(r, egui::Id::new(("project-tile", d.host.as_str())), egui::Sense::click());
+            let p = ui.painter().clone();
+            let on = current == Some(d.host.as_str());
+            p.rect_filled(r, 10.0, if resp.hovered() { theme::surface_hi() } else { theme::surface() });
+            p.rect_stroke(r, 10.0, if on { egui::Stroke::new(2.5, theme::text_strong()) } else { egui::Stroke::new(1.0, theme::pane_brd()) }, egui::StrokeKind::Inside);
+            let mark = egui::Rect::from_min_size(r.min + egui::vec2(10.0, 10.0), egui::vec2(34.0, 34.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(mark), |ui| {
+                if crate::ui::kit::frameworks::icon(ui, &d.framework, 34.0).is_none() {
+                    ui.label(RichText::new("⌂").size(22.0));
+                }
+            });
+            let f = facts(&d.host);
+            let text_w = tw - 20.0;
+            let line = |t: &str, size: f32, strong: bool, at: f32| {
+                let mut j = egui::text::LayoutJob::single_section(t.to_owned(), egui::TextFormat { font_id: egui::FontId::proportional(size), color: if strong { theme::text_strong() } else { theme::text() }, ..Default::default() });
+                j.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+                let g = p.layout_job(j);
+                p.galley(egui::pos2(r.left() + 10.0, r.top() + at), g, theme::text());
+            };
+            line(crate::ui::ide::tabs::Tabs::short(&d.host), 14.5, true, 52.0);
+            let what = if !d.site_name.is_empty() { d.site_name.as_str() } else { d.title.as_str() };
+            line(what, 12.0, false, 72.0);
+            let mut state: Vec<String> = Vec::new();
+            if f.meta.status != crate::project::library::Status::Active {
+                state.push(format!("{} {}", f.meta.status.mark(), f.meta.status.word()));
+            }
+            if f.going > 0 {
+                state.push("agent working".into());
+            }
+            if d.modified > 0 {
+                state.push(crate::ui::app::age_words(crate::ui::software::now_secs() - d.modified as i64));
+            }
+            line(&state.join(" · "), 11.5, false, 92.0);
+            let full = if d.title.is_empty() { d.host.clone() } else { format!("{} · {}", d.host, d.title) };
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(full).clicked() {
+                picked = Some((*d).clone());
+            }
+        }
+        ui.add_space(gap);
+    }
+    picked
+}
+
+#[cfg(test)]
+fn library_hits_plain(q: &str, ring: &[DomainInfo]) -> Vec<DomainInfo> {
+    library_hits(q, ring, &Default::default())
 }
