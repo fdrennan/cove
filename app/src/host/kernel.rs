@@ -2082,7 +2082,7 @@ const __COVE_REQ = open(get(ENV, "COVE_REQ", "/dev/stdin"))
 println("julia ", VERSION)
 __cove_finish()
 while true
-    local h
+    local h, head
     try
         eof(__COVE_REQ) && break
         head = split(strip(readline(__COVE_REQ)), '\t')
