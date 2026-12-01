@@ -118,6 +118,13 @@ pub enum Query {
     /// laid in its place on the same port. The agent then rebuilds the old
     /// app in the new one (ide.rs). Answers `Converted`.
     ConvertDomain { host: String, starter: String },
+    /// Which starters this person may begin or convert a project with
+    /// (`StarterPolicy`). Answered by the signed-in server (multiuser.rs), which
+    /// knows who is asking; anywhere else there is no limit.
+    StarterPolicy,
+    /// An admin sets which starters everyone else may use; None lifts the
+    /// limit. Kept by the signed-in server in /etc/cove/starters.json.
+    SetStarterPolicy { allowed: Option<Vec<String>> },
     /// Name `modules` as the environment of the folder `dir` (its
     /// `.ndexr-env`), or "" to stop naming one; returns what it names now.
     PinEnv { dir: String, modules: String },
@@ -943,6 +950,36 @@ pub struct DirEntry {
     /// Last modified, seconds since the epoch (UTC); 0 if unknown.
     #[serde(default)]
     pub modified: i64,
+}
+
+/// Which starters a person who is not an admin may begin a project with, or
+/// convert one to (operator, 2026-12-01: "to accommodate increased traffic ...
+/// logged in users only being able to start with a react site ... Admins will
+/// still be able to create any framework type ... the open source version
+/// doesnt have any limits (outside of what an admin of the platform can set)").
+/// The same rule lets a group keep to the frameworks it knows how to support.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StarterPolicy {
+    /// The starter ids (starters.rs) allowed; None = any. A server with no
+    /// /etc/cove/starters.json, and the desktop app, have no limit.
+    #[serde(default)]
+    pub allowed: Option<Vec<String>>,
+    /// The asker is an admin: starts anything, and may change the list.
+    #[serde(default)]
+    pub admin: bool,
+    /// Answered by a Cove server with sign-in, where the list can be set.
+    #[serde(default)]
+    pub server: bool,
+}
+
+impl StarterPolicy {
+    /// The list applies to the asker.
+    pub fn limits(&self) -> bool {
+        !self.admin && self.allowed.is_some()
+    }
+    pub fn allows(&self, starter: &str) -> bool {
+        !self.limits() || self.allowed.as_ref().is_some_and(|a| a.iter().any(|s| s == starter))
+    }
 }
 
 /// One domain: a folder named for its host (`blog.ndexr.io`), whose

@@ -1592,6 +1592,34 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         // The person's Claude connectors (mcp.rs), kept by this server.
         Query::McpGrants => Ok(crate::server::mcp::grants_of(owner)),
+        // Which frameworks a new project may start as (starters.rs): asked of
+        // this server, never of the session, which runs as the person and
+        // could edit any limit it kept.
+        Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
+        Query::SetStarterPolicy { allowed } => {
+            if is_admin(ctx, owner) || ndexr_admin_cached(owner) {
+                let r = crate::server::starters::set(allowed.as_deref());
+                audit(ctx, owner, "starters", &allowed.as_ref().map_or_else(|| "any".to_owned(), |l| l.join(",")));
+                r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
+            } else {
+                Err("only an admin sets which frameworks people may start".into())
+            }
+        }
+        Query::CreateDomain { .. } | Query::ConvertDomain { .. } => {
+            let want = match &q {
+                Query::CreateDomain { starter, rust, .. } => crate::server::starters::resolved(starter, *rust),
+                Query::ConvertDomain { starter, .. } => starter.as_str(),
+                _ => unreachable!(),
+            };
+            let p = crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner));
+            match crate::server::starters::refusal(&p, want) {
+                Some(why) => {
+                    audit(ctx, owner, "starter-refused", want);
+                    Err(why)
+                }
+                None => return None,
+            }
+        }
         Query::McpRevoke { id: grant } => {
             let r = crate::server::mcp::revoke(owner, grant);
             if r.is_ok() {

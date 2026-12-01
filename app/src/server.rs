@@ -40,6 +40,7 @@
 pub(crate) mod mcp;
 pub(crate) mod multiuser;
 pub(crate) mod localserve;
+pub(crate) mod starters;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

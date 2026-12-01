@@ -1367,6 +1367,12 @@ impl App {
                             self.ide.start_convert();
                             ui.close();
                         }
+                        // Admins of a server people sign in to: which
+                        // frameworks everyone else may start (server/starters.rs).
+                        if self.ide.can_set_starters() && item(ui, "Frameworks people can start…", "") {
+                            self.ide.open_starters();
+                            ui.close();
+                        }
                         if item(ui, "Save file", "Ctrl+S") {
                             self.ide.save_current(ctx);
                             ui.close();

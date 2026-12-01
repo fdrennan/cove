@@ -41,6 +41,15 @@ use crate::ui::kit::theme;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
+/// The "Frameworks people can start" window's edit (ide.rs starters_window).
+struct StartersEdit {
+    /// Off: any framework (no limit). On: only `picked`.
+    limit: bool,
+    picked: std::collections::BTreeSet<String>,
+    saving: bool,
+    outcome: Slot<Result<crate::api::StarterPolicy, String>>,
+}
+
 /// How many recent projects the ☰ menu keeps.
 const RECENT_MAX: usize = 8;
 
@@ -1766,6 +1775,12 @@ pub struct Ide {
     created: Slot<DomainInfo>,
     /// A conversion done (convert_domain): the project, and what its agent is asked.
     converted: Slot<(crate::api::Converted, String)>,
+    /// Which starters this person may pick (api.rs StarterPolicy), asked each
+    /// time the explorer opens; `starter_policy_asked` until it closes.
+    starter_policy: Slot<crate::api::StarterPolicy>,
+    starter_policy_asked: bool,
+    /// Admins: the "Frameworks people can start" window, open.
+    starters_edit: Option<StartersEdit>,
     /// The Viewer shows the domain's live site (else the last render).
     /// Bumped by every save inside the domain: the site reloads.
     site_seq: u64,
@@ -2177,6 +2192,9 @@ impl Ide {
             push_log: false,
             created: Default::default(),
             converted: Default::default(),
+            starter_policy: Default::default(),
+            starter_policy_asked: false,
+            starters_edit: None,
             site_seq: 0,
             removing: None,
             archive: Default::default(),
@@ -2718,6 +2736,7 @@ impl Ide {
         self.launch_window(ctx);
         self.project_dialog(ctx, None::<fn(&mut egui::Ui)>);
         self.kind_chooser(ctx);
+        self.starters_window(ctx);
         self.remove_dialog(ctx);
         self.own_site_first(ctx);
         // Opened on a folder (?folder=, a site's "open in Cove" link): the
@@ -8672,7 +8691,17 @@ impl Ide {
         // Off the platform the Shiny module is the plain Shiny row under
         // another name (starters.rs off_platform): not offered twice.
         let plat = self.on_platform();
-        let offered = |w: &crate::project::starters::Way| plat || w.starter != Some(crate::project::starters::SHINY_BLANK);
+        // What this server lets the person start (server/starters.rs): a limit
+        // shows only those rows, and "not yet" ones go too. Until the answer
+        // comes everything shows; the server refuses what it does not allow.
+        if !self.starter_policy_asked {
+            self.ask_starter_policy(ctx);
+        }
+        let policy = self.starter_policy.lock().unwrap().clone().filter(crate::api::StarterPolicy::limits);
+        let offered = |w: &crate::project::starters::Way| {
+            (plat || w.starter != Some(crate::project::starters::SHINY_BLANK))
+                && policy.as_ref().is_none_or(|p| w.starter.is_some_and(|s| p.allows(s)))
+        };
         // The explorer wants room for three columns of worlds; a category's
         // page keeps the narrower width it reads best at.
         // The width is the screen less the modal's own frame: on a phone the
@@ -8741,6 +8770,17 @@ impl Ide {
                         format!("Discover an idea, see what it does, make it yours - {} starts as a working application, open in the IDE.", c.host)
                     };
                     ui.add(egui::Label::new(RichText::new(lead).size(14.5).color(theme::text())).wrap());
+                    if policy.is_some() {
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("On this server new projects start from the frameworks its admins have opened. A Cove server of your own has no limit.")
+                                    .size(14.5)
+                                    .color(theme::text_strong()),
+                            )
+                            .wrap(),
+                        );
+                    }
                     ui.add_space(10.0);
                     ui.add(egui::TextEdit::singleline(&mut c.find).hint_text("search every experiment: genomics, React, optimizer, Julia…").desired_width(f32::INFINITY).min_size(egui::vec2(0.0, 34.0)));
                     ui.add_space(6.0);
@@ -8801,7 +8841,8 @@ impl Ide {
                             if c.world.is_some_and(|x| x != *wd) {
                                 continue;
                             }
-                            let cats: Vec<(usize, &crate::project::starters::Category)> = CATEGORIES.iter().enumerate().filter(|(_, k)| k.world == *wd).collect();
+                            let cats: Vec<(usize, &crate::project::starters::Category)> =
+                                CATEGORIES.iter().enumerate().filter(|(_, k)| k.world == *wd && k.ways.iter().any(|w| offered(w))).collect();
                             if cats.is_empty() {
                                 continue;
                             }
@@ -8813,7 +8854,7 @@ impl Ide {
                                     for (i, cat) in row {
                                         if category_card(ui, cat, *i, cw).clicked() {
                                             c.cat = Some(*i);
-                                            c.way = CATEGORIES[*i].ways.iter().position(|w| w.starter.is_some());
+                                            c.way = CATEGORIES[*i].ways.iter().position(|w| w.starter.is_some() && offered(w));
                                         }
                                     }
                                 });
@@ -8940,6 +8981,7 @@ impl Ide {
         match done {
             Some(Ok(())) => {
                 self.choosing = None;
+                self.starter_policy_asked = false;
                 self.domain_filter.clear();
                 return;
             }
@@ -8948,6 +8990,7 @@ impl Ide {
         }
         if (cancel || r.should_close()) && !c.creating {
             self.choosing = None;
+            self.starter_policy_asked = false;
             return;
         }
         if let Some(starter) = go {
@@ -8967,6 +9010,131 @@ impl Ide {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
         self.choosing = Some(c);
+    }
+
+    fn ask_starter_policy(&mut self, ctx: &egui::Context) {
+        self.starter_policy_asked = true;
+        let slot = self.starter_policy.clone();
+        self.backend.query(Query::StarterPolicy, ctx, move |r: Result<crate::api::StarterPolicy, String>| {
+            *slot.lock().unwrap() = r.ok();
+        });
+    }
+
+    /// The person is an admin of a Cove server people sign in to, so may set
+    /// which frameworks everyone else starts from (server/starters.rs).
+    pub fn can_set_starters(&self) -> bool {
+        self.starter_policy.lock().unwrap().as_ref().is_some_and(|p| p.admin && p.server)
+    }
+
+    /// ☰ › Project › Frameworks people can start…
+    pub fn open_starters(&mut self) {
+        let p = self.starter_policy.lock().unwrap().clone().unwrap_or_default();
+        self.starters_edit = Some(StartersEdit {
+            limit: p.allowed.is_some(),
+            picked: p.allowed.unwrap_or_default().into_iter().collect(),
+            saving: false,
+            outcome: Default::default(),
+        });
+    }
+
+    /// Admins tick, ahead of time, the frameworks people who are not admins may
+    /// start a project from or convert one to (operator, 2026-12-01: "checkbox
+    /// ahead of time, all projects/frameworks currently available for them to
+    /// choose ... this also helps align groups to support certain frameworks
+    /// they understand with AI"). Every row is a ready starter (starters.rs).
+    fn starters_window(&mut self, ctx: &egui::Context) {
+        // Asked once at start, so the menu knows whether to offer this.
+        if !self.starter_policy_asked && self.starter_policy.lock().unwrap().is_none() {
+            self.ask_starter_policy(ctx);
+        }
+        let Some(mut e) = self.starters_edit.take() else { return };
+        let done = e.outcome.lock().unwrap().clone();
+        if let Some(r) = &done {
+            e.saving = false;
+            if let Ok(p) = r {
+                *self.starter_policy.lock().unwrap() = Some(p.clone());
+            }
+        }
+        let w = (ctx.content_rect().width() - 40.0).clamp(260.0, 620.0);
+        let max_h = (ctx.content_rect().height() - 300.0).max(180.0);
+        let mut close = false;
+        let mut save = false;
+        egui::Modal::new(egui::Id::new("starters-policy")).show(ctx, |ui| {
+            ui.set_width(w);
+            ui.label(RichText::new("Frameworks people can start").size(20.0).strong().color(theme::text_strong()));
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new("People who are not admins start new projects, and convert them, from the frameworks checked here. Admins start anything.")
+                        .size(14.0)
+                        .color(theme::text()),
+                )
+                .wrap(),
+            );
+            ui.add_space(8.0);
+            ui.radio_value(&mut e.limit, false, RichText::new("Any framework").size(14.5));
+            ui.radio_value(&mut e.limit, true, RichText::new(format!("Only the checked ones ({} checked)", e.picked.len())).size(14.5));
+            ui.add_space(6.0);
+            ui.add_enabled_ui(e.limit, |ui| {
+                egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    for cat in crate::project::starters::CATEGORIES {
+                        let ways: Vec<_> = cat.ways.iter().filter_map(|w| w.starter.map(|s| (s, w))).collect();
+                        if ways.is_empty() {
+                            continue;
+                        }
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(cat.title).size(15.0).strong().color(theme::text_strong()));
+                        for (s, way) in ways {
+                            let mut on = e.picked.contains(s);
+                            let name = format!("{} · {} - {}", way.lang, way.framework, way.app.split(':').next().unwrap_or(way.app));
+                            if ui.checkbox(&mut on, RichText::new(name).size(14.0)).changed() {
+                                if on {
+                                    e.picked.insert(s.to_owned());
+                                } else {
+                                    e.picked.remove(s);
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            if let Some(r) = &done {
+                let (text, color) = match r {
+                    Ok(_) => ("Saved. It applies to the next project anyone starts.".to_owned(), theme::ok()),
+                    Err(err) => (format!("Not saved: {err}"), theme::warn()),
+                };
+                ui.add(egui::Label::new(RichText::new(text).size(14.0).color(color)).wrap());
+                ui.add_space(6.0);
+            }
+            ui.horizontal(|ui| {
+                let none = e.limit && e.picked.is_empty();
+                save = ui.add_enabled(!e.saving && !none, theme::primary_button("Save")).clicked();
+                if e.saving {
+                    ui.spinner();
+                }
+                if none {
+                    ui.label(RichText::new("Check at least one").size(13.5).color(theme::text()));
+                }
+                close = ui.button("Close").clicked();
+            });
+        });
+        if save {
+            e.saving = true;
+            *e.outcome.lock().unwrap() = None;
+            let allowed = e.limit.then(|| {
+                let mut v: Vec<String> = e.picked.iter().cloned().collect();
+                v.sort();
+                v
+            });
+            let slot = e.outcome.clone();
+            self.backend.query(Query::SetStarterPolicy { allowed }, ctx, move |r: Result<crate::api::StarterPolicy, String>| {
+                *slot.lock().unwrap() = Some(r);
+            });
+        }
+        if !close {
+            self.starters_edit = Some(e);
+        }
     }
 
     /// Project › Convert…: the explorer, to pick what the open project becomes.

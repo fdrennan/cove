@@ -24,7 +24,8 @@ src/
                    vitals localagent account shares update git secrets
   server.rs      `cove serve`: the UI and /api over HTTP (Unix)
   server/          what builds on it: multiuser (a serve per person), localserve,
-                   mcp (Cove as a remote MCP server for Claude, docs/mcp.md)
+                   mcp (Cove as a remote MCP server for Claude, docs/mcp.md),
+                   starters (which frameworks non-admins may start: /etc/cove/starters.json)
   desktop/       the desktop window's native pieces: webview, desk (hand-over)
   project/       what a project is, both sides: dotcove (.cove/), starters, find
     diff/          its diffs as data: patch (parse, write), words, model (rows,

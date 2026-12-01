@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T20:02Z · Admins choose which frameworks everyone else can start a project from: ☰ › Project › Frameworks people can start…, a checkbox per framework. People who are not admins see only those in the project explorer; on cove.ndexr.io that is React for now. Admins, and a Cove server of your own, start anything.
 - 2026-12-01T18:30Z · Projects is a library: right-click a project to set it Active, Experiment, Paused or Archived and put it in your own collections (as many as you like); List or Gallery; group by collection, status, framework, language, owner or when it changed; sort and filter, all remembered; archived projects stay out of the way until you ask
 - 2026-12-01T18:30Z · Ctrl+K opens Projects from anywhere, and its search now finds by name, what the site is, framework, language, owner, status and collection
 - 2026-12-01T18:30Z · Projects shows a few you have not opened in a while but did real work on, under Worth another look
