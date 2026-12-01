@@ -11984,11 +11984,11 @@ fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: 
             p.rect_filled(r, 10.0, if resp.hovered() { theme::surface_hi() } else { theme::surface() });
             p.rect_stroke(r, 10.0, if on { egui::Stroke::new(2.5, theme::text_strong()) } else { egui::Stroke::new(1.0, theme::pane_brd()) }, egui::StrokeKind::Inside);
             let mark = egui::Rect::from_min_size(r.min + egui::vec2(10.0, 10.0), egui::vec2(34.0, 34.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(mark), |ui| {
-                if crate::ui::kit::frameworks::icon(ui, &d.framework, 34.0).is_none() {
-                    ui.label(RichText::new("⌂").size(22.0));
-                }
-            });
+            // A child that takes no room: the tile's band is already allocated.
+            let mut mui = ui.new_child(egui::UiBuilder::new().max_rect(mark).id_salt(("tile-mark", d.host.as_str())));
+            if crate::ui::kit::frameworks::icon(&mut mui, &d.framework, 34.0).is_none() {
+                mui.label(RichText::new("⌂").size(22.0));
+            }
             let f = facts(&d.host);
             let text_w = tw - 20.0;
             let line = |t: &str, size: f32, strong: bool, at: f32| {
