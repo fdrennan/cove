@@ -1419,11 +1419,15 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // here, never by the session, which runs as the person and could edit
         // any limit it kept. Above the next arm, which hands the platform
         // account's own session everything else.
-        Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
-        Query::SetStarterPolicy { allowed } => {
+        // A user the file names `unrestricted` gets every starter here and in
+        // the arm below, and nothing more: is_admin and the ndexr admin check
+        // never read that list.
+        Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
+        Query::SetStarterPolicy { allowed, unrestricted } => {
             if is_admin(ctx, owner) || ndexr_admin_cached(owner) {
-                let r = crate::server::starters::set(allowed.as_deref());
-                audit(ctx, owner, "starters", &allowed.as_ref().map_or_else(|| "any".to_owned(), |l| l.join(",")));
+                let r = crate::server::starters::set(allowed.as_deref(), unrestricted.as_deref());
+                let unr = unrestricted.as_ref().map_or_else(String::new, |l| format!(" unrestricted={}", l.join(",")));
+                audit(ctx, owner, "starters", &(allowed.as_ref().map_or_else(|| "any".to_owned(), |l| l.join(",")) + &unr));
                 r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
             } else {
                 Err("only an admin sets which frameworks people may start".into())
@@ -1435,7 +1439,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 Query::ConvertDomain { starter, .. } => starter.as_str(),
                 _ => unreachable!(),
             };
-            let p = crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner));
+            let p = crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner));
             match crate::server::starters::refusal(&p, want) {
                 Some(why) => {
                     audit(ctx, owner, "starter-refused", want);

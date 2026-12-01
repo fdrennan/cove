@@ -219,12 +219,16 @@ pub fn put(c: &Connection, a: &App) -> rusqlite::Result<()> {
 }
 
 /// One route per project folder, the scan's row first (a manual alias to the
-/// same folder is the same app): (owner, project_dir, port), under `domain`.
+/// same folder is the same app): (owner, project_dir, port). Only `app` rows
+/// with a port: a `module` row (port 0) is served by its domain host, which
+/// is an app row of its own, keyed `<domain>@<owner>` (routes.rs `via`) - not
+/// a request name, so it is kept whatever `domain` is. Other rows only under
+/// `domain`.
 pub fn routed(c: &Connection, domain: &str) -> Vec<(String, String, u16)> {
-    let Ok(mut st) = c.prepare("SELECT host, owner, project_dir, port FROM routes ORDER BY source = 'scan' DESC, host") else { return Vec::new() };
+    let Ok(mut st) = c.prepare("SELECT host, owner, project_dir, port FROM routes WHERE kind = 'app' AND port > 0 ORDER BY source = 'scan' DESC, host") else { return Vec::new() };
     let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)));
     let mut seen = HashSet::new();
-    rows.map(|it| it.flatten().filter(|(h, ..)| crate::server::routes::under(h, domain)).filter(|(_, _, d, _)| seen.insert(d.clone())).map(|(_, o, d, p)| (o, d, p as u16)).collect()).unwrap_or_default()
+    rows.map(|it| it.flatten().filter(|(h, ..)| h.contains('@') || crate::server::routes::under(h, domain)).filter(|(_, _, d, _)| seen.insert(d.clone())).map(|(_, o, d, p)| (o, d, p as u16)).collect()).unwrap_or_default()
 }
 
 // ── the loop ────────────────────────────────────────────────────────────────
@@ -652,7 +656,12 @@ mod tests {
         crate::server::routes::set_manual(&c, "example.org", &r("blog.example.org", &a.project_dir, 8840)).unwrap();
         crate::server::routes::set_manual(&c, "example.org", &r("www.blog.example.org", &a.project_dir, 8840)).unwrap();
         crate::server::routes::set_manual(&c, "other.net", &r("x.other.net", "/home/ann/x", 8841)).unwrap();
-        assert_eq!(routed(&c, "example.org"), vec![("ann".to_owned(), a.project_dir.clone(), 8840)]);
+        // A domain host is kept up; the module it serves (port 0) is not an app.
+        c.execute("INSERT INTO routes(host, owner, project_dir, port, public, source, updated_at, kind) VALUES ('other.net@ann', 'ann', '/var/lib/cove/hosts/ann/other.net', 8999, 0, 'scan', 't', 'app')", []).unwrap();
+        c.execute("INSERT INTO routes(host, owner, project_dir, port, public, source, updated_at, kind, via) VALUES ('site.example.org', 'ann', '/home/ann/site', 0, 0, 'scan', 't', 'module', 'other.net@ann')", []).unwrap();
+        let mut got = routed(&c, "example.org");
+        got.sort();
+        assert_eq!(got, vec![("ann".to_owned(), a.project_dir.clone(), 8840), ("ann".to_owned(), "/var/lib/cove/hosts/ann/other.net".to_owned(), 8999)]);
         let _ = std::fs::remove_file(&p);
     }
 }

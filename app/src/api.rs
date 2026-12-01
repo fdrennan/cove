@@ -124,7 +124,9 @@ pub enum Query {
     StarterPolicy,
     /// An admin sets which starters everyone else may use; None lifts the
     /// limit. Kept by the signed-in server in /etc/cove/starters.json.
-    SetStarterPolicy { allowed: Option<Vec<String>> },
+    /// `unrestricted`: the usernames the limit does not apply to; None (an
+    /// older client) keeps the list as it is.
+    SetStarterPolicy { allowed: Option<Vec<String>>, #[serde(default)] unrestricted: Option<Vec<String>> },
     /// Name `modules` as the environment of the folder `dir` (its
     /// `.ndexr-env`), or "" to stop naming one; returns what it names now.
     PinEnv { dir: String, modules: String },
@@ -980,12 +982,19 @@ pub struct StarterPolicy {
     /// Answered by a Cove server with sign-in, where the list can be set.
     #[serde(default)]
     pub server: bool,
+    /// The asker is named in the file's `unrestricted` list: starts and
+    /// converts with any framework, and is no admin for anything else.
+    #[serde(default)]
+    pub unrestricted: bool,
+    /// The usernames the limit does not apply to; sent to admins only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unrestricted_users: Option<Vec<String>>,
 }
 
 impl StarterPolicy {
     /// The list applies to the asker.
     pub fn limits(&self) -> bool {
-        !self.admin && self.allowed.is_some()
+        !self.admin && !self.unrestricted && self.allowed.is_some()
     }
     pub fn allows(&self, starter: &str) -> bool {
         !self.limits() || self.allowed.as_ref().is_some_and(|a| a.iter().any(|s| s == starter))

@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T22:50Z · Admins can name people who start and convert projects with any framework without making them admins: ☰ › Project › Frameworks people can start…, "People who can start any framework" (kept as `unrestricted` in /etc/cove/starters.json)
 - 2026-12-01T22:00Z · A server running Cove for several people signs people in on its own: sessions survive a restart of the server, sign-in can also go through your organisation's provider (OpenID Connect: Google, Okta, Entra ID, Keycloak), and each project at its own name says who may open it with APP_ACCESS in .cove/app.env (public, signed_in, owner, admin, or a page password its owner sets)
 - 2026-12-01T21:30Z · A server running Cove for several people (`cove multiuser`, with COVE_NAME set) now answers at each project's own name, `https://<project>.<domain>/`, websockets included: public projects to anyone, the rest to their owner after signing in; a name no project has says so in words
 - 2026-12-01T20:25Z · learn.ndexr.io can teach inside your Cove: it points at the control a lesson is about and hears what you did (a project made, a build, a save), and a link or Learn's Create opens Projects on the new project with its starter picked - nothing is made until you press Create

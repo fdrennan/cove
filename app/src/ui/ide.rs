@@ -46,6 +46,9 @@ struct StartersEdit {
     /// Off: any framework (no limit). On: only `picked`.
     limit: bool,
     picked: std::collections::BTreeSet<String>,
+    /// The usernames the limit does not apply to, as typed; None when the
+    /// server did not send them (an older server), so the save keeps its list.
+    people: Option<String>,
     saving: bool,
     outcome: Slot<Result<crate::api::StarterPolicy, String>>,
 }
@@ -9163,6 +9166,7 @@ impl Ide {
         self.starters_edit = Some(StartersEdit {
             limit: p.allowed.is_some(),
             picked: p.allowed.unwrap_or_default().into_iter().collect(),
+            people: p.unrestricted_users.map(|v| v.join(" ")),
             saving: false,
             outcome: Default::default(),
         });
@@ -9229,6 +9233,19 @@ impl Ide {
                     }
                 });
             });
+            if let Some(people) = e.people.as_mut() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("People who can start any framework").size(15.0).strong().color(theme::text_strong()));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Usernames, separated by spaces or commas. They start and convert with every framework, and are not admins for anything else.")
+                            .size(13.5)
+                            .color(theme::text()),
+                    )
+                    .wrap(),
+                );
+                ui.add(egui::TextEdit::singleline(people).hint_text("username").desired_width(f32::INFINITY));
+            }
             ui.add_space(10.0);
             if let Some(r) = &done {
                 let (text, color) = match r {
@@ -9258,8 +9275,9 @@ impl Ide {
                 v.sort();
                 v
             });
+            let unrestricted = e.people.as_ref().map(|t| t.split(|c: char| c == ',' || c.is_whitespace()).filter(|u| !u.is_empty()).map(str::to_owned).collect());
             let slot = e.outcome.clone();
-            self.backend.query(Query::SetStarterPolicy { allowed }, ctx, move |r: Result<crate::api::StarterPolicy, String>| {
+            self.backend.query(Query::SetStarterPolicy { allowed, unrestricted }, ctx, move |r: Result<crate::api::StarterPolicy, String>| {
                 *slot.lock().unwrap() = Some(r);
             });
         }

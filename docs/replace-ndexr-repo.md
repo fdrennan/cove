@@ -50,7 +50,9 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
    the 13 hand-made units and the bare `up.sh` processes. A thread in
    `cove multiuser`, on only where routes are (COVE_NAME set) and
    `supervise = true` (the default) in multiuser.conf. It reads the routes
-   table and keeps its own beside it in routes.db:
+   table (`kind = 'app'` rows with a port, the `<domain>@<owner>` Shiny
+   hosts included; `module` rows have no process of their own) and keeps its
+   own beside it in routes.db:
    `apps(project_dir, owner, desired up|down, restarts, window_started,
    last_start, last_ok, last_error, state)`. An app is supervised only once
    Cove has seen it wanted up (Up pressed, or its port seen answering); Down
@@ -234,6 +236,26 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
    `ip_location` 1.5 GB, snapshots, `unibuild_steps`, `loop_runs`: about 9.5 of
    Postgres's 11 GB), then the serving tables move owner by owner. Postgres
    stops when its last reader has moved.
+   **Phase A built 2026-12-01** (`ndexr analytics`, `crate/src/analytics/mod.rs`;
+   layout and schemas in ndexr.ndexr.io `docs/analytics-parquet.md`): one Spec
+   per table, `<analytics.dir>/<table>/date=YYYY-MM-DD/part-*.parquet` (zstd,
+   `schema_version` column), local mirror `/data/ndexr/analytics`, synced to
+   `s3://ndexr/analytics`. `export` copies finished days from Postgres and
+   skips days whose parts already hold Postgres's count; `verify` compares
+   per day. Exported and checked per day with DuckDB: `system_snapshots`
+   183,252 rows over 217 days (600 MB in Postgres, 34 MB Parquet; one day's
+   payload md5 identical) and `nginx_requests` 24,559,045 rows over 156 days (6.6 GB, 100 MB). 373 objects, 137 MB at `s3://ndexr/analytics`.
+   Dual-write: `ndexr ingest nginx-logs` and `ndexr snapshot` append the same
+   rows to an hourly spool, one part per writer per closed hour
+   (`analytics.dual_write`, default on), Postgres writes unchanged; live once
+   the binary is installed (host loop) and platform-loop is recreated with the
+   `/data/ndexr/analytics` mount added to compose.yml. Reader proof:
+   `fleet_traffic` (stats.ndexr.io) reads Parquet with DuckDB when
+   `NDEXR_ANALYTICS_READ=parquet` (off; /eblib has no duckdb), same numbers as
+   Postgres for 2026-06-15..22. ip_location is reference data, not a log:
+   it goes to a per-box SQLite file (range lookup by `ip_start`), not Parquet.
+   Phases B (switch readers) and C (stop Postgres writes, drop tables) are
+   operator decisions.
 
 A box meets (a) and (b) after steps 1-5 for port apps; step 6 brings the Shiny
 sites along.
