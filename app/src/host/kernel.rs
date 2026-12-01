@@ -2377,10 +2377,6 @@ mod tests {
     fn julia_debugger_live() {
         use super::*;
         let depot = std::env::var("COVE_TEST_JULIA_DEPOT").expect("COVE_TEST_JULIA_DEPOT: a depot with Debugger.jl added");
-        unsafe {
-            std::env::set_var("JULIA_DEPOT_PATH", &depot);
-            std::env::set_var("JULIA_LOAD_PATH", "@:@v#.#:@stdlib");
-        }
         live().lock().unwrap().insert(Lang::Julia, "Julia/1.11.7".into());
         let wait = |what: &str, f: &dyn Fn(&KernelView) -> bool| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(240);
@@ -2395,6 +2391,10 @@ mod tests {
         };
         eval(Lang::Julia, "").unwrap();
         wait("Julia to start", &|v| v.alive && !v.busy && !v.banner.is_empty());
+        // `ml Julia` sets its own depot path, so the throwaway depot is put
+        // first from inside the session.
+        eval(Lang::Julia, &format!("pushfirst!(DEPOT_PATH, {depot:?}); pushfirst!(LOAD_PATH, joinpath({depot:?}, \"environments\", \"v1.11\")); nothing")).unwrap();
+        wait("the depot", &|v| !v.busy);
         let dir = cache_dir().join("debug-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("steps.jl");
