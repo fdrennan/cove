@@ -2025,6 +2025,9 @@ function __cove_debug(kind::Symbol, src::AbstractString)
         flush(stdout)
         eof(stdin) && return
         cmd = strip(readline(stdin))
+        # Echoed after the prompt, as R and pdb do: the next stop then starts
+        # a line of its own, where kernel.rs reads it.
+        println(cmd)
         cmd in ("q", "Q") && (println("debugger stopped"); return)
         step = get(Dict("n" => :n, "" => :n, "s" => :s, "so" => :finish, "f" => :finish, "c" => :c), cmd, nothing)
         if step === nothing
