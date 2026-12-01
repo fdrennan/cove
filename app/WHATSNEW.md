@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T17:08Z · Rust, C, C++ and Go files have ▶ Build & Run and Debug instead of a greyed-out Source: Cove builds the file (or the Cargo crate it is in) with the stack's compiler in the Terminal and runs it, or runs it under gdb (rust-gdb for Rust), which stops at each breakpoint
+- 2026-12-01T17:08Z · The R console starts Python again in a project whose environment loads more than one module ("env/r4.6_py3.13-release Julia/1.11.7 did not load")
 - 2026-12-01T15:39Z · The Agents tab opens at the newest turn of the thread, every time you come back to it or switch project, instead of at the top
 - 2026-11-30T23:25Z · The sidebar shows each site by what it is for: its own icon and name from .cove/site/ (every domain has one now), with the framework as a small badge in the corner; View › "Name tabs by the domain" switches back to addresses. A new project starts with a placeholder identity the agent replaces on its first build, and the agent's suggestions include "Name it and give it an icon".
 - 2026-11-30T22:19Z · Python's debugger shows where it is: run a .py file and stop at breakpoint(), and the file opens with the stopped line marked - a strong band, an outline, a bar and an arrow - moving with Next, Step Into and Continue, as R's does

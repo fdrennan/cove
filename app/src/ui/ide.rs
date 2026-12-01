@@ -3033,7 +3033,7 @@ impl Ide {
         if code.trim().is_empty() {
             return;
         }
-        let at = saved.then_some(path).filter(|_| matches!(lang, Lang::R | Lang::Python)).map(|p| (p, first));
+        let at = saved.then_some(path).filter(|_| matches!(lang, Lang::R | Lang::Python | Lang::Julia)).map(|p| (p, first));
         if self.consoles[ix(lang.session())].view.lock().unwrap().busy {
             self.interrupt(lang.session(), ctx);
             self.after_stop = Some((ctx.input(|i| i.time), lang, code, at, false));
@@ -3052,7 +3052,12 @@ impl Ide {
             return self.run_in_document(ctx, all);
         }
         let Some(lang) = doc.lang else {
-            Ide::fail(&self.errors, "this file is not R, Python or shell — save it as .R, .py or .sh to run it".into());
+            // A compiled file: built and run in the Terminal (term.rs cove_run).
+            if compiled_kind(&doc.path).is_some() && !doc.untitled() {
+                let path = doc.path.clone();
+                return self.build_in_terminal(ctx, &path, false);
+            }
+            Ide::fail(&self.errors, "Cove runs R, Python, Julia and shell in its consoles, and builds Rust, C, C++ and Go in the Terminal: save it with one of those endings to run it".into());
             return;
         };
         let path = (!doc.untitled()).then(|| doc.path.clone());
@@ -3060,7 +3065,7 @@ impl Ide {
         if !code.trim().is_empty() {
             // From a saved R file: R keeps the file and its lines (kernel.rs
             // eval_at), so its debugger stops are shown in this file.
-            let at = path.filter(|_| matches!(lang, Lang::R | Lang::Python)).map(|p| (p, line));
+            let at = path.filter(|_| matches!(lang, Lang::R | Lang::Python | Lang::Julia)).map(|p| (p, line));
             // What the console is running stops first: the editor's run
             // takes its place (a Shiny app, a long loop), never queues behind it.
             if self.consoles[ix(lang.session())].view.lock().unwrap().busy {
@@ -3396,9 +3401,10 @@ impl Ide {
     /// the location being debugged"). Code typed in the console has no file:
     /// the stopped function's own source opens instead, read-only, marked.
     fn follow_debugger(&mut self, ctx: &egui::Context) {
-        let v = self.consoles[ix(Lang::R)].view.lock().unwrap().clone_debug();
-        // R's browser, or pdb in reticulate's Python (kernel.rs pdb_stop).
-        if !matches!(v.debug.as_str(), "R" | "Python") || v.debug_line == 0 {
+        // R's browser, pdb in reticulate's Python (kernel.rs pdb_stop), or the
+        // Julia console's stepper, whichever is stopped.
+        let v = [Lang::R, Lang::Julia].into_iter().map(|l| self.consoles[ix(l)].view.lock().unwrap().clone_debug()).find(|v| !v.debug.is_empty()).unwrap_or_default();
+        if !matches!(v.debug.as_str(), "R" | "Python" | "Julia") || v.debug_line == 0 {
             self.debug_mark = None;
             self.debug_seen = None;
             return;
@@ -3720,12 +3726,23 @@ impl Ide {
                             run_app = true;
                         }
                     }
+                    // A compiled file: built in the Terminal, run or under gdb.
+                    if let Some(kind) = compiled_kind(&self.docs[self.cur].path).filter(|_| !self.docs[self.cur].untitled()) {
+                        let path = self.docs[self.cur].path.clone();
+                        if theme::tool(ui, "Debug", &format!("build it with debug symbols and run it under {} in the Terminal: it stops at each breakpoint", if kind == "Rust" { "rust-gdb" } else { "gdb" })).clicked() {
+                            self.build_in_terminal(ctx, &path, true);
+                        }
+                        if ui.add(theme::primary_button("▶ Build & Run")).on_hover_text(format!("build it with the stack's {kind} (the Cargo crate it is in, if any) and run it in the Terminal · Ctrl+Shift+Enter")).clicked() {
+                            self.build_in_terminal(ctx, &path, false);
+                        }
+                    } else {
                     let cells = self.docs[self.cur].text.lines().any(is_cell_marker);
                     if cells {
                         run_cell |= theme::tool_if(ui, can_run, "Run Cell", "the # %% cell at the cursor, then on to the next · Ctrl+Shift+Enter").clicked();
                     }
                     run_all |= theme::tool_if(ui, can_run, "Source", if cells { "run the whole file" } else { "run the whole file · Ctrl+Shift+Enter" }).clicked();
                     run_line |= theme::tool_if(ui, can_run, "▶ Run", "run the line or selection · Ctrl+Enter").clicked();
+                    }
                 }
                 // The kind of file, where there is room for it: on a phone it
                 // was drawn over Render.
@@ -4484,6 +4501,17 @@ impl Ide {
     /// again, so the strip and Settings show the new type at once.
     /// Type a command into the Terminal and bring it forward (setup's
     /// `claude setup-token`).
+    /// Build & Run, or Debug: the file saved, then built and run in the
+    /// Terminal (operator, 2026-12-01: "Run Source being less capable on rust
+    /// and needing a proper alternative for its builds/debugging").
+    fn build_in_terminal(&mut self, ctx: &egui::Context, path: &str, debug: bool) {
+        if self.docs.get(self.cur).is_some_and(|d| d.text != d.saved) {
+            self.save(ctx);
+        }
+        let cmd = if debug { "cove_debug" } else { "cove_run" };
+        self.run_in_terminal(&format!("{cmd} {}", crate::api::shell_quote(path)));
+    }
+
     pub fn run_in_terminal(&mut self, line: &str) {
         self.term.interrupt_then_line(line);
         self.view_term = true;
@@ -5349,6 +5377,7 @@ impl Ide {
         // ── a debugger or readline() waiting: on top, as RStudio's console
         // toolbar - under the page it pushed the input off the pane ──
         self.debug_bar(ui, ctx);
+        self.missing_package_bar(ui, ctx);
 
         // ── the page ──
         let input_h = row_h * (self.consoles[ix(Lang::R)].input.lines().count().clamp(1, 8) as f32) + 12.0;
@@ -5851,13 +5880,13 @@ impl Ide {
     /// Stop), sent as the debugger's own commands - n s f c Q in R, n s r c q
     /// in pdb - so what happens is what the console would do.
     fn debug_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (prompt, debug) = {
-            let v = self.consoles[ix(Lang::R)].view.lock().unwrap();
-            (v.prompt.clone(), v.debug.clone())
-        };
-        if prompt.is_empty() {
+        // The R console (R, and Python through reticulate), else Julia's.
+        let Some((lang, prompt, debug)) = [Lang::R, Lang::Julia].into_iter().find_map(|l| {
+            let v = self.consoles[ix(l)].view.lock().unwrap();
+            (!v.prompt.is_empty()).then(|| (l, v.prompt.clone(), v.debug.clone()))
+        }) else {
             return;
-        }
+        };
         let mut cmd: Option<&str> = None;
         egui::Frame::new().fill(theme::amber().gamma_multiply(0.18)).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -5865,6 +5894,7 @@ impl Ide {
                 let (what, steps): (String, &[(&str, &str, &str)]) = match debug.as_str() {
                     "R" => (format!("R debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "f", "run to the end of this function or loop"), ("Continue", "c", "run on to the next stop"), ("Stop", "Q", "leave the debugger")]),
                     "Python" => (format!("Python debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "r", "run until this function returns"), ("Continue", "c", "run on to the next stop"), ("Stop", "q", "leave the debugger")]),
+                    "Julia" => (format!("Julia debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "so", "run until this function returns"), ("Continue", "c", "run on to the next @bp"), ("Stop", "q", "leave the debugger")]),
                     _ => (format!("waiting for input · {}", prompt.trim_end()), &[]),
                 };
                 ui.label(RichText::new(what).monospace().size(11.5).color(theme::amber()));
@@ -5879,7 +5909,33 @@ impl Ide {
             });
         });
         if let Some(c) = cmd {
-            self.send(Lang::R, c.to_owned(), ctx);
+            self.send(lang, c.to_owned(), ctx);
+        }
+    }
+
+    /// A Julia package an error just asked for - Julia's own "Package X not
+    /// found in current path ... Pkg.add(\"X\")", or the debugger's - with
+    /// one click to install it into the person's ~/.julia (operator,
+    /// 2026-12-01: "needs the debugger package for julia").
+    fn missing_package_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let name = {
+            let v = self.consoles[ix(Lang::Julia)].view.lock().unwrap();
+            if v.busy {
+                return;
+            }
+            v.lines.iter().rev().take(6).filter(|l| l.kind != crate::api::LineKind::Input).find_map(|l| julia_pkg_to_add(&l.text))
+        };
+        let Some(name) = name else { return };
+        let mut go = false;
+        egui::Frame::new().fill(theme::amber().gamma_multiply(0.18)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("✕ Julia needs the {name} package")).size(12.5).strong().color(theme::text_strong()));
+                go = ui.add(theme::primary_button(&format!("Install {name}"))).on_hover_text("Pkg.add into your own ~/.julia, once: a few minutes the first time, while it compiles").clicked();
+            });
+        });
+        if go {
+            self.send(Lang::Julia, format!("import Pkg; Pkg.add(\"{name}\")"), ctx);
         }
     }
 
@@ -10858,6 +10914,15 @@ fn human_bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compiled_files_build_in_the_terminal() {
+        assert_eq!(super::compiled_kind("/p/examples/debug.rs"), Some("Rust"));
+        assert_eq!(super::compiled_kind("/p/main.CPP"), Some("C++"));
+        assert_eq!(super::compiled_kind("/p/a.go"), Some("Go"));
+        assert_eq!(super::compiled_kind("/p/a.py"), None);
+        assert_eq!(super::compiled_kind("Makefile"), None);
+    }
+
     /// The viewer sorts numbers as numbers, text without case, missing last.
     #[test]
     fn the_viewer_sorts_like_a_person_expects() {
@@ -11697,4 +11762,35 @@ fn notice_cut(ctx: &egui::Context, rect: egui::Rect) -> f32 {
             .map(|a| rect.bottom() - a.top() + 6.0)
             .fold(0.0, f32::max)
     })
+}
+
+/// A file Cove builds rather than runs in a console, and its language's
+/// name: what the Terminal's cove_run / cove_debug compile (term.rs).
+fn compiled_kind(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    Some(match ext.as_str() {
+        "rs" => "Rust",
+        "c" => "C",
+        "cpp" | "cc" | "cxx" => "C++",
+        "go" => "Go",
+        _ => return None,
+    })
+}
+
+/// The package a Julia line says to add: `... Pkg.add("Debugger") ...`.
+fn julia_pkg_to_add(t: &str) -> Option<String> {
+    let rest = &t[t.find("Pkg.add(\"")? + 9..];
+    let n = &rest[..rest.find('"')?];
+    (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then(|| n.to_owned())
+}
+
+#[cfg(test)]
+mod julia_pkg_tests {
+    #[test]
+    fn the_package_julia_asks_for() {
+        assert_eq!(super::julia_pkg_to_add("- Run `import Pkg; Pkg.add(\"Debugger\")` to install the Debugger package.").as_deref(), Some("Debugger"));
+        assert_eq!(super::julia_pkg_to_add("the debugger needs Debugger.jl, once: import Pkg; Pkg.add(\"Debugger\")").as_deref(), Some("Debugger"));
+        assert_eq!(super::julia_pkg_to_add("Pkg.add(\"a b\")"), None);
+        assert_eq!(super::julia_pkg_to_add("total: 149.5"), None);
+    }
 }

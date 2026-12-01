@@ -98,6 +98,48 @@ if ! command -v claude >/dev/null 2>&1; then
     esac
   }
 fi
+# The editor's Build & Run and Debug for a compiled file (ide.rs
+# compiled_kind): build it - the Cargo crate a .rs belongs to, else the file
+# alone - with the stack's compiler, then run it, or run it under gdb.
+cove_build() {
+  local f="$1" d out
+  out="$HOME/.cache/cove-run/$(basename "${f%.*}")"
+  mkdir -p "$HOME/.cache/cove-run"
+  case "$f" in
+    *.rs)
+      ml Rust GDB >/dev/null 2>&1
+      d=$(dirname "$f")
+      while [ "$d" != / ] && [ ! -f "$d/Cargo.toml" ]; do d=$(dirname "$d"); done
+      if [ -f "$d/Cargo.toml" ] && grep -q '^\[package\]' "$d/Cargo.toml"; then
+        echo "── cargo build in $d"
+        (cd "$d" && cargo build) || return 1
+        COVE_BIN="$d/target/debug/$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)"
+      else
+        echo "── rustc $(basename "$f")"
+        rustc --edition 2021 -g -o "$out" "$f" || return 1
+        COVE_BIN="$out"
+      fi
+      COVE_DBG=rust-gdb ;;
+    *.c) ml GCC GDB >/dev/null 2>&1; echo "── gcc $(basename "$f")"; gcc -g -O0 -o "$out" "$f" -lm || return 1; COVE_BIN="$out"; COVE_DBG=gdb ;;
+    *.cpp | *.cc | *.cxx) ml GCC GDB >/dev/null 2>&1; echo "── g++ $(basename "$f")"; g++ -g -O0 -std=c++20 -o "$out" "$f" || return 1; COVE_BIN="$out"; COVE_DBG=gdb ;;
+    *.go) ml Go GDB >/dev/null 2>&1; echo "── go build $(basename "$f")"; go build -gcflags=all='-N -l' -o "$out" "$f" || return 1; COVE_BIN="$out"; COVE_DBG=gdb ;;
+    *) echo "cove: no build for $f"; return 1 ;;
+  esac
+}
+cove_run() {
+  cove_build "$1" || return 1
+  echo "── running $(basename "$COVE_BIN")"
+  "$COVE_BIN"
+  local rc=$?
+  # SIGTRAP: a breakpoint in the code (int3, brk) with no debugger to catch it.
+  [ $rc -eq 133 ] && echo "── it stopped at a breakpoint in the code, and nothing was debugging it: use Debug"
+  return $rc
+}
+cove_debug() {
+  cove_build "$1" || return 1
+  echo "── $COVE_DBG: it stops at each breakpoint; next, step, print <name>, continue, quit"
+  "$COVE_DBG" -q -ex run --args "$COVE_BIN"
+}
 "#;
 
     /// The answers a terminal owes the programs in it, which vt100 leaves to

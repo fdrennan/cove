@@ -167,6 +167,11 @@ fn is_pdb(p: &str) -> bool {
     matches!(p.trim_end(), "(Pdb)" | "ipdb>")
 }
 
+/// The Julia console's stepper (DRIVER_JL `__cove_debug`), `1|debug> `.
+fn is_jl_debug(p: &str) -> bool {
+    p.trim_end().ends_with("|debug>")
+}
+
 #[cfg(test)]
 mod pdb_stop_tests {
     #[test]
@@ -835,6 +840,11 @@ pub fn eval_at(lang: Lang, code: &str, at: Option<&(String, usize)>) -> Result<(
             let code = code.trim_end_matches(['\n', '\r', ' ', '\t']);
             send(Lang::R, &format!("{TOOLS}.ndexr_py({}, {}, {}L)", r_string(code), r_string(path), (*line).max(1)), Some((Lang::Python, code)))
         }
+        // Julia from a saved file: its name and first line go in the request's
+        // header (DRIVER_JL), so @run's stops point into it.
+        Some((path, line)) if lang == Lang::Julia && !waiting(Lang::Julia) && !code.trim().is_empty() && path.starts_with('/') && !path.contains(['\t', '\n']) => {
+            send_at(Lang::Julia, code, Some((Lang::Julia, code)), Some((path, (*line).max(1))))
+        }
         _ => eval(lang, code),
     }
 }
@@ -915,6 +925,12 @@ fn frame_request(lang: Lang) {
 
 /// `echo`: the code to show in the transcript, with that language's prompts.
 fn send(lang: Lang, code: &str, echo: Option<(Lang, &str)>) -> Result<(), String> {
+    send_at(lang, code, echo, None)
+}
+
+/// As `send`; `at` (file, first line) goes in the request's header for a
+/// driver that reads it (DRIVER_JL).
+fn send_at(lang: Lang, code: &str, echo: Option<(Lang, &str)>, at: Option<(&str, usize)>) -> Result<(), String> {
     if !running(lang) {
         // A kernel that cannot start says why in its own console, not only
         // in a toast that fades (2026-10-13: the stack mid-publish).
@@ -961,7 +977,10 @@ fn send(lang: Lang, code: &str, echo: Option<(Lang, &str)>) -> Result<(), String
         }
         g.pending += 1;
     }
-    let mut req = format!("{}\n", lines.len());
+    let mut req = match at {
+        Some((path, line)) => format!("{}\t{path}\t{line}\n", lines.len()),
+        None => format!("{}\n", lines.len()),
+    };
     for l in &lines {
         req.push_str(l);
         req.push('\n');
@@ -1040,6 +1059,7 @@ pub fn poll(lang: Lang, since: usize) -> KernelView {
         debug: match &g.partial {
             p if waiting_in(&g) && is_browse(p) => "R".into(),
             p if waiting_in(&g) && is_pdb(p) => "Python".into(),
+            p if waiting_in(&g) && is_jl_debug(p) => "Julia".into(),
             _ => String::new(),
         },
         debug_file: g.dbg_file.clone(),
@@ -1499,10 +1519,15 @@ local({
     # 2026-10-19): this R is not its R, and installing reticulate here built it
     # into the account's shared ~/R from the system R, where two consoles'
     # installs collided on 00LOCK. Say so; a restart loads the environment.
-    want <- Sys.getenv("COVE_MODULE")
+    # Every module the console asked for (one or several, "env/x Julia/1.11.7"),
+    # each loaded under its full name or as name/version: the whole string
+    # checked as one name never matched two (2026-12-01).
+    want <- strsplit(trimws(Sys.getenv("COVE_MODULE")), "[[:space:]]+")[[1L]]
+    want <- want[nzchar(want)]
     loaded <- unlist(strsplit(Sys.getenv("LOADEDMODULES"), ":", fixed = TRUE))
-    if (nzchar(want) && !want %in% loaded)
-      stop(want, " did not load, so this is ", R.version.string, " from ", R.home(),
+    unloaded <- want[!vapply(want, function(w) any(loaded == w | startsWith(loaded, paste0(w, "/"))), logical(1))]
+    if (length(unloaded) > 0L)
+      stop(paste(unloaded, collapse = " "), " did not load, so this is ", R.version.string, " from ", R.home(),
            " - restart R to load it (the stack may have been updating)", call. = FALSE)
     if (!requireNamespace("reticulate", quietly = TRUE)) {
       lib <- own_lib()
@@ -1957,10 +1982,78 @@ function __cove_theme(pkg)
     end
 end
 push!(Base.package_callbacks, __cove_theme)
-function __cove_run(code)
+# The debugger (operator, 2026-12-01: "needs the debugger package for
+# julia"): Debugger.jl's own prompt needs a terminal REPL, which this console
+# is not, so `@run f(x)` / `@enter f(x)` step here on JuliaInterpreter (what
+# Debugger.jl runs on), the way pdb and R's browser() do in the R console: a
+# stop prints `> file(line)func()` and `-> the line`, then waits at
+# `1|debug> ` for n s so c q from the console's input (kernel.rs reads the
+# stop and the editor marks the line). Anything else typed there is Julia,
+# run in the stopped frame (`total`, `p total`).
+function __cove_debug(kind::Symbol, src::AbstractString)
+    did = Base.identify_package("Debugger")
+    did === nothing && error("the debugger needs Debugger.jl, once: import Pkg; Pkg.add(\"Debugger\")")
+    JI = Base.require(did).JuliaInterpreter
+    ex = Meta.parse(src)
+    (ex isa Expr && ex.head === :call) || error("@$kind needs a function call, like @$kind f(x)")
+    # The function and its arguments as values, evaluated in Main.
+    val(a) = a isa Expr && a.head === :kw ? Expr(:kw, a.args[1], Core.eval(Main, a.args[2])) :
+             a isa Expr && a.head === :parameters ? Expr(:parameters, map(val, a.args)...) : Core.eval(Main, a)
+    frame = Base.invokelatest(JI.enter_call_expr, Expr(:call, map(val, ex.args)...))
+    frame === nothing && error("@$kind cannot step into that call (a builtin)")
+    ret = kind === :run ? Base.invokelatest(JI.debug_command, frame, :c) : (frame, nothing)
+    while true
+        if ret === nothing
+            v = Base.invokelatest(JI.get_return, JI.root(frame))
+            v === nothing || (Base.invokelatest(show, stdout, MIME"text/plain"(), v); println())
+            return
+        end
+        f, pc = ret
+        if pc isa JI.BreakpointRef && pc.err !== nothing
+            throw(pc.err)
+        end
+        frame = f
+        loc = Base.invokelatest(JI.whereis, f)
+        name = f.framecode.scope isa Method ? string(f.framecode.scope.name) : "top-level"
+        if loc !== nothing
+            file, line = loc
+            println("> ", file, "(", line, ")", name, "()")
+            text = try strip(readlines(file)[line]) catch; "" end
+            isempty(text) || println("-> ", text)
+        end
+        print("1|debug> ")
+        flush(stdout)
+        eof(stdin) && return
+        cmd = strip(readline(stdin))
+        cmd in ("q", "Q") && (println("debugger stopped"); return)
+        step = get(Dict("n" => :n, "" => :n, "s" => :s, "so" => :finish, "f" => :finish, "c" => :c), cmd, nothing)
+        if step === nothing
+            try
+                v = Base.invokelatest(JI.eval_code, f, startswith(cmd, "p ") ? cmd[3:end] : cmd)
+                Base.invokelatest(show, stdout, MIME"text/plain"(), v)
+                println()
+            catch e
+                showerror(stdout, e)
+                println()
+            end
+            ret = (f, pc)
+            continue
+        end
+        ret = Base.invokelatest(JI.debug_command, f, step)
+    end
+end
+# `file` and `first`: code from a saved file runs under its name and lines,
+# so the debugger's stops and errors point into it.
+function __cove_run(code, file = "In", first = 1)
     __cove_on_top()
     try
-        val = include_string(Main, code, "In")
+        m = match(r"^\s*@(run|enter)\s+(.+?)\s*$"s, code)
+        if m !== nothing && !occursin('\n', strip(code))
+            __cove_debug(Symbol(m.captures[1]), m.captures[2])
+            flush(stdout)
+            return
+        end
+        val = include_string(Main, "\n"^max(first - 1, 0) * code, file)
         __cove_on_top()
         if val !== nothing && !endswith(rstrip(code), ';')
             # invokelatest: `code` may have loaded the methods that show val
@@ -1992,13 +2085,19 @@ while true
     local h
     try
         eof(__COVE_REQ) && break
-        h = something(tryparse(Int, strip(readline(__COVE_REQ))), 0)
+        head = split(strip(readline(__COVE_REQ)), '\t')
+        h = something(tryparse(Int, head[1]), 0)
     catch e
         e isa InterruptException && continue
         rethrow()
     end
     code = join([readline(__COVE_REQ) for _ in 1:h], "\n")
-    __cove_run(code)
+    # "<lines>\t<file>\t<first line>" from a saved file (kernel.rs eval_at).
+    if length(head) >= 3
+        __cove_run(code, String(head[2]), something(tryparse(Int, head[3]), 1))
+    else
+        __cove_run(code)
+    end
     __cove_finish()
 end
 "#;
@@ -2271,6 +2370,54 @@ mod tests {
     /// The live R kernel (`cargo test debugger_live -- --ignored`): browser()
     /// stops with R's prompt, steps, shows the frame, continues; readline()
     /// takes its answer from the console (operator, 2026-10-19).
+    /// Julia's stepper in the real console, on a throwaway depot that has
+    /// Debugger.jl (COVE_TEST_JULIA_DEPOT): never the person's ~/.julia.
+    #[test]
+    #[ignore]
+    fn julia_debugger_live() {
+        use super::*;
+        let depot = std::env::var("COVE_TEST_JULIA_DEPOT").expect("COVE_TEST_JULIA_DEPOT: a depot with Debugger.jl added");
+        unsafe {
+            std::env::set_var("JULIA_DEPOT_PATH", &depot);
+            std::env::set_var("JULIA_LOAD_PATH", "@:@v#.#:@stdlib");
+        }
+        live().lock().unwrap().insert(Lang::Julia, "Julia/1.11.7".into());
+        let wait = |what: &str, f: &dyn Fn(&KernelView) -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(240);
+            loop {
+                let v = poll(Lang::Julia, 0);
+                if f(&v) {
+                    return v;
+                }
+                assert!(std::time::Instant::now() < until, "waited for {what}: {:?}", v.lines.iter().rev().take(8).collect::<Vec<_>>());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        };
+        eval(Lang::Julia, "").unwrap();
+        wait("Julia to start", &|v| v.alive && !v.busy && !v.banner.is_empty());
+        let dir = cache_dir().join("debug-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("steps.jl");
+        let src = "using Debugger\nconst BASKET = [(\"pen\", 2.5), (\"book\", 12.0), (\"lamp\", 30.0), (\"desk\", 120.0)]\nprice_after_discount(price, rate = 0.1) = price * (1 - rate)\nfunction checkout(basket)\n    total = 0.0\n    for (i, (item, price)) in enumerate(basket)\n        if price >= 30\n            @bp\n            price = price_after_discount(price)\n        end\n        total += price\n    end\n    return total\nend\n";
+        std::fs::write(&file, src).unwrap();
+        let path = file.display().to_string();
+        eval_at(Lang::Julia, src, Some(&(path.clone(), 1))).unwrap();
+        wait("the file's functions", &|v| !v.busy);
+        eval(Lang::Julia, "@run checkout(BASKET)").unwrap();
+        let v = wait("the stop at @bp", &|v| v.debug == "Julia" && v.debug_line > 0);
+        assert_eq!((v.debug_file.as_str(), v.debug_line), (path.as_str(), 8));
+        eval(Lang::Julia, "total").unwrap();
+        wait("total in the frame", &|v| v.debug == "Julia" && v.lines.iter().any(|l| l.text.contains("14.5")));
+        eval(Lang::Julia, "n").unwrap();
+        wait("line 9", &|v| v.debug == "Julia" && v.debug_line == 9);
+        eval(Lang::Julia, "c").unwrap();
+        wait("the second @bp", &|v| v.debug == "Julia" && v.debug_line == 8 && v.lines.iter().rev().take(4).any(|l| l.text.contains("debug> c")));
+        eval(Lang::Julia, "c").unwrap();
+        let v = wait("checkout to return", &|v| !v.busy && v.lines.iter().any(|l| l.text.trim() == "149.5"));
+        assert_eq!(v.debug_line, 0, "no stop once it finished");
+        shutdown_all();
+    }
+
     #[test]
     #[ignore]
     fn debugger_live() {
