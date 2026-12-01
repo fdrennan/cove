@@ -4,6 +4,9 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T18:30Z · Projects is a library: right-click a project to set it Active, Experiment, Paused or Archived and put it in your own collections (as many as you like); List or Gallery; group by collection, status, framework, language, owner or when it changed; sort and filter, all remembered; archived projects stay out of the way until you ask
+- 2026-12-01T18:30Z · Ctrl+K opens Projects from anywhere, and its search now finds by name, what the site is, framework, language, owner, status and collection
+- 2026-12-01T18:30Z · Projects shows a few you have not opened in a while but did real work on, under Worth another look
 - 2026-12-01T18:03Z · Julia has a debugger in Cove: run a .jl file, then type @run f(x) (or @enter f(x)) in the Julia console - it stops at @bp with the line marked in the file, and Next, Step Into, Finish, Continue and Stop step it; anything else you type runs in the stopped function. It needs Debugger.jl once, and when Julia says a package is missing, an Install button adds it for you
 - 2026-12-01T18:03Z · The R console starts Python again when the environment loads more than one module ("env/... Julia/1.11.7 did not load")
 - 2026-12-01T17:08Z · Rust, C, C++ and Go files have ▶ Build & Run and Debug instead of a greyed-out Source: Cove builds the file (or the Cargo crate it is in) with the stack's compiler in the Terminal and runs it, or runs it under gdb (rust-gdb for Rust), which stops at each breakpoint
