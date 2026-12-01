@@ -8457,11 +8457,17 @@ impl Ide {
                     }
                     for (g, ds) in crate::project::library::groups(lib.group, &listed, &lib, now) {
                         if !g.is_empty() {
+                            // A framework or language by its own name, not its key.
+                            let shown = match lib.group {
+                                crate::project::library::GroupBy::Framework => crate::ui::kit::frameworks::mark(&g).map_or(g.clone(), |m| m.name.to_owned()),
+                                crate::project::library::GroupBy::Language => crate::ui::kit::frameworks::mark(&g).map_or_else(|| capitalised(&g), |m| m.name.to_owned()),
+                                _ => g.clone(),
+                            };
                             ui.add_space(4.0);
-                            ui.label(RichText::new(format!("{g} · {}", ds.len())).size(13.0).strong().color(theme::text_strong()));
+                            ui.label(RichText::new(format!("{shown} · {}", ds.len())).size(13.0).strong().color(theme::text_strong()));
                         }
                         let picked = if lib.view == crate::project::library::View::Gallery {
-                            gallery(ui, &ds, current.as_deref(), &|h| facts(h))
+                            gallery(ui, &ds, current.as_deref(), &|h| facts(h), &mut |r, h| row_menu(r, h, &lib_seen, &mut new_collection, &mut lib_acts))
                         } else {
                             let mut picked = None;
                             for d in ds {
@@ -11967,7 +11973,7 @@ fn row_menu(r: &egui::Response, host: &str, lib: &crate::project::library::Libra
 
 /// Projects as tiles: their mark large, the name, what it is for and its
 /// state - several to a row, the same on a phone (two across).
-fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: &dyn Fn(&str) -> RowFacts) -> Option<DomainInfo> {
+fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: &dyn Fn(&str) -> RowFacts, menu: &mut dyn FnMut(&egui::Response, &str)) -> Option<DomainInfo> {
     let w = ui.available_width();
     let across = ((w / 210.0).floor() as usize).clamp(2, 6);
     let gap = 8.0;
@@ -12012,7 +12018,9 @@ fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: 
             }
             line(&state.join(" · "), 11.5, false, 92.0);
             let full = if d.title.is_empty() { d.host.clone() } else { format!("{} · {}", d.host, d.title) };
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(full).clicked() {
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(full);
+            menu(&resp, &d.host);
+            if resp.clicked() {
                 picked = Some((*d).clone());
             }
         }
@@ -12024,4 +12032,9 @@ fn gallery(ui: &mut egui::Ui, ds: &[&DomainInfo], current: Option<&str>, facts: 
 #[cfg(test)]
 fn library_hits_plain(q: &str, ring: &[DomainInfo]) -> Vec<DomainInfo> {
     library_hits(q, ring, &Default::default())
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
