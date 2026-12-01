@@ -49,6 +49,7 @@ src/
     manage.rs      Connections mode       inbox.rs    Messages
     recents.rs     the Recent menu        release.rs  a newer Cove, offered
     setup.rs       first start            tour.rs     the walkthroughs
+    learn.rs       learn.ndexr.io's bridge (ndexr.learn/1): anchors and events
     front/         the public face: showcase (slides), view (Visualization
                    mode, browser only), stage
 ```

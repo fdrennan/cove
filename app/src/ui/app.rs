@@ -1373,7 +1373,9 @@ impl App {
                         }
                         // Another framework for this project, its app rebuilt
                         // there by its agent (ide.rs convert_domain).
-                        if item(ui, "Convert to another framework…", "") {
+                        let convert = ui.add(egui::Button::new("Convert to another framework…"));
+                        crate::ui::tour::mark(ui, "menu.project.convert", convert.rect);
+                        if convert.clicked() {
                             self.ide.start_convert();
                             ui.close();
                         }
@@ -1675,8 +1677,12 @@ impl App {
                         // beside Save (operator, 2026-11-26: "we have a save
                         // button in cove but nowhere to go to prior versions";
                         // it was the Project menu's History (Git)…).
-                        if self.ide.domain.is_some() && crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::VERSIONS, crate::ui::kit::bar::Weight::Secondary).clicked() {
-                            self.ide.open_versions(ctx);
+                        if self.ide.domain.is_some() {
+                            let v = crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::VERSIONS, crate::ui::kit::bar::Weight::Secondary);
+                            crate::ui::tour::mark(ui, "status.versions", v.rect);
+                            if v.clicked() {
+                                self.ide.open_versions(ctx);
+                            }
                         }
                     }
                     ui.separator();
@@ -3844,6 +3850,7 @@ impl App {
             let t = if on { RichText::new(name).font(theme::display(size)).color(theme::text_strong()) } else { RichText::new(name).size(size).color(theme::muted()) };
             let b = egui::Button::selectable(on, t).min_size(egui::vec2(w, if small { 34.0 } else { 0.0 }));
             let r = ui.add(b);
+            crate::ui::tour::mark(ui, &format!("mode:{m:?}"), r.rect);
             // Where you are, as a shape: the bar under it (theme::selected_bar).
             if on {
                 theme::selected_bar(ui.painter(), r.rect);
@@ -3865,7 +3872,8 @@ impl App {
         }
         ui.separator();
         ui.label(RichText::new("Show me how").size(12.0).strong().color(theme::text()));
-        ui.add(egui::TextEdit::singleline(&mut self.walk.find).hint_text("a task: run my app, share it, add a package…").desired_width(f32::INFINITY));
+        let find = ui.add(egui::TextEdit::singleline(&mut self.walk.find).hint_text("a task: run my app, share it, add a package…").desired_width(f32::INFINITY));
+        crate::ui::tour::mark(ui, "help.show_me_how", find.rect);
         let hits = crate::ui::tour::search(&self.walk.find);
         let mut start = None;
         for t in hits {
@@ -5237,6 +5245,14 @@ impl eframe::App for App {
         // The Sites wall's pages: only on Sites, and never under a dialog.
         crate::ui::sites::end_frame(floating || tour_covers || self.mode != Mode::Connect || ended || self.setup.covering() || self.drag.tab.is_some() || self.splitting);
         crate::ui::kit::paste::end_frame();
+        // learn.ndexr.io, when it frames this Cove (learn.rs, BRIDGE.md): what
+        // it asked for and what it is told. A project it asks for is offered
+        // in the Projects flow, for the person to confirm here.
+        let shown = self.mode == Mode::Ide;
+        for ask in crate::ui::learn::end_frame(ctx, self.ide.domain.as_ref().map(|d| d.host.as_str()), self.help_open, shown) {
+            self.mode = Mode::Ide;
+            self.ide.ask_new(ask.host, ask.starter);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         crate::desktop::webview::end_frame(ctx, frame, covered);
         #[cfg(target_arch = "wasm32")]

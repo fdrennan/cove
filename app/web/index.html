@@ -468,6 +468,44 @@
     st.take = function () { return st.got.length ? st.got.shift() : null; };
     return st;
   })();
+  // The learning event bridge, ndexr.learn/1 (learn.ndexr.io BRIDGE.md;
+  // src/ui/learn.rs decides what is said). Only the window that framed Cove,
+  // only from an https://*.ndexr.io origin, nothing until that parent's
+  // hello, and every answer to that exact origin. Only the protocol's own
+  // fields are kept; the app drains them with take() once per frame.
+  window.coveLearn = (function () {
+    var P = "ndexr.learn/1", st = { inbox: [], to: null };
+    var framed = window.parent !== window;
+    var allowed = function (o) { return /^https:\/\/([a-z0-9-]+\.)*ndexr\.io$/.test(o); };
+    window.addEventListener("message", function (e) {
+      var m = e.data;
+      if (!framed || e.source !== window.parent || !allowed(e.origin)) return;
+      if (!m || typeof m !== "object" || m.protocol !== P || typeof m.type !== "string") return;
+      if (m.type === "hello") st.to = e.origin;
+      else if (e.origin !== st.to) return;
+      var keep = { type: m.type };
+      if (m.type === "watch") keep.anchors = Array.isArray(m.anchors) ? m.anchors.filter(function (a) { return typeof a === "string"; }).slice(0, 20) : [];
+      if (m.type === "create") { keep.host = String(m.host || "").slice(0, 253); keep.starter = String(m.starter || "").slice(0, 64); }
+      st.inbox.push(JSON.stringify(keep));
+      if (st.inbox.length > 50) st.inbox.shift();
+      if (m.type === "bye") st.to = null;
+    });
+    st.framed = function () { return framed; };
+    st.take = function () { return st.inbox.length ? st.inbox.shift() : null; };
+    // Anchors come in the canvas's CSS pixels; Learn wants the frame's.
+    st.post = function (json) {
+      if (!st.to) return false;
+      var m = JSON.parse(json);
+      if (m.type === "anchors" && m.rects) {
+        var c = document.getElementById("ndexr"), b = c ? c.getBoundingClientRect() : { left: 0, top: 0 };
+        Object.keys(m.rects).forEach(function (k) { var r = m.rects[k]; if (r) { r.x = Math.round(r.x + b.left); r.y = Math.round(r.y + b.top); } });
+      }
+      m.protocol = P;
+      window.parent.postMessage(m, st.to);
+      return true;
+    };
+    return st;
+  })();
   // The mic for every agent box (src/voice.rs): record here, the app takes
   // the clip as a data URL and sends it to be transcribed. webm on Chrome and
   // Firefox, mp4 on Safari/iOS - whichever this browser records.

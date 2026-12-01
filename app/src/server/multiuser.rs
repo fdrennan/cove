@@ -30,7 +30,9 @@
 //!   audit                   sign-ins, refusals, session start / stop, admin
 //!                           actions, one line each (`audit-log`)
 //!   lenses                  /?domain=<host> or /?folder=<path> opens the
-//!                           person's latest session (a new one if none) on it
+//!                           person's latest session (a new one if none) on it;
+//!                           /?new=<host>&starter=<id> opens it offering to
+//!                           create that project (open_new)
 //!   RStudio                 only on an rstudio.* host (2026-10-18, operator:
 //!                           "cove shouldnt be creating sessions or managing
 //!                           rstudio and positron"): Cove's own host neither
@@ -2510,6 +2512,23 @@ fn open_on(ctx: &Ctx, user: &str, req: &Request, q: &HashMap<String, String>) ->
     })
 }
 
+/// A project asked for by a link (referral #936, learn.ndexr.io's frame):
+/// /?new=<host>&starter=<id> opens the person's latest Cove with both carried.
+/// There the Projects flow offers to create it from that starter, or opens it
+/// when it is theirs already, and nothing is made until they press Create
+/// (ui/learn.rs url_ask, ide.rs new_ask). Only on a Cove host.
+fn open_new(ctx: &Ctx, user: &str, req: &Request, q: &HashMap<String, String>) -> Option<Resp> {
+    let host = q.get("new").filter(|h| !h.is_empty() && h.len() < 254 && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)))?;
+    if host_kind(req) != Kind::Ide {
+        return None;
+    }
+    let starter = q.get("starter").map_or("", String::as_str);
+    Some(match latest_or_new(ctx, user) {
+        Ok(id) => redirect(&format!("/s/{id}/?new={}&starter={}", encode(host), encode(starter))),
+        Err(e) => home_page(ctx, user, &e),
+    })
+}
+
 /// A session's address opened on `dir`: by the project's name when it is one
 /// of the person's projects (#951: the address showed the server's path,
 /// /s/<id>/?folder=/home/<them>/domains/<host>), else by folder as before.
@@ -2854,7 +2873,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
         (Method::Get, "/", Some(user)) => {
             let q = query(&url);
             let fresh = !rows(ctx, Some(&user)).iter().any(|r| r.9 == Kind::Ide);
-            open_on(ctx, &user, &req, &q).unwrap_or_else(|| match host_kind(&req) {
+            open_new(ctx, &user, &req, &q).or_else(|| open_on(ctx, &user, &req, &q)).unwrap_or_else(|| match host_kind(&req) {
                 // Someone's first Cove opens on their own site, the domain
                 // console made for them at sign-up, not on a bare home folder.
                 Kind::Ide => match latest_or_new(ctx, &user) {

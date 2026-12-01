@@ -19,5 +19,6 @@ pub(crate) mod inbox;
 pub(crate) mod recents;
 pub(crate) mod setup;
 pub(crate) mod tour;
+pub(crate) mod learn;
 pub(crate) mod release;
 pub(crate) mod front;

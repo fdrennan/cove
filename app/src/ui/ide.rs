@@ -1754,6 +1754,11 @@ pub struct Ide {
     /// A folder the page was opened on (?folder=), whose domain opens once the
     /// list is here - ahead of `restore` and of the person's own domain.
     folder_domain: Option<String>,
+    /// A project asked for from outside - the link ?new=<host>&starter=<id>
+    /// (referral #936) or learn.ndexr.io's `create` (learn.rs, #938): its host
+    /// and starter, offered in the Projects flow once the list is here, or
+    /// opened when it exists. Nothing is made until the person presses Create.
+    new_ask: Option<(String, String)>,
     /// The person's home (the app's probe), for their own ndexr at ~/ndexr.
     pub home: String,
     /// A folder the Domain menu asked to open as the project (app.rs takes
@@ -2181,6 +2186,7 @@ impl Ide {
             parked: HashMap::new(),
             restore: None,
             folder_domain: None,
+            new_ask: crate::ui::learn::url_ask().map(|a| (a.host, a.starter)),
             home: String::new(),
             want_folder: None,
             want_access: None,
@@ -2704,6 +2710,7 @@ impl Ide {
             if !quiet && !local {
                 self.publish_domain(d.host.clone(), ctx);
             }
+            crate::ui::learn::event("project.created", &d.host, "", "");
             self.open_domain(d, ctx);
         }
         // A project converted to another framework (convert_domain): it is
@@ -2717,6 +2724,7 @@ impl Ide {
                 }
             }
             let host = c.domain.host.clone();
+            crate::ui::learn::event("project.converted", &host, &c.domain.framework, "");
             let rust = c.domain.framework == "rust" && !host.ends_with(crate::ui::ide::tabs::LOCAL);
             self.launch = Some(Launch::new(&host, false, rust, true, ctx.input(|i| i.time)));
             self.domain = Some(c.domain.clone());
@@ -2775,6 +2783,41 @@ impl Ide {
                     self.own_opened = true;
                     if self.domain.as_ref().is_none_or(|c| c.host != d.host) {
                         self.open_domain(d, ctx);
+                    }
+                }
+            }
+        }
+        // A project asked for by a link or by Learn (new_ask): open when it
+        // is theirs; else the explorer on it, its starter picked, waiting for
+        // the person's Create - only for a name Projects itself would offer.
+        // An explorer already on it is the same ask (the link and the bridge
+        // both carry Learn's); another one waits for that to close.
+        if let Some((host, starter)) = self.new_ask.clone().filter(|_| self.own_new_done) {
+            if self.choosing.as_ref().is_some_and(|c| c.host == host) {
+                self.new_ask = None;
+            } else if self.choosing.is_none() {
+                self.ask_domains(ctx);
+                let list = match self.domains.lock().unwrap().as_ref() {
+                    None => None,
+                    Some(Ok(v)) => Some(v.clone()),
+                    Some(Err(_)) => Some(Vec::new()),
+                };
+                if let Some(v) = list {
+                    self.new_ask = None;
+                    if let Some(d) = v.iter().find(|d| d.host == host).cloned() {
+                        self.restore = None;
+                        self.own_opened = true;
+                        if self.domain.as_ref().is_some_and(|c| c.host == d.host) {
+                            crate::ui::learn::event("project.opened", &d.host, "", "");
+                        } else {
+                            self.open_domain(d, ctx);
+                        }
+                    } else if self.name_offers(&host, &v).contains(&host) {
+                        self.naming = None;
+                        self.choosing = Some(Choosing::new(&host));
+                        self.choose_starter(&starter);
+                    } else {
+                        Ide::fail(&self.errors, format!("{host} is not a name Cove can create for you here: type a name in Projects to see the ones it can"));
                     }
                 }
             }
@@ -4405,8 +4448,15 @@ impl Ide {
         }
         let errors = self.errors.clone();
         let listing = self.listing.clone();
+        // Learn hears which file of the open project was saved, never what is in it.
+        let saved_in = self.domain.as_ref().and_then(|d| path.strip_prefix(&format!("{}/", d.path.trim_end_matches('/'))).map(|rel| (d.host.clone(), rel.to_owned())));
         self.backend.query(Query::WriteFile { path: path.clone(), text }, ctx, move |r: Result<FileText, String>| match r {
-            Ok(_) => *listing.lock().unwrap() = None,
+            Ok(_) => {
+                *listing.lock().unwrap() = None;
+                if let Some((host, rel)) = &saved_in {
+                    crate::ui::learn::event("file.saved", host, "", rel);
+                }
+            }
             Err(e) => Ide::fail(&errors, format!("not saved: {e}")),
         });
         if self.listing.lock().unwrap().is_none() {
@@ -6141,6 +6191,13 @@ impl Ide {
         });
     }
 
+    /// Offer to create `host` from `starter` (a starters.rs id), as if the
+    /// person had typed it in Projects and chosen + Create; or open it when
+    /// it is theirs already (new_ask).
+    pub fn ask_new(&mut self, host: String, starter: String) {
+        self.new_ask = Some((host, starter));
+    }
+
     /// Show `path` in the Files pane (a launch ?folder=).
     /// Open on `path` and step into the domain it belongs to (?folder=).
     pub fn open_folder_domain(&mut self, path: &str, ctx: &egui::Context) {
@@ -7477,6 +7534,9 @@ impl Ide {
                 *said.lock().unwrap() = None;
                 let ctx2 = ctx.clone();
                 self.backend.query(Query::VersionRestore { host: host.clone(), sha }, ctx, move |r: Result<String, String>| {
+                    if r.is_ok() {
+                        crate::ui::learn::event("version.restored", &host, "", "");
+                    }
                     *said.lock().unwrap() = Some(r);
                     *versions.lock().unwrap() = None;
                     backend.query(Query::Versions { host }, &ctx2, move |r: Result<Vec<crate::api::Version>, String>| {
@@ -7546,6 +7606,9 @@ impl Ide {
         self.app_routed = false;
         self.app_counted = false;
         *self.app_route.lock().unwrap() = None;
+        if verb == "build" {
+            crate::ui::learn::event("build.started", &d.host, "", "");
+        }
         self.backend.query(Query::AppAction { host: d.host.clone(), verb: verb.to_owned() }, ctx, move |r: Result<JobView, String>| {
             if let Err(e) = &r {
                 Ide::fail(&errors, format!("not started: {e}"));
@@ -7707,10 +7770,24 @@ impl Ide {
                 return self.app_strip(ctx);
             }
         }
-        if ended_ok && !self.app_counted {
+        // A job this session started has ended: counted once, and Learn told
+        // how it went (learn.rs). A job found running on opening has no verb.
+        let ended_any = matches!(&job, Some(Ok(j)) if !j.running && j.ok.is_some());
+        if ended_any && !self.app_counted {
             self.app_counted = true;
-            if self.app_verb == "up" {
+            if ended_ok && self.app_verb == "up" {
                 self.app_ups += 1;
+            }
+            let name = match (self.app_verb.as_str(), ended_ok) {
+                ("build", true) => "build.succeeded",
+                ("build", false) => "build.failed",
+                ("up", true) => "app.started",
+                ("up", false) => "app.failed",
+                ("down", true) => "app.stopped",
+                _ => "",
+            };
+            if !name.is_empty() {
+                crate::ui::learn::event(name, &d.host, "", "");
             }
         }
         // Up worked and the app has its own port: route a published domain to
@@ -7880,6 +7957,7 @@ impl Ide {
             }
             match r {
                 Ok(_) => {
+                    crate::ui::learn::event("project.published", &h, "", "");
                     // The launch window says it; a toast would say it twice.
                     if launch_slot.is_none() {
                         Ide::fail(&errors, format!("{h}: publishing - DNS, certificate and site; it answers in a minute or two"));
@@ -8646,6 +8724,9 @@ impl Ide {
                     for (i, h) in offers.iter().take(3).enumerate() {
                         let first = i == 0 && hits.is_empty() && !restorable;
                         let r = row(ui, RichText::new(format!("+ Create {h}{}", if first { "  ⏎" } else { "" })).size(if desk { 16.0 } else { 13.5 }).color(theme::ok()));
+                        if i == 0 {
+                            crate::ui::tour::mark(ui, "projects.create", r.rect);
+                        }
                         if r.on_hover_text("create it, then choose what it starts as").clicked() {
                             create = Some(h.clone());
                         }
@@ -8984,7 +9065,9 @@ impl Ide {
                         let label = if c.creating { format!("{} {}…", if c.convert { "Converting" } else { "Creating" }, c.host) } else { label };
                         // Wraps rather than widening the window past a phone's
                         // edge: the label carries the whole host name.
-                        if ui.add_enabled(picked.is_some() && !c.creating, theme::primary_button(&label).wrap().min_size(egui::vec2(0.0, 40.0))).clicked() {
+                        let create = ui.add_enabled(picked.is_some() && !c.creating, theme::primary_button(&label).wrap().min_size(egui::vec2(0.0, 40.0)));
+                        crate::ui::tour::mark(ui, "catalogue.create", create.rect);
+                        if create.clicked() {
                             go = picked.and_then(|w| w.starter);
                         }
                         if c.creating {
@@ -9284,9 +9367,13 @@ impl Ide {
         if job.as_ref().is_some_and(|j| j.running) && now - self.push_asked > 1.0 {
             self.push_asked = now;
             let slot = self.push.clone();
+            let host = self.domain.as_ref().map(|d| d.host.clone()).unwrap_or_default();
             self.backend.query(Query::PushJob, ctx, move |r: Result<JobView, String>| {
                 if let Ok(v) = r {
                     if !v.what.is_empty() {
+                        if !v.running && v.ok == Some(true) && slot.lock().unwrap().as_ref().is_some_and(|j| j.running) {
+                            crate::ui::learn::event("version.saved", &host, "", "");
+                        }
                         *slot.lock().unwrap() = Some(v);
                     }
                 }
@@ -9325,12 +9412,16 @@ impl Ide {
                 let key = egui::Id::new("save-keeps-thread");
                 let mut keep = ctx.data_mut(|d| *d.get_persisted_mut_or(key, true));
                 if self.domain.is_some() {
-                    if theme::tool(ui, if keep { "+ thread" } else { "no thread" }, "keep the open project's agent thread with each save, compacted into .cove/agent/thread.md - in git and S3 with the project; click to change").clicked() {
+                    let t = theme::tool(ui, if keep { "+ thread" } else { "no thread" }, "keep the open project's agent thread with each save, compacted into .cove/agent/thread.md - in git and S3 with the project; click to change");
+                    crate::ui::tour::mark(ui, "status.thread", t.rect);
+                    if t.clicked() {
                         keep = !keep;
                         ctx.data_mut(|d| d.insert_persisted(key, keep));
                     }
                 }
-                if theme::tool(ui, label, "keep your work: commit and push every repo in your domains folder (git.ndexr.io's sweep, ndexr bulk-commit)").clicked() {
+                let save = theme::tool(ui, label, "keep your work: commit and push every repo in your domains folder (git.ndexr.io's sweep, ndexr bulk-commit)");
+                crate::ui::tour::mark(ui, "status.save", save.rect);
+                if save.clicked() {
                     match self.domain.clone().filter(|d| keep && !d.path.is_empty()) {
                         Some(d) => self.keep_thread_then_save(&d, ctx),
                         None => {
@@ -9493,7 +9584,9 @@ impl Ide {
             // "logs arent helpful if they never say anything" - and when they
             // do, the line that matters is one of thousands).
             ui.add(egui::TextEdit::singleline(&mut self.log_find).hint_text("find").desired_width(110.0).font(egui::FontId::monospace(11.5)));
-            ui.toggle_value(&mut self.log_errors, RichText::new("Errors only").size(11.5)).on_hover_text("only lines that say something failed: errors, panics, tracebacks, a non-zero exit, a 5xx");
+            let errors_only = ui.toggle_value(&mut self.log_errors, RichText::new("Errors only").size(11.5));
+            crate::ui::tour::mark(ui, "logs.errors_only", errors_only.rect);
+            errors_only.on_hover_text("only lines that say something failed: errors, panics, tracebacks, a non-zero exit, a 5xx");
             ui.add(egui::Label::new(RichText::new(where_).monospace().size(11.5).color(theme::hush())).truncate());
         });
         match got {
@@ -9557,7 +9650,9 @@ impl Ide {
                 copy |= bar::menu_item(ui, &ctl::COPY_ADDRESS, true);
             });
             // The live site in its own tab, outside Cove (operator, 2026-10-18).
-            if bar::button(ui, &ctl::OPEN_OUT, Weight::Icon).clicked() {
+            let out = bar::button(ui, &ctl::OPEN_OUT, Weight::Icon);
+            crate::ui::tour::mark(ui, "app.open", out.rect);
+            if out.clicked() {
                 crate::ui::kit::links::new_tab(ctx, site.clone());
             }
             // Live reload, per site, on by default (operator, 2026-11-25:

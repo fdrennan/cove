@@ -103,9 +103,15 @@ impl Access {
         *self.failed.lock().unwrap() = None;
         *self.pending.lock().unwrap() = (!reading).then(|| level.clone());
         let (slot, busy, pending, failed, c) = (self.view.clone(), self.busy.clone(), self.pending.clone(), self.failed.clone(), ctx.clone());
+        let h = host.clone();
         backend.query(Query::AppAccess { host, level }, ctx, move |r: Result<AppAccessView, String>| {
             match r {
-                Ok(v) => *slot.lock().unwrap() = Some(Ok(v)),
+                Ok(v) => {
+                    if !reading {
+                        crate::ui::learn::event("access.changed", &h, &v.level, "");
+                    }
+                    *slot.lock().unwrap() = Some(Ok(v));
+                }
                 // A change that did not take: the level shown goes back to
                 // what it was, and says why - the view itself stays.
                 Err(e) if !reading => *failed.lock().unwrap() = Some(e),
@@ -174,7 +180,11 @@ impl Access {
                     ui.label(RichText::new("Admins only: an ndexr admin set this. Choose below to open it up.").size(13.5).color(theme::amber()));
                 }
                 for (level, word, meaning) in LEVELS {
-                    if crate::ui::ide::settings_tab::option_row(ui, word, meaning, now == level, !busy).clicked() && level != now {
+                    let r = crate::ui::ide::settings_tab::option_row(ui, word, meaning, now == level, !busy);
+                    if level == "login" {
+                        crate::ui::tour::mark(ui, "settings.access.login", r.rect);
+                    }
+                    if r.clicked() && level != now {
                         level_pick = Some(level.to_owned());
                     }
                 }

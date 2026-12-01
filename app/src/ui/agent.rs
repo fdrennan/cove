@@ -890,6 +890,12 @@ impl AgentPane {
             Some(c) => (crate::project::agent_keep::carried(&c.text, &c.from, c.as_it_was, &prompt), c.as_it_was),
             None => (prompt, false),
         };
+        // Learn hears the turn's mode, never its words (learn.rs).
+        let how = match mode.as_str() {
+            "build" | "present" => "auto",
+            m => m,
+        };
+        crate::ui::learn::event("agent.turn", domain, how, "");
         dispatch(st, backend, ctx, key, Query::AgentRun { domain: domain.to_owned(), prompt, model, cwd, mode: Some(mode), fresh });
     }
 
@@ -1694,6 +1700,7 @@ impl AgentPane {
                         )
                     })
                     .inner;
+                crate::ui::tour::mark(ui, "agent.input", box_r.rect);
                 // How long it is, once it is long enough to scroll.
                 let lines = self.input.lines().count();
                 if lines > 12 {
@@ -1927,16 +1934,25 @@ impl AgentPane {
             } else {
                 "the model the agent runs on"
             });
-            egui::ComboBox::from_id_salt(("agent-mode", self.ns()))
+            // Learn points at the modes (learn.rs): the picker while it is
+            // shut, each mode while it is open.
+            let mut items = Vec::new();
+            let picker = egui::ComboBox::from_id_salt(("agent-mode", self.ns()))
                 .width(if narrow { 52.0 } else { 70.0 })
                 .selected_text(RichText::new(mode).size(11.5))
                 .show_ui(ui, |ui| {
                     for (m, l, t) in MODES {
-                        ui.selectable_value(&mut self.mode, m, l).on_hover_text(t);
+                        let r = ui.selectable_value(&mut self.mode, m, l);
+                        items.push((m, r.rect));
+                        r.on_hover_text(t);
                     }
                 })
-                .response
-                .on_hover_text(format!("{mode}: {tip}"));
+                .response;
+            for (id, m) in [("agent.mode.ask", "ask"), ("agent.mode.plan", "plan"), ("agent.mode.auto", "build")] {
+                let at = items.iter().find(|(x, _)| *x == m).map_or(picker.rect, |(_, r)| *r);
+                crate::ui::tour::mark(ui, id, at);
+            }
+            picker.on_hover_text(format!("{mode}: {tip}"));
             // How often Listen hands over a piece, beside the mode it works with.
             if self.listen.is_some() && !narrow {
                 crate::ui::agent::voice::piece_field(ui, &mut self.listen_secs, self.listen_left);

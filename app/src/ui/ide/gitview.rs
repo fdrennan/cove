@@ -344,15 +344,21 @@ impl GitView {
                 if k > 0 {
                     let r = tb.right();
                     if self.confirm.as_deref() == Some(sha.as_str()) {
-                        if bar::button(r, &ctl::REVERT.tip("what is there now is saved as a version first, so nothing is lost"), Weight::Primary).clicked() {
+                        let b = bar::button(r, &ctl::REVERT.tip("what is there now is saved as a version first, so nothing is lost"), Weight::Primary);
+                        crate::ui::tour::mark(r, "versions.restore", b.rect);
+                        if b.clicked() {
                             *act = GitAct::Restore(sha.clone());
                             self.confirm = None;
                         }
                         if bar::glyph(r, crate::ui::kit::icons::Glyph::Close, "keep things as they are", true).clicked() {
                             self.confirm = None;
                         }
-                    } else if bar::glyph(r, crate::ui::kit::icons::Glyph::Undo, "Restore: put this version back - what is there now is saved as a version first", true).clicked() {
-                        self.confirm = Some(sha.clone());
+                    } else {
+                        let b = bar::glyph(r, crate::ui::kit::icons::Glyph::Undo, "Restore: put this version back - what is there now is saved as a version first", true);
+                        crate::ui::tour::mark(r, "versions.restore", b.rect);
+                        if b.clicked() {
+                            self.confirm = Some(sha.clone());
+                        }
                     }
                 }
                 bar::title(&mut tb.left(), &v.sha[..v.sha.len().min(7)], &count);

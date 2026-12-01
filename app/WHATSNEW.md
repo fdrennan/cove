@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T20:25Z · learn.ndexr.io can teach inside your Cove: it points at the control a lesson is about and hears what you did (a project made, a build, a save), and a link or Learn's Create opens Projects on the new project with its starter picked - nothing is made until you press Create
 - 2026-12-01T20:20Z · + New project sits in the bar at the bottom, beside Help: the same Projects panel as the + by your project tabs
 - 2026-12-01T20:20Z · The R chip at the bottom says "R ready" or "R stopped" (and why, in its menu) instead of "starting…" forever
 - 2026-12-01T20:20Z · Account: each API key's name says when it was made, and your cell shows one state (Running, Stopped, or which part is down) instead of "On" beside "App stopped · Code stopped"

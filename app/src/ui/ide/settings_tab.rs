@@ -183,7 +183,14 @@ impl SettingsPane {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for (s, state) in &states {
-                    if nav_item(ui, s.title(), state, self.section == *s).clicked() {
+                    let r = nav_item(ui, s.title(), state, self.section == *s);
+                    // Learn points at two sections (learn.rs).
+                    match s {
+                        Section::Access => crate::ui::tour::mark(ui, "settings.access", r.rect),
+                        Section::Record => crate::ui::tour::mark(ui, "settings.record", r.rect),
+                        _ => {}
+                    }
+                    if r.clicked() {
                         self.section = *s;
                     }
                 }
@@ -268,7 +275,11 @@ impl SettingsPane {
             }
         }
         ui.add_space(12.0);
-        if ui.add(button("Share…")).on_hover_text("who can view it, and who can see the code, work on it or manage it").clicked() {
+        // Anyone signed in is chosen in Share's dialog (access.rs); until it is
+        // open, Share… is the way there.
+        let share = ui.add(button("Share…"));
+        crate::ui::tour::mark(ui, "settings.access.login", share.rect);
+        if share.on_hover_text("who can view it, and who can see the code, work on it or manage it").clicked() {
             return Some(Act::Access(d.host.clone()));
         }
         // On the public viewer or not: the owner's choice, off until made
@@ -968,7 +979,9 @@ fn visibility_section(ui: &mut egui::Ui, d: &DomainInfo) -> Option<Act> {
         ui.add_space(10.0);
         ui.label(RichText::new("Only you see it, here in Cove. Publishing gives it an address, a certificate and a site; it answers in a minute or two.").size(13.5).color(theme::text()));
         ui.add_space(10.0);
-        if ui.add(theme::primary_button("Publish").min_size(egui::vec2(96.0, 30.0))).clicked() {
+        let publish = ui.add(theme::primary_button("Publish").min_size(egui::vec2(96.0, 30.0)));
+        crate::ui::tour::mark(ui, "settings.visibility.publish", publish.rect);
+        if publish.clicked() {
             act = Some(Act::Publish(d.host.clone()));
         }
     } else {
