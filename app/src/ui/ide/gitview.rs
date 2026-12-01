@@ -88,6 +88,11 @@ pub struct GitView {
     /// After an action: find the file again when the list comes back, in
     /// whichever part it is now.
     follow: bool,
+    /// Versions running side by side (Query::AppVersions, server/versions.rs)
+    /// and when they were last asked. An error (a desktop, a server without
+    /// its own domain) hides the section.
+    runs: Slot<crate::api::AppVersions>,
+    runs_at: f64,
 }
 
 const LOG_ROW: f32 = 46.0;
@@ -186,6 +191,97 @@ impl GitView {
         backend.query(q, ctx, move |r: Result<Vec<GitFile>, String>| {
             *slot.lock().unwrap() = Some(r);
         });
+    }
+
+    /// Versions running side by side, asked again every 2 s while one is
+    /// starting or draining, else every 30 s.
+    fn ask_runs(&mut self, backend: &Backend, ctx: &egui::Context, act: Option<(String, &str)>) {
+        let now = ctx.input(|i| i.time);
+        let busy = matches!(&*self.runs.lock().unwrap(), Some(Ok(r)) if r.said.ends_with('…') || r.running.iter().any(|v| v.state == "starting" || v.state == "draining"));
+        if act.is_none() && self.runs_at > 0.0 && now - self.runs_at < if busy { 2.0 } else { 30.0 } {
+            if busy {
+                ctx.request_repaint_after(std::time::Duration::from_secs(2));
+            }
+            return;
+        }
+        self.runs_at = now;
+        let slot = self.runs.clone();
+        let host = self.host.clone();
+        let q = match act {
+            Some((ver, verb)) => Query::AppVersionAct { host, ver, verb: verb.to_owned() },
+            None => Query::AppVersions { host },
+        };
+        backend.query(q, ctx, move |r: Result<crate::api::AppVersions, String>| {
+            let mut s = slot.lock().unwrap();
+            // A refused action is said in place; the list stays.
+            match (r, s.take()) {
+                (Err(e), Some(Ok(mut was))) => {
+                    was.said = e;
+                    *s = Some(Ok(was));
+                }
+                (r, _) => *s = Some(r),
+            }
+        });
+    }
+
+    /// Under the picked version: whether it runs beside the working copy, at
+    /// which name, and Run / Promote / Stop. States are words, never colour
+    /// alone. Shown only where versions run (a server routing its domain).
+    fn runs_section(&mut self, ui: &mut egui::Ui, sha: &str, backend: &Backend, ctx: &egui::Context) {
+        self.ask_runs(backend, ctx, None);
+        let Some(Ok(r)) = self.runs.lock().unwrap().clone() else { return };
+        let ver: String = sha.chars().take(7).collect();
+        let link = |ui: &mut egui::Ui, word: &str, tip: &str| ui.add(egui::Label::new(RichText::new(word).size(12.5).color(theme::primary()).strong()).sense(Sense::click())).on_hover_text(tip.to_owned()).clicked();
+        let mut ask: Option<(String, &str)> = None;
+        ui.horizontal_wrapped(|ui| {
+            let serving = if r.serving == "dev" { "the working copy".to_owned() } else { format!("version {}", r.serving) };
+            ui.label(RichText::new(format!("{} serves {serving}.", r.host)).size(12.0).color(theme::text()));
+            if r.serving != "dev" && link(ui, "Serve the working copy", &format!("{} serves the working copy again, with no gap; version {} drains", r.host, r.serving)) {
+                ask = Some(("dev".into(), "promote"));
+            }
+        });
+        ui.horizontal_wrapped(|ui| match r.running.iter().find(|v| v.ver == ver) {
+            Some(v) => {
+                let state = match v.state.as_str() {
+                    "up" if v.promoted => format!("Serving {} and at", r.host),
+                    "up" => "Running at".to_owned(),
+                    "starting" => "Starting (building) at".to_owned(),
+                    "draining" => format!("Draining, stops in {} s, at", v.drain_left),
+                    _ => "Failed:".to_owned(),
+                };
+                ui.label(RichText::new(state).size(12.0).strong().color(theme::text_strong()));
+                if v.state == "failed" {
+                    ui.label(RichText::new(&v.note).size(12.0).color(theme::text()));
+                    if link(ui, "Run again", "lay this version out, build and start it again") {
+                        ask = Some((v.sha.clone(), "run"));
+                    }
+                    return;
+                }
+                ui.hyperlink_to(RichText::new(&v.name).size(12.0), format!("https://{}/", v.name));
+                if v.state != "starting" && !v.promoted && link(ui, "Promote", &format!("{} serves this version once it answers; the one serving now drains for a minute", r.host)) {
+                    ask = Some((v.sha.clone(), "promote"));
+                }
+                if !v.promoted && link(ui, "Stop", "stop this version and drop its name") {
+                    ask = Some((v.sha.clone(), "stop"));
+                }
+            }
+            None => {
+                let n = r.running.iter().filter(|v| v.state != "failed").count();
+                ui.label(RichText::new(format!("Not running ({n} of {} versions run).", r.max)).size(12.0).color(theme::text()));
+                if link(ui, "Run beside", &format!("build and start this version at its own name, {}'s working copy untouched", r.host)) {
+                    ask = Some((sha.to_owned(), "run"));
+                }
+                if link(ui, "Promote", &format!("start this version, and once it answers {} serves it; the one serving now drains", r.host)) {
+                    ask = Some((sha.to_owned(), "promote"));
+                }
+            }
+        });
+        if !r.said.is_empty() {
+            ui.label(RichText::new(&r.said).size(12.0).color(theme::text()));
+        }
+        if ask.is_some() {
+            self.ask_runs(backend, ctx, ask);
+        }
     }
 
     fn pick_file(&mut self, f: GitFile, backend: &Backend, ctx: &egui::Context) {
@@ -371,6 +467,7 @@ impl GitView {
                             ui.ctx().copy_text(v.sha.clone());
                         }
                     });
+                    self.runs_section(ui, &v.sha, backend, ctx);
                     if self.confirm.as_deref() == Some(sha.as_str()) {
                         ui.label(RichText::new("Restore puts this version back. What is there now is saved as a version first.").size(12.0).color(theme::warn()));
                     }

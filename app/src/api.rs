@@ -352,6 +352,14 @@ pub enum Query {
     /// Put a saved version back: what is there now is saved as a version
     /// first, then the project's files become that version's, as a new one.
     VersionRestore { host: String, sha: String },
+    /// The project's versions running side by side, each at its own name
+    /// `<label>--<ver>.<domain>`, and which one `<label>.<domain>` serves
+    /// (cove multiuser, server/versions.rs). Answers AppVersions.
+    AppVersions { host: String },
+    /// verb "run" | "promote" | "stop" | "pin" | "unpin" on version `ver` (a
+    /// commit's sha; "dev", the working copy, for promote). run and promote
+    /// go on in the background; the AppVersions that comes back says so.
+    AppVersionAct { host: String, ver: String, verb: String },
     /// The project's container image, made, published to ECR and kept by
     /// ndexr (`ndexr image`, docs/container-images.md): `verb` "status" what
     /// is published and what it needs to run (ImageStatus); "build" a new
@@ -989,6 +997,14 @@ pub struct StarterPolicy {
     /// The usernames the limit does not apply to; sent to admins only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unrestricted_users: Option<Vec<String>>,
+    /// Where the asker's new projects go: `<username>.ndexr.io` for someone
+    /// who is not an admin on ndexr's platform, None elsewhere (operator,
+    /// 2026-12-01: "it should be under their username's subdomain whenever
+    /// creating a new project" - a person's fire-indicators.ndexr.io answered
+    /// 404). The name picker offers it first; the server refuses a name
+    /// under neither it nor one of the person's own domains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
 }
 
 impl StarterPolicy {
@@ -1640,6 +1656,39 @@ pub struct Version {
     pub when: i64,
     pub author: String,
     pub message: String,
+}
+
+/// A project's versions running side by side (Query::AppVersions).
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppVersions {
+    pub host: String,
+    /// What `host` serves: "dev" (the working copy) or a version's short sha.
+    pub serving: String,
+    /// The working copy's own name while a version is promoted, else empty.
+    pub dev_name: String,
+    /// The most versions that may run at once, the working copy not counted.
+    pub max: usize,
+    pub running: Vec<RunningVersion>,
+    /// What the last run or promote said (it goes on in the background).
+    pub said: String,
+}
+
+/// One version running (or starting, draining, failed).
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningVersion {
+    /// The commit's first 7 hex characters.
+    pub ver: String,
+    pub sha: String,
+    /// Where it answers: `<label>--<ver>.<domain>`.
+    pub name: String,
+    pub port: u16,
+    /// starting | up | draining | failed
+    pub state: String,
+    pub promoted: bool,
+    pub pinned: bool,
+    /// Seconds until a draining version stops.
+    pub drain_left: i64,
+    pub note: String,
 }
 
 /// A project's container image as ndexr reports it (`ndexr image status`,

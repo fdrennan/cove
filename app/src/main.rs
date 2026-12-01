@@ -119,6 +119,10 @@ fn main() -> eframe::Result<()> {
         Some("serve") => std::process::exit(server::main(&args[2..])),
         #[cfg(unix)]
         Some("multiuser") => std::process::exit(server::multiuser::main(&args[2..])),
+        // `cove versions <host> ...`: versions side by side on a server
+        // routing its domain (server/versions.rs), from a terminal, as root.
+        #[cfg(unix)]
+        Some("versions") => std::process::exit(server::versions::cli(&args[2..])),
         // Compiled starters, built once for everyone (host.rs seeds).
         #[cfg(unix)]
         Some("seed") => std::process::exit(host::seed_cli(&args[2..])),

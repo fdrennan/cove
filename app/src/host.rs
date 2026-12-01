@@ -110,6 +110,9 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::AppJob { host } => serde_json::to_value(crate::host::apps::job(host)),
         Query::Versions { host } => serde_json::to_value(versions_at(Path::new(&app_dir(host)?))?),
         Query::VersionRestore { host, sha } => serde_json::to_value(version_restore_at(Path::new(&app_dir(host)?), sha, &session_owner())?),
+        // Versions side by side need names of their own: a server routing
+        // its domain (server/versions.rs), not one person's.
+        Query::AppVersions { .. } | Query::AppVersionAct { .. } => return Err("versions side by side are run by cove multiuser on a server with its own domain".into()),
         Query::Image { host, verb } => serde_json::to_value(image_at(&session_owner(), Path::new(&app_dir(host)?), host, verb)?),
         #[cfg(unix)]
         Query::Record { host, capture } => serde_json::to_value(crate::host::record::view(Path::new(&app_dir(host)?), *capture)),
@@ -3039,7 +3042,7 @@ fn free_app_port() -> Result<u16, String> {
 }
 
 /// free_app_port, passing over `also` (ports just given to the same project).
-fn free_app_port_except(also: &[u16]) -> Result<u16, String> {
+pub(crate) fn free_app_port_except(also: &[u16]) -> Result<u16, String> {
     let mut taken = taken_ports();
     taken.extend(also);
     // What `cove multiuser` (root) saw: a person's session cannot enter

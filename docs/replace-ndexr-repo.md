@@ -32,7 +32,7 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
 | Access gates | nginx `auth_request` → ndexr-auth `/__check`, `/__admin_check`, `/__owner_check`, site passwords | ndexr-auth container, Postgres, `.env` | multiuser PAM or proxy (`X-Remote-User` + `X-Cove-Key`); `APP_PUBLIC` | Cove decides per route: public / signed-in / owner / password |
 | Identity | ndexr-auth (Google, email code, `ndx_token` HMAC), tables `admin_users`, `ndexr_users`, `api_keys`, `site_passwords` | Postgres, Google OAuth file, secret | PAM or proxy; client of ndexr-auth; in-memory cookie store | Cove sign-in with PAM plus OIDC client; sessions persisted in SQLite |
 | App processes | 5 R replicas (ip_hash 9000-9004), tenant pool, 65 port apps under 5 system units, 7 user units, 1 front unit and bare `up.sh` | podman-compose, image, repo, Postgres | `.cove/{build,up,down}.sh`, `free_app_port` 8830-8999, no supervisor | Cove supervises every project app (restart on crash and boot) |
-| Versions side by side | None: one live tree, hot reload | — | Git versions with restore; one port per project | `<label>--<ver>.<domain>` per running version (up to 3), `<label>--dev` for the working copy, promote = health then one SQLite write then a 60 s drain, no 502 (#924) — **step 3, built, waits on step 2** |
+| Versions side by side | None: one live tree, hot reload | — | Git versions with restore; one port per project | `<label>--<ver>.<domain>` per running version (up to 3), `<label>--dev` for the working copy, promote = health then one SQLite write then a 60 s drain, no 502 (#924) — **step 3, landed 2026-12-01** |
 | Scheduler | `ndexr loop` + `platform-loop` `loop_tasks` (23 enabled) | Postgres, R | — | CLI loop with tasks in SQLite |
 | Shiny `module.r` sites | The R router itself | R, repo | `APP_KIND=module` = "the platform serves it" | Each site becomes a port app (`shiny::runApp` on its own port, R from the stack) |
 | Cells | rootless podman per account, cell-agent wake on 502 | root, podman, Postgres | multiuser per-user sessions | Later; not needed for (a)+(b) |
@@ -77,8 +77,7 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
    - front: `ndexr-io-front` (ndexr.io).
    `daw-media` runs from /home/ubuntu, not a project folder: not an app the
    routes know, so it stays a unit.
-3. **Versions side by side** (built 2026-12-01 in `app/src/server/versions.rs`;
-   lands once step 2's supervisor is live). The wildcard covers one label, so
+3. **Versions side by side** (landed 2026-12-01, `app/src/server/versions.rs`). The wildcard covers one label, so
    version `<ver>` (a commit's first 7 hex) of `<label>.<domain>` answers at
    `<label>--<ver>.<domain>`, and the working copy at `<label>--dev.<domain>`
    once anything is promoted; until then nothing changes. A version is the
@@ -89,8 +88,10 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
    SQLite write (a `manual` row, which replaces the scan's), then the old one
    drains 60 s and is stopped; promoting `dev` hands the name back to the
    scan. A version that does not answer is stopped and the name never moves.
-   Table `versions` in routes.db; each running version is an `apps` row so
-   the supervisor restarts it. At most `COVE_MAX_VERSIONS` (3) per project;
+   Table `versions` in routes.db; each running version is an `apps` row
+   (desired up) so the supervisor restarts it, set to desired down before a
+   Stop or a drain's end so it is never started again. Version names carry
+   the project's access level. At most `COVE_MAX_VERSIONS` (3) per project;
    `COVE_VERSION_DRAIN` (60 s). API `Query::AppVersions` / `AppVersionAct`,
    `cove versions <host> …` as root, and Run / Promote / Stop in the Git
    window. Measured on a throwaway multiuser: 352 requests every 100 ms

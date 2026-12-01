@@ -1440,6 +1440,13 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 _ => unreachable!(),
             };
             let p = crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner));
+            if let Query::CreateDomain { host, .. } = &q {
+                let own: Vec<String> = person_domains(owner, &account).into_iter().map(|(h, _)| h).collect();
+                if let Some(why) = crate::server::starters::misplaced(&p, host, &own) {
+                    audit(ctx, owner, "name-refused", host);
+                    return Some(Err(why));
+                }
+            }
             match crate::server::starters::refusal(&p, want) {
                 Some(why) => {
                     audit(ctx, owner, "starter-refused", want);
@@ -1447,6 +1454,19 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 }
                 None => return None,
             }
+        }
+        // Versions side by side (versions.rs): root writes the routes and
+        // starts each version as the project's owner.
+        Query::AppVersions { host } | Query::AppVersionAct { host, .. } => {
+            let (ver, verb) = match &q {
+                Query::AppVersionAct { ver, verb, .. } => (ver.as_str(), verb.as_str()),
+                _ => ("", ""),
+            };
+            let r = crate::server::versions::answer(owner, is_admin(ctx, owner), host, ver, verb);
+            if !verb.is_empty() {
+                audit(ctx, owner, "version", &format!("{host} {verb} {ver} {}", if r.is_ok() { "done" } else { "refused" }));
+            }
+            r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
         _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => crate::host::agent_run_as(owner, domain, prompt, model, cwd.as_deref(), mode.as_deref()).map(|run| {
@@ -3625,7 +3645,13 @@ pub fn main(args: &[String]) -> i32 {
             routable_projects(&rctx, &list.1)
         };
         match crate::server::routes::start(&path, &domain, scan) {
-            Ok(()) => println!("multiuser: projects at their own names under {domain} ({})", path.display()),
+            Ok(()) => {
+                println!("multiuser: projects at their own names under {domain} ({})", path.display());
+                // Versions side by side, on the same table (versions.rs).
+                if let Err(e) = crate::server::versions::keep() {
+                    eprintln!("multiuser: no versions side by side - {e}");
+                }
+            }
             Err(e) => eprintln!("multiuser: no project routing - {e}"),
         }
     }

@@ -42,6 +42,7 @@ pub(crate) mod mcp;
 pub(crate) mod multiuser;
 pub(crate) mod routes;
 pub(crate) mod supervisor;
+pub(crate) mod versions;
 pub(crate) mod localserve;
 pub(crate) mod starters;
 

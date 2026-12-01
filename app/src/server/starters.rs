@@ -70,7 +70,23 @@ pub fn policy(user: &str, admin: bool) -> StarterPolicy {
         allowed: k.allowed,
         admin,
         server: true,
+        under: (!admin && crate::server::has_platform() && valid_user(user)).then(|| format!("{user}.ndexr.io")),
     }
+}
+
+/// Why `host` is refused as a new project's name; None = allowed. With
+/// `p.under` set, a name goes under it or under one of the person's `own`
+/// domains: a name straight under ndexr.io was taken from the platform's
+/// namespace, then never published (fire-indicators, 2026-12-01).
+pub fn misplaced(p: &StarterPolicy, host: &str, own: &[String]) -> Option<String> {
+    let under = p.under.as_deref()?;
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let below = |d: &str| host.len() > d.len() + 1 && host.ends_with(d) && host.as_bytes()[host.len() - d.len() - 1] == b'.';
+    if below(under) || own.iter().any(|d| below(d)) {
+        return None;
+    }
+    let name = host.split('.').next().unwrap_or("");
+    Some(format!("new projects go under your own domain - {name}.{under}"))
 }
 
 /// Every starter a person can pick (the explorer's rows), so a saved list names
@@ -176,6 +192,18 @@ mod tests {
         assert!(!p.allows(starters::SHINY_CHAOS));
         assert!(refusal(&p, resolved("", false)).is_some(), "an old client's empty starter is Shiny, refused");
         assert!(refusal(&policy("drennanfreddy", true), starters::SHINY_CHAOS).is_none(), "admins start anything");
+
+        // Where new projects go.
+        let emma = StarterPolicy { under: Some("emmaarcheyea.ndexr.io".into()), ..Default::default() };
+        let own = ["emma.ndexr.io".to_owned()];
+        assert_eq!(misplaced(&emma, "fire-indicators.emmaarcheyea.ndexr.io", &own), None);
+        assert_eq!(misplaced(&emma, "x.lenses.emmaarcheyea.ndexr.io", &own), None);
+        assert_eq!(misplaced(&emma, "x.emma.ndexr.io", &own), None, "under a domain of their own");
+        assert_eq!(misplaced(&emma, "fire-indicators.ndexr.io", &own).as_deref(), Some("new projects go under your own domain - fire-indicators.emmaarcheyea.ndexr.io"));
+        assert!(misplaced(&emma, "emmaarcheyea.ndexr.io", &own).is_some(), "the domain itself is not below it");
+        assert!(misplaced(&emma, "xemmaarcheyea.ndexr.io", &own).is_some(), "a label boundary, not a suffix");
+        assert!(misplaced(&emma, "x.koodle.io", &own).is_some());
+        assert_eq!(misplaced(&StarterPolicy { admin: true, ..Default::default() }, "x.ndexr.io", &[]), None, "admins name anything");
 
         // The per-user exemption.
         assert!(set(Some(&react), Some(&["Not A User".to_owned()])).is_err(), "names are checked as usernames");

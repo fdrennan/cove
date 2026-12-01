@@ -11005,6 +11005,11 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
         .find_map(|d| d.path.strip_prefix("/home/")?.split('/').next().map(str::to_owned))
         .filter(|u| u != "ubuntu" && label_ok(u))
         .map(|u| format!("{u}.ndexr.io"));
+    // A person (not the platform's listing): every new name goes under a site
+    // of theirs - a full name of ndexr's own typed ("fire.ndexr.io") is
+    // offered as fire.<them>.ndexr.io, as the server requires (multiuser.rs
+    // name_refusal; 2026-12-01, emmaarcheyea's fireindicators.ndexr.io).
+    let person = own.is_some();
     if let Some(o) = &own {
         parents.retain(|p| p != o);
         parents.insert(0, o.clone());
@@ -11046,7 +11051,8 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
         let rest = labels[k..].join(".");
         under.iter().any(|p| p.starts_with(&rest) && *p != rest)
     });
-    if is_host(&t) && t.contains('.') && !starts_one {
+    let under_one = |h: &str| under.iter().any(|p| p != "ndexr.io" && h.ends_with(&format!(".{p}")));
+    if is_host(&t) && t.contains('.') && !starts_one && (!person || under_one(&t)) {
         add(t.clone());
     }
     for k in 1..labels.len() {
@@ -11058,10 +11064,14 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
             add(format!("{head}.{p}"));
         }
     }
-    // One word: under each top domain.
-    if labels.len() == 1 {
+    // One word: under each top domain. So too a person's name that fits under
+    // none of theirs: its first word, under each.
+    if labels.len() == 1 || (person && out.is_empty()) {
         for p in &parents {
-            add(format!("{}.{p}", labels[0]));
+            let h = format!("{}.{p}", labels[0]);
+            if !have(&h) && !out.contains(&h) {
+                out.push(h);
+            }
         }
     }
     out.truncate(6);
@@ -11594,7 +11604,10 @@ mod tests {
         assert_eq!(new_domain_offers("studio.jam", &v), vec!["studio.jamie.ndexr.io"]);
         // what exists is not offered again; a full new name is offered as typed
         assert_eq!(new_domain_offers("suno", &v), vec!["suno.chocolate.ndexr.io"]);
-        assert_eq!(new_domain_offers("x.koodle.io", &v)[0], "x.koodle.io");
+        // a full name not under one of theirs: its first word, under theirs
+        assert_eq!(new_domain_offers("fire-indicators.ndexr.io", &v), vec!["fire-indicators.jamie.ndexr.io", "fire-indicators.chocolate.ndexr.io"]);
+        assert_eq!(new_domain_offers("x.koodle.io", &v)[0], "x.jamie.ndexr.io");
+        assert_eq!(new_domain_offers("x.suno.jamie.ndexr.io", &v), vec!["x.suno.jamie.ndexr.io"]);
         assert!(new_domain_offers("bad name", &v).is_empty());
         // Under a site that is not a top one: its start, after the new name.
         let bio = vec![d("jamie.ndexr.io"), d("biomarker.ndexr.io"), d("box.biomarker.ndexr.io")];
