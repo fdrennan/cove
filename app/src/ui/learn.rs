@@ -22,8 +22,7 @@ use eframe::egui;
 
 /// Each anchor id Learn may watch (BRIDGE.md "Anchor ids"; renaming one breaks
 /// Learn's lessons), and the mark it is drawn as. `ready` lists exactly these.
-/// Not marked: `status.new` (no such control in the status bar).
-const ANCHORS: [(&str, &str); 40] = [
+const ANCHORS: [(&str, &str); 41] = [
     ("mode.workspace", "mode:Ide"),
     ("mode.sites", "mode:Connect"),
     ("mode.builds", "mode:Builds"),
@@ -56,6 +55,7 @@ const ANCHORS: [(&str, &str); 40] = [
     ("status.thread", "status.thread"),
     ("status.versions", "status.versions"),
     ("status.help", "help-button"),
+    ("status.new", "status.new"),
     ("help.show_me_how", "help.show_me_how"),
     ("versions.restore", "versions.restore"),
     ("settings.visibility.publish", "settings.visibility.publish"),

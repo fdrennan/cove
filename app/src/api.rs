@@ -340,6 +340,10 @@ pub enum Query {
     AppStatus { host: String },
     /// That project's Build / Up / Down job as far as it got.
     AppJob { host: String },
+    /// What `cove multiuser`'s supervisor (server/supervisor.rs) holds for the
+    /// project: wanted up or down, its state and its last failed start. None
+    /// when it is not supervised; an error anywhere else.
+    AppSupervision { host: String },
     /// A project's saved versions, newest first (Versions): what the autosave
     /// service and Save committed, mirrored to the private S3 git archive.
     Versions { host: String },
@@ -1792,6 +1796,20 @@ pub struct GitFile {
     /// Of the changes not saved yet (Query::GitStatus): "staged",
     /// "unstaged" or "untracked"; "" for a version's files.
     pub area: String,
+}
+
+/// A project's row in `cove multiuser`'s supervisor (server/supervisor.rs):
+/// desired "up" | "down"; state "up" | "starting" | "down" | "held" |
+/// "failing" | "unknown"; starts this window; times ISO 8601 UTC.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSupervision {
+    pub desired: String,
+    pub state: String,
+    pub restarts: i64,
+    pub last_start: Option<String>,
+    pub last_ok: Option<String>,
+    pub last_error: Option<String>,
 }
 
 /// A project by the app contract (apps.rs): its app.env's language, kind

@@ -101,6 +101,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::InboxAct { act } => Ok(crate::host::messages::act(&session_owner(), act)?),
         Query::ProjectNames { names } => serde_json::to_value(crate::host::messages::project_names(&session_owner(), names)?),
         Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. } => return Err("apps are routed from cove.ndexr.io, where they are served".into()),
+        Query::AppSupervision { .. } => return Err("apps are kept up by `cove multiuser`, not by this server".into()),
         // Build / Up / Down (apps.rs): the project's own scripts, run here as
         // the person - in a cove.ndexr.io session and on a desktop alike.
         Query::AppStatus { host } => serde_json::to_value(crate::host::apps::status(Path::new(&app_dir(host)?))),
@@ -3072,6 +3073,14 @@ pub fn taken_ports() -> std::collections::HashSet<u16> {
         envs.extend(both(top.path()));
         for sub in std::fs::read_dir(top.path()).into_iter().flatten().flatten() {
             envs.extend(both(sub.path()));
+        }
+    }
+    // Cove's Shiny hosts, one per domain per owner (multiuser.rs
+    // domain_hosts): <state>/hosts/<owner>/<domain>/. Their ports are not in
+    // any project, so a new app took the one a host held.
+    for owner in std::fs::read_dir(ports_file().with_file_name("hosts")).into_iter().flatten().flatten() {
+        for host in std::fs::read_dir(owner.path()).into_iter().flatten().flatten() {
+            envs.extend(both(host.path()));
         }
     }
     for f in envs {

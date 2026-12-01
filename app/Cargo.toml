@@ -47,6 +47,13 @@ rusqlite = { version = "0.37", features = ["bundled", "hooks", "column_decltype"
 libc = "0.2"
 # The MCP connector's PKCE check (server/mcp.rs): SHA-256, already in the tree.
 sha2 = "0.10"
+# Sign-in and access gates (server/auth/): ring verifies an OIDC provider's
+# ID token (RS256, ES256) and signs the page-password cookie (HMAC); ureq
+# talks to the provider. Both already in the tree through rustls / ehttp.
+ring = "0.17"
+ureq = "3"
+# A page password stored as an argon2id hash (server/auth/store.rs).
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 
 # The browser build: WebGL through glow, persistence in localStorage.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

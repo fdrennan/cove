@@ -125,6 +125,11 @@ pub struct Conf {
     /// What one account may use, across all its sessions and what they start
     /// (limits.rs): person-memory, person-cpus, person-tasks.
     pub person: crate::host::limits::Limits,
+    /// Keep every routed app up (supervisor.rs); `supervise = false` stops it.
+    pub supervise: bool,
+    /// Sign-in through an OpenID Connect provider beside PAM (`oidc-*`,
+    /// auth/oidc.rs); None when not configured.
+    pub oidc: Option<crate::server::auth::oidc::Config>,
 }
 
 impl Default for Conf {
@@ -144,6 +149,8 @@ impl Default for Conf {
             max_total: 200,
             audit_log: PathBuf::from("/var/log/cove/audit.log"),
             person: crate::host::limits::Limits::NONE,
+            supervise: true,
+            oidc: None,
         }
     }
 }
@@ -157,6 +164,7 @@ fn list(v: &str) -> Vec<String> {
 pub fn parse_conf(text: &str) -> Result<Conf, String> {
     let mut c = Conf::default();
     let (mut auth, mut header, mut key_file) = ("pam".to_owned(), "X-Remote-User".to_owned(), String::new());
+    let mut oidc: Vec<(String, String)> = Vec::new();
     for (n, l) in text.lines().enumerate() {
         let l = l.split('#').next().unwrap_or("").trim();
         if l.is_empty() {
@@ -173,6 +181,7 @@ pub fn parse_conf(text: &str) -> Result<Conf, String> {
             "allow-groups" => c.allow_groups = list(v),
             "admin-groups" => c.admin_groups = list(v),
             "admin-users" => c.admin_users = list(v),
+            k if k.starts_with("oidc-") => oidc.push((k.to_owned(), v.to_owned())),
             "run-as" => {
                 for pair in list(v) {
                     let (a, b) = pair.split_once(':').ok_or_else(|| at("run-as is person:account, ..."))?;
@@ -190,6 +199,13 @@ pub fn parse_conf(text: &str) -> Result<Conf, String> {
             "person-memory" => c.person.memory = crate::host::limits::parse_size(v).ok_or_else(|| at("person-memory is a size: 6G, 512M"))?,
             "person-cpus" => c.person.cpus = num(v)? as u32,
             "person-tasks" => c.person.tasks = num(v)? as u32,
+            "supervise" => {
+                c.supervise = match v {
+                    "true" | "yes" | "on" | "1" => true,
+                    "false" | "no" | "off" | "0" => false,
+                    _ => return Err(at("supervise is true or false")),
+                }
+            }
             "rstudio-launcher" | "positron-launcher" => {
                 // Run as every person, so only root may be able to change it.
                 let meta = std::fs::metadata(v).map_err(|e| at(&format!("{k} {v}: {e}")))?;
@@ -230,6 +246,10 @@ pub fn parse_conf(text: &str) -> Result<Conf, String> {
         }
         other => return Err(format!("auth = {other}: pam or proxy")),
     };
+    if !oidc.is_empty() && c.auth != Auth::Pam {
+        return Err("oidc-* settings sign people in here, so they need auth = pam (behind a proxy, the proxy signs them in)".into());
+    }
+    c.oidc = crate::server::auth::oidc::Config::from_keys(&oidc, std::env::var("COVE_NAME").ok().as_deref().map(str::trim), valid_user)?;
     Ok(c)
 }
 
@@ -683,17 +703,11 @@ impl Proc {
     }
 }
 
-struct Signin {
-    user: String,
-    expires: Instant,
-}
-
 struct Ctx {
     conf: Conf,
     web: PathBuf,
     exe: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
-    cookies: Mutex<HashMap<String, Signin>>,
     /// Failed sign-ins per name: (count, first in this window).
     failures: Mutex<HashMap<String, (u32, Instant)>>,
     /// The stack's modules for the New session form, asked once a while.
@@ -1277,7 +1291,13 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
     // opened its answer is here (after a restart the cache is empty).
     crate::host::account_warm_if_cold(owner);
     let platform_session = platform_uid() == Some(account.uid);
+    // Up and Down say what the person wants kept (supervisor.rs); the session
+    // still runs the verb.
+    if let Query::AppAction { host, verb } = &q {
+        crate::server::supervisor::pressed(owner, host, verb);
+    }
     let answer: Result<serde_json::Value, String> = match &q {
+        Query::AppSupervision { host } => serde_json::to_value(crate::server::supervisor::state_for(owner, host)).map_err(|e| e.to_string()),
         Query::ClaudeStatus | Query::ClaudeConnect { .. } | Query::ClaudeForget => {
             let (op, token) = match &q {
                 Query::ClaudeConnect { token } => ("connect", token.as_str()),
@@ -1575,6 +1595,30 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 let r = app_access_set(&h, lvl);
                 audit(ctx, owner, "app-access", &format!("{h} {lvl} {}", if r.is_ok() { "set" } else { "refused" }));
                 r.and_then(|said| app_access_read(&h).map(|mut v| { v.said = said; v })).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+            }
+        }
+        // A project this server routes itself (routes.rs) keeps its page
+        // password here, in auth.db (auth/password.rs), not in the
+        // platform's site_passwords: its owner, someone it is shared with
+        // to manage, or an admin sets it.
+        Query::SitePassword { host, password } if crate::server::routes::find(host).is_some() => {
+            let h = crate::server::routes::norm(host);
+            let route_owner = crate::server::routes::find(&h).map(|r| r.owner).unwrap_or_default();
+            let manages = crate::host::shares::role_of(Path::new(&account.home), &h).as_deref() == Some("manage");
+            if route_owner != owner && !manages && !is_admin(ctx, owner) {
+                Err(format!("{h} is not one of your projects"))
+            } else {
+                let r = crate::server::auth::store::live()
+                    .ok_or_else(|| "page passwords are unavailable on this server".to_owned())
+                    .and_then(|st| st.set_password(&h, password, owner, crate::server::auth::now()));
+                audit(ctx, owner, "site-password", &format!("{h} {} {}", if password.is_empty() { "cleared" } else { "set" }, if r.is_ok() { "ok" } else { "refused" }));
+                r.map(|()| {
+                    serde_json::Value::from(if password.is_empty() {
+                        format!("{h} has no page password now")
+                    } else {
+                        format!("{h} has a page password now; it asks for it while its .cove/app.env says APP_ACCESS=password")
+                    })
+                })
             }
         }
         Query::SitePassword { host, password } => {
@@ -1982,7 +2026,9 @@ fn reaper(ctx: Arc<Ctx>) {
         for id in idle {
             stop(&ctx, &id, "server", &format!("idle over {} min, or ended", ctx.conf.idle.as_secs() / 60));
         }
-        ctx.cookies.lock().unwrap().retain(|_, c| c.expires > Instant::now());
+        if let Some(st) = crate::server::auth::store::live() {
+            st.purge(crate::server::auth::now());
+        }
         publish_taken_ports();
     });
 }
@@ -2142,11 +2188,9 @@ fn caller(ctx: &Ctx, req: &Request) -> Option<String> {
             let u = get_header(req, header)?.trim().to_lowercase();
             valid_user(&u).then_some(u)
         }
-        Auth::Pam => {
-            let sid = cookie(req)?;
-            let c = ctx.cookies.lock().unwrap();
-            c.get(&sid).filter(|s| s.expires > Instant::now()).map(|s| s.user.clone())
-        }
+        // auth.db (auth/store.rs): a password or a provider's sign-in,
+        // kept across restarts of this server.
+        Auth::Pam => crate::server::auth::store::live()?.lookup(&cookie(req)?, crate::server::auth::now()).map(|s| s.account),
     }
 }
 
@@ -2167,11 +2211,15 @@ fn login_page(msg: &str) -> Resp {
 /// The sign-in form, coming back to `next` afterwards (a project at its own
 /// name sent the person here, route_project).
 fn login_page_to(msg: &str, next: &str) -> Resp {
-    let next = if next.is_empty() { String::new() } else { format!("<input type=hidden name=next value=\"{}\">", esc(next)) };
     let err = if msg.is_empty() { String::new() } else { format!("<p class=err>{}</p>", esc(msg)) };
+    // A provider's sign-in, when one is configured (auth/oidc.rs).
+    let provider = crate::server::auth::oidc::live()
+        .map(|o| format!("<p><a class=btn href=\"/__cove/oidc/start?next={}\">Sign in with {}</a></p><p class=mute>or with your account on this machine:</p>", crate::server::auth::oidc::enc(next), esc(&o.label())))
+        .unwrap_or_default();
+    let next = if next.is_empty() { String::new() } else { format!("<input type=hidden name=next value=\"{}\">", esc(next)) };
     html(
         if msg.is_empty() { 200 } else { 401 },
-        page("sign in", format!("<form class=box method=post action=/login><b>Cove</b><p class=mute>Sign in with your account on this machine.</p>{err}{next}<label>Username<input name=user autocomplete=username autofocus required></label><label>Password<input name=pass type=password autocomplete=current-password required></label><button>Sign in</button></form>")),
+        page("sign in", format!("<form class=box method=post action=/login><b>Cove</b><p class=mute>Sign in with your account on this machine.</p>{err}{provider}{next}<label>Username<input name=user autocomplete=username autofocus required></label><label>Password<input name=pass type=password autocomplete=current-password required></label><button>Sign in</button></form>")),
     )
 }
 
@@ -2199,14 +2247,14 @@ fn sign_in(ctx: &Ctx, req: &mut Request) -> Resp {
     match ok {
         Ok(()) => {
             ctx.failures.lock().unwrap().remove(&user);
-            let sid = random_hex(32);
-            ctx.cookies.lock().unwrap().insert(sid.clone(), Signin { user: user.clone(), expires: Instant::now() + Duration::from_secs(12 * 3600) });
+            let Some(sid) = crate::server::auth::store::live().and_then(|st| st.create(&user, "", "pam", crate::server::auth::now()).ok()) else {
+                return login_page("Sign-in is unavailable on this server (its session store will not open).");
+            };
             audit(ctx, &user, "sign-in", if is_admin(ctx, &user) { "admin" } else { "" });
-            let secure = get_header(req, "X-Forwarded-Proto") == Some("https");
             // Back to the project that sent them, when it is one of this
             // server's names; else Cove.
-            let to = f.get("next").filter(|n| crate::server::routes::domain().is_some_and(|d| crate::server::back_inside(n, d))).map_or("/", String::as_str);
-            redirect(to).with_header(header("Set-Cookie", &format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{}{}", if secure { "; Secure" } else { "" }, cookie_domain())))
+            let to = f.get("next").filter(|n| return_ok(n)).map_or("/", String::as_str);
+            redirect(to).with_header(session_cookie(req, &sid, crate::server::auth::store::ABSOLUTE))
         }
         Err(e) => {
             ctx.failures.lock().unwrap().entry(user.clone()).or_insert((0, Instant::now())).0 += 1;
@@ -2797,11 +2845,154 @@ fn cove_name() -> String {
     std::env::var("COVE_NAME").map(|n| crate::server::routes::norm(&n)).unwrap_or_default()
 }
 
-/// The sign-in cookie's Domain when this server routes projects: the domain,
-/// so `<project>.<domain>` sees the sign-in made at COVE_NAME (as `cove
-/// serve`'s cookie_domain). Nothing otherwise - the cookie stays host-only.
-fn cookie_domain() -> String {
-    crate::server::routes::domain().map(|d| format!("; Domain={d}")).unwrap_or_default()
+/// Behind https, or wherever this server routes a domain (its front is
+/// Caddy with TLS): cookies then say Secure.
+fn secure(req: &Request) -> &'static str {
+    if get_header(req, "X-Forwarded-Proto") == Some("https") || crate::server::routes::domain().is_some() {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
+/// The sign-in cookie (`value` empty and `max_age` 0 ends it). SameSite=Lax,
+/// not Strict: coming back from a provider, and from this server's sign-in
+/// to the project that sent the person there, are navigations another site
+/// started, which Strict would send without the cookie. Lax still keeps it off
+/// another site's form posts. Domain as `cookie_domain`.
+fn session_cookie(req: &Request, value: &str, max_age: i64) -> Header {
+    header("Set-Cookie", &session_cookie_text(value, max_age, !secure(req).is_empty(), crate::server::routes::domain()))
+}
+
+fn session_cookie_text(value: &str, max_age: i64, secure: bool, domain: Option<&str>) -> String {
+    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}{}", if secure { "; Secure" } else { "" }, domain.map(|d| format!("; Domain={d}")).unwrap_or_default())
+}
+
+/// Where a sign-in may send the person on to (auth.rs return_to_ok): a path
+/// here, or a name under this server's domain.
+fn return_ok(next: &str) -> bool {
+    crate::server::auth::return_to_ok(next, crate::server::routes::domain().unwrap_or(""))
+}
+
+/// The provider sign-in's own cookie: the `state` this browser was given, so
+/// only it can finish the sign-in (auth/oidc.rs finish).
+const OIDC_STATE: &str = "cove_oidc";
+
+fn oidc_start(req: &Request, url: &str) -> Resp {
+    let next = query(url).get("next").cloned().filter(|n| return_ok(n)).unwrap_or_default();
+    let (Some(cfg), Some(st)) = (crate::server::auth::oidc::live(), crate::server::auth::store::live()) else {
+        return login_page_to("Sign-in is unavailable on this server.", &next);
+    };
+    match crate::server::auth::oidc::start(cfg, st, &next, crate::server::auth::now()) {
+        Ok((to, state)) => redirect(&to).with_header(header(
+            "Set-Cookie",
+            &format!("{OIDC_STATE}={state}; Path=/__cove/oidc/; HttpOnly; SameSite=Lax; Max-Age={}{}", crate::server::auth::store::PENDING, secure(req)),
+        )),
+        Err(e) => {
+            eprintln!("multiuser: oidc start: {e}");
+            login_page_to(&format!("{} did not answer - try again, or sign in with your account on this machine.", cfg.label()), &next)
+        }
+    }
+}
+
+/// Back from the provider: a session for the account the verified email
+/// maps to, if that account may sign in here at all (`may_sign_in`).
+fn oidc_callback(ctx: &Ctx, req: &Request, url: &str) -> Resp {
+    let q = query(url);
+    let (Some(cfg), Some(st)) = (crate::server::auth::oidc::live(), crate::server::auth::store::live()) else {
+        return login_page("Sign-in is unavailable on this server.");
+    };
+    let ended = header("Set-Cookie", &format!("{OIDC_STATE}=; Path=/__cove/oidc/; HttpOnly; SameSite=Lax; Max-Age=0{}", secure(req)));
+    if let Some(e) = q.get("error") {
+        audit(ctx, "-", "sign-in-refused", &format!("oidc provider: {}", e.chars().take(80).collect::<String>()));
+        return login_page(&format!("{} did not sign you in.", cfg.label())).with_header(ended);
+    }
+    let get = |k: &str| q.get(k).map_or("", String::as_str);
+    let now = crate::server::auth::now();
+    let done = crate::server::auth::oidc::finish(cfg, st, get("state"), cookie_named(req, OIDC_STATE).as_deref(), get("code"), now).and_then(|(claims, next)| {
+        let user = cfg.account_for(&claims.email, valid_user)?;
+        let a = account(&user).ok_or_else(|| format!("{} maps to {user}, which is not an account here", claims.email))?;
+        may_sign_in(&a, &ctx.conf).map_err(|e| format!("{}: {e}", claims.email))?;
+        let sid = st.create(&user, &claims.email, "oidc", now).map_err(|e| format!("session store: {e}"))?;
+        Ok((user, claims.email, sid, next))
+    });
+    match done {
+        Ok((user, email, sid, next)) => {
+            audit(ctx, &user, "sign-in", &format!("oidc {email}{}", if is_admin(ctx, &user) { " admin" } else { "" }));
+            let to = if !next.is_empty() && return_ok(&next) { next } else { "/".to_owned() };
+            redirect(&to).with_header(session_cookie(req, &sid, crate::server::auth::store::ABSOLUTE)).with_header(ended)
+        }
+        Err(e) => {
+            audit(ctx, "-", "sign-in-refused", &format!("oidc: {e}"));
+            login_page(&format!("Sign-in failed: {e}")).with_header(ended)
+        }
+    }
+}
+
+/// The client a request came from, for counting wrong page passwords: the
+/// front proxy's last X-Forwarded-For hop when the request came from this
+/// machine, else the connection's own address.
+fn client_of(req: &Request) -> String {
+    let peer = req.remote_addr().map(|a| a.ip());
+    match peer {
+        Some(ip) if ip.is_loopback() => get_header(req, "X-Forwarded-For").and_then(|x| x.rsplit(',').next()).map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).unwrap_or_else(|| ip.to_string()),
+        Some(ip) => ip.to_string(),
+        None => "-".into(),
+    }
+}
+
+/// Whether the browser holds a good page-password cookie for `host`.
+fn page_password_ok(req: &Request, host: &str) -> bool {
+    let Some(st) = crate::server::auth::store::live() else { return false };
+    let (Some((_, generation)), Ok(key)) = (st.password(host), st.cookie_key()) else { return false };
+    let now = crate::server::auth::now();
+    let name = format!("{}=", crate::server::auth::password::COOKIE);
+    req.headers()
+        .iter()
+        .filter(|h| h.field.equiv("Cookie"))
+        .flat_map(|h| h.value.as_str().split(';'))
+        .filter_map(|c| c.trim().strip_prefix(name.as_str()))
+        .any(|v| crate::server::auth::password::cookie_ok(&key, host, generation, v, now))
+}
+
+fn password_page(host: &str, status: u16, msg: &str, next: &str) -> Resp {
+    html(status, page("password", crate::server::auth::password::form(host, msg, next, esc)))
+}
+
+/// The page password's form, posted on the project's own name.
+fn page_password(ctx: &Ctx, req: &mut Request, host: &str) -> Resp {
+    use crate::server::auth::password;
+    if *req.method() != Method::Post {
+        return redirect("/");
+    }
+    if !same_origin(req) {
+        return Response::from_data(b"cross-site form refused".to_vec()).with_status_code(403);
+    }
+    let mut body = Vec::new();
+    let _ = req.as_reader().take(16 << 10).read_to_end(&mut body);
+    let f = form(&body);
+    // Back to the page asked for: a path on this name, nothing else.
+    let next = f.get("next").filter(|n| n.starts_with('/') && crate::server::auth::return_to_ok(n, "")).cloned().unwrap_or_else(|| "/".into());
+    let client = client_of(req);
+    if !password::may_try(host, &client) {
+        return password_page(host, 429, "Too many wrong passwords - wait ten minutes.", &next);
+    }
+    let Some(st) = crate::server::auth::store::live() else { return password_page(host, 503, "Unavailable on this server.", &next) };
+    let given = f.get("password").map_or("", String::as_str);
+    let Some((hash, generation)) = st.password(host) else {
+        return password_page(host, 401, "Its owner has not set a password yet.", &next);
+    };
+    if !given.is_empty() && crate::server::auth::store::verify_password(given, &hash) {
+        password::succeeded(host, &client);
+        let Ok(key) = st.cookie_key() else { return password_page(host, 503, "Unavailable on this server.", &next) };
+        let value = password::cookie_value(&key, host, generation, crate::server::auth::now());
+        // This name only: no Domain.
+        return redirect(&next).with_header(header("Set-Cookie", &format!("{}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", password::COOKIE, password::TTL, secure(req))));
+    }
+    password::failed(host, &client);
+    audit(ctx, "-", "page-password-refused", &format!("{host} from {client}"));
+    std::thread::sleep(Duration::from_millis(800));
+    password_page(host, 401, "Wrong password.", &next)
 }
 
 /// The name a request was sent to: the front proxy's X-Forwarded-Host when
@@ -2821,16 +3012,15 @@ fn cookies_for_project(req: &Request) -> String {
         .filter(|h| h.field.equiv("Cookie"))
         .flat_map(|h| h.value.as_str().split(';'))
         .map(str::trim)
-        .filter(|c| !c.is_empty() && !c.starts_with(&format!("{COOKIE}=")) && !c.starts_with(&format!("{ACT_AS}=")))
+        .filter(|c| !c.is_empty() && ![COOKIE, ACT_AS, OIDC_STATE, crate::server::auth::password::COOKIE].iter().any(|n| c.starts_with(&format!("{n}="))))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-/// Whoever is signed in may open this private project: its owner, someone
-/// it is shared with to work on (shares.rs), or an admin.
-fn may_open(ctx: &Ctx, req: &Request, r: &crate::server::routes::Route) -> bool {
-    let Some(who) = caller(ctx, req) else { return false };
-    who == r.owner || is_admin(ctx, &who) || account_for(ctx, &who).is_ok_and(|a| workable_domains(&who, &a).iter().any(|(h, _)| *h == r.host))
+/// Whether `who` owns this project: its owner, or someone it is shared with
+/// to work on (shares.rs).
+fn owns(ctx: &Ctx, who: &str, r: &crate::server::routes::Route) -> bool {
+    who == r.owner || account_for(ctx, who).is_ok_and(|a| workable_domains(who, &a).iter().any(|(h, _)| *h == r.host))
 }
 
 /// A project at its own name (routes.rs, operator 2026-12-01: Cove serves
@@ -2852,16 +3042,50 @@ fn route_project(ctx: &Ctx, req: Request, url: &str) -> Option<Request> {
         let _ = req.respond(html(404, page("not found", format!("<main><p>No project answers at {}.</p></main>", esc(&name)))));
         return None;
     };
-    if r.public || may_open(ctx, &req, &r) {
-        let cookie = cookies_for_project(&req);
-        crate::server::pass_through(req, r.port, url, &name, Some(cookie));
+    // Who may open it (auth/access.rs): asked only as far as the level needs.
+    use crate::server::auth::access::{decide, Access, Decision, Viewer};
+    let level = r.level();
+    let mut req = req;
+    if level == Access::Password && url.split('?').next() == Some("/__cove/password") {
+        let resp = page_password(ctx, &mut req, &r.host);
+        let _ = req.respond(resp);
         return None;
     }
-    let to = match &ctx.conf.auth {
-        Auth::Pam => format!("https://{}/login?next={}", cove_name(), encode(&format!("https://{name}{url}"))),
-        Auth::Proxy { .. } => sign_in_url(&req, url),
+    let who = if level == Access::Public { None } else { caller(ctx, &req) };
+    let v = Viewer {
+        signed_in: who.is_some(),
+        admin: who.as_deref().is_some_and(|w| matches!(level, Access::Owner | Access::Admin | Access::Password) && is_admin(ctx, w)),
+        owns: who.as_deref().is_some_and(|w| matches!(level, Access::Owner | Access::Password) && owns(ctx, w, &r)),
+        password_ok: level == Access::Password && page_password_ok(&req, &r.host),
     };
-    let _ = req.respond(redirect(&to));
+    let resp = match decide(level, &v) {
+        Decision::Allow => {
+            let cookie = cookies_for_project(&req);
+            crate::server::pass_through(req, r.port, url, &name, Some(cookie));
+            return None;
+        }
+        Decision::SignIn => redirect(&match &ctx.conf.auth {
+            Auth::Pam => format!("https://{}/login?next={}", cove_name(), encode(&format!("https://{name}{url}"))),
+            Auth::Proxy { .. } => sign_in_url(&req, url),
+        }),
+        // Signed in as someone it does not let in: say so, rather than send
+        // them round the sign-in again.
+        Decision::Refuse => html(
+            403,
+            page(
+                "not yours",
+                format!(
+                    "<div style=\"background:#1d2027;border:1px solid #2b2f3d;padding:28px;width:min(92vw,380px);margin:12vh auto\"><b>{}</b><p>Signed in as {}, who may not open this {}.</p><a class=btn href=\"https://{}/logout\">Sign out</a></div>",
+                    esc(&name),
+                    esc(who.as_deref().unwrap_or("")),
+                    if level == Access::Admin { "page (it is for administrators)" } else { "project (it is its owner's)" },
+                    esc(&cove_name())
+                ),
+            ),
+        ),
+        Decision::AskPassword => password_page(&r.host, 401, "", url),
+    };
+    let _ = req.respond(resp);
     None
 }
 
@@ -2871,8 +3095,13 @@ fn route_project(ctx: &Ctx, req: Request, url: &str) -> Option<Request> {
 /// own, Cove's projects folder (host.rs projects_root: ~/.cove/projects, or
 /// the folder chosen in Settings). An account someone signs in as (run-as)
 /// is owned under their name, as the storage keeper counts it.
+///
+/// Also each owner's Shiny host per domain (`domain_hosts`) and the module
+/// projects (APP_KIND=module) it serves: a module named for that domain or
+/// under it is routed through the owner's host for the longest such domain
+/// (routes.rs `via`). A module with no host of its owner's is not routed.
 fn routable_projects(ctx: &Ctx, accounts: &[Account]) -> Vec<crate::server::routes::Route> {
-    let mut out = Vec::new();
+    let mut out = domain_hosts(&crate::server::routes::db_path().with_file_name("hosts"));
     for a in accounts {
         let owner = ctx.conf.run_as.iter().find(|(_, to)| **to == a.name).map(|(from, _)| from.clone()).unwrap_or_else(|| a.name.clone());
         let home = Path::new(&a.home);
@@ -2891,11 +3120,57 @@ fn routable_projects(ctx: &Ctx, accounts: &[Account]) -> Vec<crate::server::rout
             let env = std::fs::read_to_string(crate::project::dotcove::contract_dir(&dir).join("app.env")).unwrap_or_default();
             let kv = crate::host::apps::read_env(&env);
             let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
-            if get("APP_KIND") != Some("port") {
+            let access = crate::server::auth::access::Access::of_env(|k| get(k).map(str::to_owned));
+            let public = access == crate::server::auth::access::Access::Public;
+            let route = crate::server::routes::Route { host: host.clone(), owner: owner.clone(), project_dir: dir.display().to_string(), port: 0, public, access, via: String::new() };
+            match get("APP_KIND") {
+                Some("port") => {
+                    if let Some(port) = get("APP_PORT").and_then(|p| p.parse::<u16>().ok()) {
+                        out.push(crate::server::routes::Route { port, ..route });
+                    }
+                }
+                Some("module") => {
+                    // Its APP_DOMAIN's host when it names one of the owner's,
+                    // else the host of the longest domain its name is under.
+                    let named = get("APP_DOMAIN").map(|d| crate::server::routes::host_key(d, &owner)).filter(|k| out.iter().any(|r| r.host == *k));
+                    let via = named.map(|k| (usize::MAX, k)).or_else(|| out
+                        .iter()
+                        .filter_map(|r| r.host.split_once('@').filter(|(d, o)| *o == owner && (host == *d || host.ends_with(&format!(".{d}")))).map(|(d, _)| (d.len(), r.host.clone())))
+                        .max());
+                    if let Some((_, via)) = via {
+                        out.push(crate::server::routes::Route { via, ..route });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The Shiny hosts Cove runs, one per domain per owner, at
+/// `<root>/<owner>/<domain>/` ($COVE_STATE_DIR/hosts): each a port app
+/// (.cove/app.env APP_KIND=port, APP_PORT; APP_DOMAIN names the domain, else
+/// the folder does), keyed `<domain>@<owner>` (routes.rs host_key). Only the
+/// owner reaches one by itself; its modules carry their own access.
+fn domain_hosts(root: &Path) -> Vec<crate::server::routes::Route> {
+    let mut out = Vec::new();
+    for o in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let owner = o.file_name().to_string_lossy().into_owned();
+        if !valid_user(&owner) {
+            continue;
+        }
+        for d in std::fs::read_dir(o.path()).into_iter().flatten().flatten() {
+            let dir = d.path();
+            let env = std::fs::read_to_string(crate::project::dotcove::contract_dir(&dir).join("app.env")).unwrap_or_default();
+            let kv = crate::host::apps::read_env(&env);
+            let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+            let domain = get("APP_DOMAIN").map(str::to_owned).unwrap_or_else(|| d.file_name().to_string_lossy().into_owned());
+            if get("APP_KIND") != Some("port") || !crate::host::is_host_name(&domain) {
                 continue;
             }
             if let Some(port) = get("APP_PORT").and_then(|p| p.parse::<u16>().ok()) {
-                out.push(crate::server::routes::Route { host, owner: owner.clone(), project_dir: dir.display().to_string(), port, public: get("APP_PUBLIC") == Some("1") });
+                out.push(crate::server::routes::Route { host: crate::server::routes::host_key(&domain, &owner), owner: owner.clone(), project_dir: dir.display().to_string(), port, ..Default::default() });
             }
         }
     }
@@ -2971,11 +3246,13 @@ fn handle(ctx: &Ctx, req: Request) {
         (Method::Get, "/login", _) if pam => login_page_to("", query(&url).get("next").map_or("", String::as_str)),
         (Method::Post, "/login", _) if pam && same_origin(&req) => sign_in(ctx, &mut req),
         (Method::Get, "/logout", _) if pam => {
-            if let Some(sid) = cookie(&req) {
-                ctx.cookies.lock().unwrap().remove(&sid);
+            if let (Some(sid), Some(st)) = (cookie(&req), crate::server::auth::store::live()) {
+                st.delete(&sid);
             }
-            redirect("/login").with_header(header("Set-Cookie", &format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", cookie_domain())))
+            redirect("/login").with_header(session_cookie(&req, "", 0))
         }
+        (Method::Get, "/__cove/oidc/start", _) if pam && crate::server::auth::oidc::live().is_some() => oidc_start(&req, &url),
+        (Method::Get, "/__cove/oidc/callback", _) if pam && crate::server::auth::oidc::live().is_some() => oidc_callback(ctx, &req, &url),
         (_, _, None) => {
             if !pam && *req.method() == Method::Get && !path.contains("/api/") && signing_up(ctx, &req) {
                 setting_up_page(None)
@@ -3323,7 +3600,11 @@ pub fn main(args: &[String]) -> i32 {
             None
         }
     };
-    let ctx = Arc::new(Ctx { conf, web, exe, sessions: Default::default(), cookies: Default::default(), failures: Default::default(), modules: Default::default(), audit: Default::default(), people });
+    crate::server::auth::oidc::install(conf.oidc.clone());
+    if let Some(o) = &conf.oidc {
+        println!("multiuser: sign-in with {} too ({} email(s) mapped, accounts by {:?})", o.issuer, o.email_map.len(), o.rule);
+    }
+    let ctx = Arc::new(Ctx { conf, web, exe, sessions: Default::default(), failures: Default::default(), modules: Default::default(), audit: Default::default(), people });
     reaper(ctx.clone());
     // Projects at their own names under COVE_NAME's domain (routes.rs). Off
     // without COVE_NAME: on the platform nginx and the R router route.
@@ -3411,6 +3692,13 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
     }
+    // Every routed app kept up (supervisor.rs): only where routes are on.
+    if ctx.conf.supervise && crate::server::routes::domain().is_some() {
+        match crate::server::supervisor::start(&crate::server::routes::db_path(), ctx.conf.min_uid, ctx.conf.run_as.clone()) {
+            Ok(()) => println!("multiuser: keeping routed apps up (supervise = false in the config turns it off)"),
+            Err(e) => eprintln!("multiuser: no app supervisor - {e}"),
+        }
+    }
     let _ = crate::server::LISTEN_PORT.set(server.server_addr().to_ip().map_or(0, |a| a.port()));
     for req in server.incoming_requests() {
         let ctx = ctx.clone();
@@ -3418,6 +3706,9 @@ pub fn main(args: &[String]) -> i32 {
     }
     0
 }
+
+#[cfg(test)]
+mod harness;
 
 #[cfg(test)]
 mod tests {
@@ -3461,7 +3752,23 @@ mod tests {
         assert!(parse_conf(&format!("auth = proxy\nproxy-key-file = {}", d.join("short").display())).is_err());
         let c = parse_conf(&format!("auth = proxy\nproxy-key-file = {}", d.join("key").display())).unwrap();
         assert_eq!(c.auth, Auth::Proxy { header: "X-Remote-User".into(), key: "k".repeat(40) });
+        // The proxy signs people in; a provider of Cove's own beside it would
+        // be a second, unchecked way in.
+        assert!(parse_conf(&format!("auth = proxy\nproxy-key-file = {}\noidc-issuer = https://id.example.org", d.join("key").display())).is_err());
+        assert!(parse_conf("oidc-issuer = https://id.example.org").is_err(), "half a provider");
+        assert!(parse_conf("oidc-isuer = https://id.example.org").is_err(), "a typo");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// One sign-in for every name under the box's domain; never readable by
+    /// a page's script; never sent on another site's form post.
+    #[test]
+    fn the_sign_in_cookie() {
+        let c = session_cookie_text("abc", 60, true, Some("example.org"));
+        assert_eq!(c, "cove_mu=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure; Domain=example.org");
+        // Without a routed domain (cove.ndexr.io behind nginx): host-only.
+        assert!(!session_cookie_text("abc", 60, false, None).contains("Domain"));
+        assert!(session_cookie_text("", 0, true, Some("example.org")).contains("Max-Age=0"));
     }
 
     #[test]

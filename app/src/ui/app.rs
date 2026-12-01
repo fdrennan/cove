@@ -1668,8 +1668,12 @@ impl App {
                     // Beside Help, the same Projects panel as the + in the
                     // project tabs (#937): a first project should not need
                     // finding that + first.
-                    if self.mode == Mode::Ide && crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::NEW_PROJECT, crate::ui::kit::bar::Weight::Secondary).clicked() {
-                        self.ide.new_tab();
+                    if self.mode == Mode::Ide {
+                        let new = crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::NEW_PROJECT, crate::ui::kit::bar::Weight::Secondary);
+                        crate::ui::tour::mark(ui, "status.new", new.rect);
+                        if new.clicked() {
+                            self.ide.new_tab();
+                        }
                     }
                     if self.mode == Mode::Ide {
                         self.ide.push_button(ui, ctx, "Save");

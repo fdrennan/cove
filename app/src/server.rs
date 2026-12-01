@@ -37,9 +37,11 @@
 //! machine people share - `cove multiuser` is for those.
 
 // What builds on `cove serve`.
+pub(crate) mod auth;
 pub(crate) mod mcp;
 pub(crate) mod multiuser;
 pub(crate) mod routes;
+pub(crate) mod supervisor;
 pub(crate) mod localserve;
 pub(crate) mod starters;
 
@@ -306,10 +308,12 @@ pub(crate) fn name_in(h: &str) -> Option<String> {
 }
 
 /// After sign-in, back only to a page under this Cove's own domain - never
-/// to another site a link might name.
+/// to another site a link might name. auth.rs return_to_ok decides, for both
+/// servers; it also refuses `https://evil.com\@app.<domain>`, which the
+/// check here let through (a browser reads `\` as `/`, so the host is
+/// evil.com).
 pub(crate) fn back_inside(next: &str, domain: &str) -> bool {
-    let host = next.strip_prefix("https://").or_else(|| next.strip_prefix("http://")).and_then(|r| r.split(['/', '?', ':', '#']).next()).unwrap_or("").to_ascii_lowercase();
-    !host.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
+    !domain.is_empty() && !next.starts_with('/') && auth::return_to_ok(next, domain)
 }
 
 /// The cookie's Domain on a server of someone's own: its primary domain, so
@@ -865,13 +869,25 @@ fn cookies_but_ours(req: &Request) -> String {
 /// hop-by-hop ones and the cookie (`cookie` replaces it, or it is the
 /// browser's own without ours).
 pub fn request_head(req: &Request, port: u16, url: &str, cookie: Option<String>, body_len: Option<usize>, upgrade: bool) -> String {
+    request_head_for(req, port, url, cookie, body_len, upgrade, None)
+}
+
+/// `request_head`, telling the app which name it was asked for: `host`, as
+/// X-Forwarded-Host, in place of any the request brought. A project served at
+/// its own name gets the name it was routed by, and a domain's Shiny host
+/// picks the module by it (routes.rs `via`) - never by a header a visitor
+/// sent, which could name a module the route's access did not clear.
+pub fn request_head_for(req: &Request, port: u16, url: &str, cookie: Option<String>, body_len: Option<usize>, upgrade: bool, host: Option<&str>) -> String {
     let mut head = format!("{} {url} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n", req.method().as_str());
     for h in req.headers() {
         let k = h.field.as_str().as_str().to_ascii_lowercase();
-        if HOP.contains(&k.as_str()) || k == "cookie" || k == "x-auth-email" || k == "x-cove-key" {
+        if HOP.contains(&k.as_str()) || k == "cookie" || k == "x-auth-email" || k == "x-cove-key" || (host.is_some() && k == "x-forwarded-host") {
             continue;
         }
         head.push_str(&format!("{}: {}\r\n", h.field.as_str(), h.value.as_str()));
+    }
+    if let Some(h) = host {
+        head.push_str(&format!("X-Forwarded-Host: {h}\r\n"));
     }
     let cookie = cookie.unwrap_or_else(|| cookies_but_ours(req));
     if !cookie.is_empty() {
@@ -914,7 +930,7 @@ fn proxy_port(mut req: Request, rest: &str, url: &str) {
     }
     let mut body = Vec::new();
     let _ = req.as_reader().take(64 << 20).read_to_end(&mut body);
-    let resp = match exchange(&req, port, &upstream, &body, None) {
+    let resp = match exchange(&req, port, &upstream, &body, None, None) {
         Ok((status, headers, payload)) => {
             let mut r = Response::from_data(payload).with_status_code(status);
             // Depth of this page under /port/<n>/, to turn the server's own
@@ -944,11 +960,11 @@ fn relocate(loc: &str, port: u16, up: &str) -> String {
 
 /// One request to 127.0.0.1:<port> and its whole answer: (status, the
 /// headers to pass on, the body un-chunked).
-fn exchange(req: &Request, port: u16, url: &str, body: &[u8], cookie: Option<String>) -> std::io::Result<(u16, Vec<(String, String)>, Vec<u8>)> {
+fn exchange(req: &Request, port: u16, url: &str, body: &[u8], cookie: Option<String>, host: Option<&str>) -> std::io::Result<(u16, Vec<(String, String)>, Vec<u8>)> {
     use std::io::Write;
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(300)))?;
-    s.write_all(request_head(req, port, url, cookie, Some(body.len()), false).as_bytes())?;
+    s.write_all(request_head_for(req, port, url, cookie, Some(body.len()), false, host).as_bytes())?;
     s.write_all(body)?;
     let mut raw = Vec::new();
     s.read_to_end(&mut raw)?;
@@ -996,12 +1012,12 @@ pub fn dechunk(mut b: &[u8]) -> Vec<u8> {
 /// both serve projects this way.
 pub(crate) fn pass_through(mut req: Request, port: u16, url: &str, name: &str, cookie: Option<String>) {
     if upgrade_asked(&req) {
-        tunnel(req, port, url, cookie);
+        tunnel_for(req, port, url, cookie, Some(name));
         return;
     }
     let mut body = Vec::new();
     let _ = req.as_reader().take(64 << 20).read_to_end(&mut body);
-    let resp = match exchange(&req, port, url, &body, cookie) {
+    let resp = match exchange(&req, port, url, &body, cookie, Some(name)) {
         Ok((status, headers, payload)) => {
             let mut r = Response::from_data(payload).with_status_code(status);
             for (k, v) in headers {
@@ -1022,6 +1038,11 @@ pub(crate) fn pass_through(mut req: Request, port: u16, url: &str, name: &str, c
 /// connection's socket is found by its two ends (`socket_of`) and the bytes
 /// are copied on that.
 pub fn tunnel(req: Request, port: u16, url: &str, cookie: Option<String>) {
+    tunnel_for(req, port, url, cookie, None)
+}
+
+/// `tunnel`, naming the host it was asked for (`request_head_for`).
+pub fn tunnel_for(req: Request, port: u16, url: &str, cookie: Option<String>, host: Option<&str>) {
     use std::io::Write;
     let peer = req.remote_addr().copied();
     let mut up = match std::net::TcpStream::connect(("127.0.0.1", port)) {
@@ -1031,7 +1052,7 @@ pub fn tunnel(req: Request, port: u16, url: &str, cookie: Option<String>) {
             return;
         }
     };
-    if up.write_all(request_head(&req, port, url, cookie, None, true).as_bytes()).is_err() {
+    if up.write_all(request_head_for(&req, port, url, cookie, None, true, host).as_bytes()).is_err() {
         let _ = req.respond(text(502, "the server did not take the handshake"));
         return;
     }
