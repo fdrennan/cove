@@ -11943,9 +11943,9 @@ fn row_menu(r: &egui::Response, host: &str, lib: &crate::project::library::Libra
     use crate::project::library::Status;
     r.context_menu(|ui| {
         let m = lib.meta(host);
-        ui.label(RichText::new(crate::ui::ide::tabs::Tabs::short(host)).strong());
+        ui.label(RichText::new(crate::ui::ide::tabs::Tabs::short(host)).size(14.0).strong().color(theme::text_strong()));
         ui.separator();
-        ui.label(RichText::new("Status").size(12.0).strong());
+        ui.label(RichText::new("Status").size(12.5).strong().color(theme::text_strong()));
         for st in Status::ALL {
             let on = m.status == st;
             if ui.add(egui::Button::selectable(on, format!("{} {}{}", st.mark(), st.word(), if on { "  ✓" } else { "" }))).clicked() {
@@ -11954,7 +11954,7 @@ fn row_menu(r: &egui::Response, host: &str, lib: &crate::project::library::Libra
             }
         }
         ui.separator();
-        ui.label(RichText::new("Collections").size(12.0).strong());
+        ui.label(RichText::new("Collections").size(12.5).strong().color(theme::text_strong()));
         for c in lib.collections() {
             let on = m.collections.iter().any(|x| x.eq_ignore_ascii_case(&c));
             if ui.add(egui::Button::selectable(on, format!("{c}{}", if on { "  ✓" } else { "" }))).clicked() {
