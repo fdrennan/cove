@@ -424,6 +424,13 @@ pub struct AgentPane {
     /// selection dragged past its edge scrolls it on.
     thread_rect: egui::Rect,
     thread_off: f32,
+    /// The thread opens at its newest turn (operator, 2026-12-01: "each time
+    /// i go to the agents tab, the scrollbar is all the way to the top"):
+    /// set when the tab comes back after not being drawn, or a thread's turns
+    /// arrive, and spent by one scroll to the bottom.
+    jump_bottom: bool,
+    drawn_frame: u64,
+    had_turns: bool,
     /// What the agent works from in this domain (commons' layers): its docs
     /// and the recipes they hold.
     know: Arc<Mutex<Know>>,
@@ -553,6 +560,9 @@ impl Default for AgentPane {
             short_pane: false,
             thread_rect: egui::Rect::NOTHING,
             thread_off: 0.0,
+            jump_bottom: true,
+            drawn_frame: 0,
+            had_turns: false,
             know: Default::default(),
             show_know: None,
             open: Vec::new(),
@@ -1283,7 +1293,17 @@ impl AgentPane {
             // A new project's thread (the heading and the suggestions) starts at its
             // top: stuck to the bottom, a phone showed the last suggestion and cut
             // "What should <site> be?" off above it (operator's iPhone, 2026-11-30).
-            let fresh = self.st.lock().unwrap().turns.is_empty();
+            let n_turns = self.st.lock().unwrap().turns.len();
+            let frame = ctx.cumulative_frame_nr();
+            if frame > self.drawn_frame + 1 || (n_turns > 0 && !self.had_turns) {
+                self.jump_bottom = true;
+            }
+            self.drawn_frame = frame;
+            self.had_turns = n_turns > 0;
+            // While it loads the thread has no turns yet, and is not new: it
+            // stays stuck to the bottom, so what arrives lands there.
+            let fresh = n_turns == 0 && !loading;
+            let jump = self.jump_bottom && n_turns > 0 && !loading && auto == 0.0;
             let mut area = egui::ScrollArea::vertical().id_salt(("agent-thread", self.ns())).stick_to_bottom(auto == 0.0 && !fresh).auto_shrink([false, false]);
             if auto != 0.0 {
                 area = area.vertical_scroll_offset((self.thread_off + auto).max(0.0));
@@ -1546,7 +1566,15 @@ impl AgentPane {
                     });
                 }
                 ui.add_space(8.0);
+                if jump {
+                    let (end, _) = ui.allocate_exact_size(egui::vec2(1.0, 1.0), egui::Sense::hover());
+                    ui.scroll_to_rect(end, Some(egui::Align::BOTTOM));
+                }
             });
+            if jump {
+                self.jump_bottom = false;
+                ctx.request_repaint();
+            }
             self.thread_rect = out.inner_rect;
             self.thread_off = out.state.offset.y;
         });

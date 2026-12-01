@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T15:39Z · The Agents tab opens at the newest turn of the thread, every time you come back to it or switch project, instead of at the top
+- 2026-11-30T23:25Z · The sidebar shows each site by what it is for: its own icon and name from .cove/site/ (every domain has one now), with the framework as a small badge in the corner; View › "Name tabs by the domain" switches back to addresses. A new project starts with a placeholder identity the agent replaces on its first build, and the agent's suggestions include "Name it and give it an icon".
 - 2026-11-30T22:19Z · Python's debugger shows where it is: run a .py file and stop at breakpoint(), and the file opens with the stopped line marked - a strong band, an outline, a bar and an arrow - moving with Next, Step Into and Continue, as R's does
 - 2026-11-30T22:19Z · When speech can't be turned into text (ndexr's OpenAI account out of credit, a refused key), the mic says so in words with what to do: Try with my OpenAI key (the same recording, kept), Try again, or Speak again with the browser's own dictation
 - 2026-11-30T22:19Z · Python starts in a project whose pinned environment differs from your saved one: it had refused with "... did not load"
