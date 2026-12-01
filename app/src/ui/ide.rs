@@ -2302,6 +2302,22 @@ impl Ide {
         self.consoles[ix(lang)].view.lock().unwrap().banner.clone()
     }
 
+    /// Where a console's session stands, for the toolbar's runtime chip:
+    /// None while it is starting (or nothing has run yet), Some(Ok) once it
+    /// answers, Some(Err(what went wrong)) when it ended or failed (#952: the
+    /// chip said "starting…" forever when R's banner had no version in it).
+    pub fn session_state(&self, lang: Lang) -> Option<Result<(), String>> {
+        let v = self.consoles[ix(lang)].view.lock().unwrap();
+        if v.alive && !v.banner.is_empty() {
+            return Some(Ok(()));
+        }
+        if v.alive || v.lines.is_empty() {
+            return None;
+        }
+        let why = v.lines.iter().rev().find(|l| matches!(l.kind, crate::api::LineKind::Error | crate::api::LineKind::System)).map(|l| l.text.trim().to_owned()).unwrap_or_else(|| format!("{} session ended", lang.word()));
+        Some(Err(why))
+    }
+
     /// The Agents tab in front, on this site's agent (setup's Build with AI).
     pub fn show_agents(&mut self) {
         self.bring(Tab::Agents);
@@ -6959,6 +6975,22 @@ impl Ide {
     /// Sites wall's tile names and search (sites.rs).
     pub fn select_tab(&mut self, host: &str, ctx: &egui::Context) {
         self.pending_open = Some((host.to_owned(), ctx.input(|i| i.time), 0.0));
+    }
+
+    /// A project to open by name at launch (?project=), as a tab is opened.
+    pub fn launch_project(&mut self, host: String) {
+        self.pending_open = Some((host, 0.0, f64::NEG_INFINITY));
+    }
+
+    /// The projects are listed and there are none: a person who has not made
+    /// their first yet (release.rs holds its update strip until then).
+    pub fn no_project_yet(&self) -> bool {
+        matches!(&*self.domains.lock().unwrap(), Some(Ok(v)) if v.is_empty())
+    }
+
+    /// A project is on its way to opening (`pending_open`).
+    pub fn opening(&self) -> bool {
+        self.pending_open.is_some()
     }
 
     /// A share accepted: open it when it is among my projects; ask for them

@@ -123,6 +123,10 @@ pub struct ReleaseBar {
     /// card, after an update; None once read.
     news: Option<Vec<String>>,
     news_checked: bool,
+    /// Set by the app each frame: nobody is asked to update (and nothing
+    /// updates by itself) during setup or before a first project exists
+    /// (#956). Check for Updates still works.
+    pub hold: bool,
 }
 
 const EVERY: f64 = 60.0;
@@ -362,7 +366,7 @@ impl ReleaseBar {
             return;
         }
         let a = self.answer.lock().unwrap().clone().unwrap_or_default();
-        if act == 0 && (!a.newer || now < self.quiet_until || self.skipped == a.current) {
+        if act == 0 && (!a.newer || now < self.quiet_until || self.skipped == a.current || self.hold) {
             return;
         }
         // On a phone the sentence and four buttons ran off the right edge and
@@ -402,16 +406,13 @@ impl ReleaseBar {
         } else {
         strip(root, |ui| {
             ui.label(RichText::new("A newer Cove is ready.").strong().color(theme::text_strong()));
-            // What it brings, the newest first; all of it on hover.
-            if let Some(first) = a.notes.first() {
-                let more = if a.notes.len() > 1 { format!("  +{} more", a.notes.len() - 1) } else { String::new() };
-                ui.add(egui::Label::new(RichText::new(format!("New: {first}{more}")).color(theme::text())).truncate())
+            // What updating means for the person, in their words (#956: the
+            // strip quoted the changelog, "it had kept re-scrolling, and the
+            // text jittered and blurred"). The changelog stays one hover away.
+            ui.add(egui::Label::new(RichText::new("Updating takes a moment: your files, settings and agents stay, and R, Python and the terminal start fresh.").color(theme::text())).truncate());
+            if !a.notes.is_empty() {
+                ui.label(RichText::new("What changed").underline().color(theme::text()))
                     .on_hover_text(a.notes.iter().map(|n| format!("• {n}")).collect::<Vec<_>>().join("\n"));
-            } else {
-                ui.label(
-                    RichText::new("Updating restarts this session's R, Python and terminal; your files, settings and agents stay.")
-                        .color(theme::muted()),
-                );
             }
             if let Some(e) = &self.error {
                 ui.label(RichText::new(format!("The last try failed: {e}")).color(theme::warn()));

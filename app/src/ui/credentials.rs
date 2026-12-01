@@ -24,6 +24,22 @@ const WAYS: [(&str, &str); 3] = [
     ("An AWS profile here", "A profile already in ~/.aws/config: SSO, a credential process, or keys."),
 ];
 
+/// How a person's Amazon Bedrock access is meant to work on their server
+/// (operator, 2026-11-29: "we need to ask the preferred way bedrock access is
+/// supposed to happen on a server for a given scientists"; #957): (key kept in
+/// Settings `bedrock_access`, name, what it is). The Okta and profile ways are
+/// the ones above, so setup and this panel say the same thing.
+pub const BEDROCK_ACCESS: [(&str, &str, &str); 8] = [
+    ("role", "The server's IAM role", "This server runs with an IAM role that may call Bedrock: no keys on disk."),
+    ("identity-center", WAYS[0].0, WAYS[0].1),
+    ("okta", WAYS[1].0, WAYS[1].1),
+    ("profile", WAYS[2].0, WAYS[2].1),
+    ("api-key", "A Bedrock API key", "A Bedrock API key your admins issued (AWS_BEARER_TOKEN_BEDROCK)."),
+    ("access-keys", "IAM access keys", "An access key ID and secret for an IAM user."),
+    ("gateway", "A company gateway", "A gateway or proxy your company runs in front of Bedrock."),
+    ("unsure", "I don't know", "Ask my IT: they will say which of these it is."),
+];
+
 #[derive(Default)]
 pub struct Credentials {
     pub open: bool,

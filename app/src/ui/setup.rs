@@ -776,6 +776,44 @@ impl Setup {
                 });
             }
         }
+        // A server of one's own (Regeneron's case) may reach Claude through
+        // Amazon Bedrock: ask how, and keep the answer in the person's
+        // settings (#957). Only asked: the Bedrock path is not built yet.
+        if !platform {
+            self.bedrock_question(ui, ctx, env);
+        }
+    }
+
+    fn bedrock_question(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
+        let Some(current) = env.settings.lock().unwrap().as_ref().map(|v| v.settings.bedrock_access.clone()) else { return };
+        ui.add_space(10.0);
+        section(ui, "Amazon Bedrock");
+        ui.add(egui::Label::new(RichText::new("If your company runs Claude on Amazon Bedrock, how do you reach AWS on this server? Cove does not use Bedrock yet; your answer decides how it will.").size(13.0).color(theme::text())).wrap());
+        ui.add_space(4.0);
+        let mut picked = None;
+        for (key, name, what) in crate::ui::credentials::BEDROCK_ACCESS {
+            let on = current == key;
+            if ui.radio(on, RichText::new(name).size(13.5).color(theme::text_strong())).on_hover_text(what).clicked() && !on {
+                picked = Some(key);
+            }
+            if on {
+                ui.add(egui::Label::new(RichText::new(what).size(12.5).color(theme::text())).wrap());
+            }
+        }
+        if let Some(k) = picked {
+            let slot = env.settings.clone();
+            let st = {
+                let mut g = slot.lock().unwrap();
+                let Some(view) = g.as_mut() else { return };
+                view.settings.bedrock_access = k.to_owned();
+                view.settings.clone()
+            };
+            env.backend.query(Query::SaveSettings { settings: st }, ctx, move |r: Result<SettingsView, String>| {
+                if let Ok(v) = r {
+                    *slot.lock().unwrap() = Some(v);
+                }
+            });
+        }
     }
 
     /// The OpenAI panel, as Help › Connect OpenAI shows it (openai.rs).
@@ -900,9 +938,10 @@ impl Setup {
             _ => "Autonomous",
         };
         summary_row(ui, theme::ok(), "Agents", mode);
-        summary_row(ui, theme::ok(), "Look", env.theme.label());
+        // No Look row and no stack path here (#956): the theme is chosen two
+        // steps back, and /opt/ndexr/stack means nothing to a person setting up.
         let stack = match env.settings.lock().unwrap().as_ref() {
-            Some(v) if v.stack.ok => (theme::ok(), v.stack.root.clone()),
+            Some(v) if v.stack.ok => (theme::ok(), "ready".to_owned()),
             Some(v) if !v.stack.unsupported.is_empty() => (theme::alt(), "Linux only - this computer's own R, Python and shell".to_owned()),
             Some(v) if v.stack.building || self.job.lock().unwrap().running => (theme::primary(), "on its way".to_owned()),
             _ => (theme::warn(), "not set up yet".to_owned()),

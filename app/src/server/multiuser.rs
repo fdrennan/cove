@@ -262,6 +262,44 @@ fn account(name: &str) -> Option<Account> {
     Some(Account { name: name.to_owned(), uid: pw.pw_uid, gid: pw.pw_gid, home: s(pw.pw_dir), shell: s(pw.pw_shell), groups })
 }
 
+/// Every account that may sign in here and has a home on this machine
+/// (storage.rs keeper, #821). The passwd database through getpwent, so
+/// directory-service accounts count too; read only from the keeper's thread.
+fn home_accounts(c: &Conf) -> Vec<Account> {
+    let mut names: Vec<String> = Vec::new();
+    unsafe {
+        libc::setpwent();
+        loop {
+            let pw = libc::getpwent();
+            if pw.is_null() {
+                break;
+            }
+            let p = &*pw;
+            if p.pw_uid >= c.min_uid && p.pw_uid != 0 && !p.pw_name.is_null() {
+                names.push(CStr::from_ptr(p.pw_name).to_string_lossy().into_owned());
+            }
+        }
+        libc::endpwent();
+    }
+    names.sort();
+    names.dedup();
+    names.iter().filter(|n| valid_user(n)).filter_map(|n| account(n)).filter(|a| may_sign_in(a, c).is_ok() && Path::new(&a.home).is_dir() && a.home != "/").collect()
+}
+
+/// The group that reads an account's storage file: the shared `ndexr` group
+/// when the account is in it, so ops.ndexr.io (as ubuntu, in ndexr) can show
+/// every home (#821); else the account's own group, as before.
+fn storage_gid(a: &Account) -> u32 {
+    if a.groups.iter().any(|g| g == "ndexr") {
+        let c = CString::new("ndexr").unwrap();
+        let g = unsafe { libc::getgrnam(c.as_ptr()) };
+        if !g.is_null() {
+            return unsafe { (*g).gr_gid };
+        }
+    }
+    a.gid
+}
+
 fn in_any(a: &Account, groups: &[String]) -> bool {
     a.groups.iter().any(|g| groups.contains(g))
 }
@@ -1348,6 +1386,35 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // deploying and routing an app, which need root and which the session
         // refuses ("apps are routed from cove.ndexr.io"): the operator's Rust
         // and Julia projects never went live (2026-10-26, ggsdfgg.ndexr.io).
+        // Which frameworks a new project may start as (starters.rs): answered
+        // here, never by the session, which runs as the person and could edit
+        // any limit it kept. Above the next arm, which hands the platform
+        // account's own session everything else.
+        Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
+        Query::SetStarterPolicy { allowed } => {
+            if is_admin(ctx, owner) || ndexr_admin_cached(owner) {
+                let r = crate::server::starters::set(allowed.as_deref());
+                audit(ctx, owner, "starters", &allowed.as_ref().map_or_else(|| "any".to_owned(), |l| l.join(",")));
+                r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
+            } else {
+                Err("only an admin sets which frameworks people may start".into())
+            }
+        }
+        Query::CreateDomain { .. } | Query::ConvertDomain { .. } => {
+            let want = match &q {
+                Query::CreateDomain { starter, rust, .. } => crate::server::starters::resolved(starter, *rust),
+                Query::ConvertDomain { starter, .. } => starter.as_str(),
+                _ => unreachable!(),
+            };
+            let p = crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner));
+            match crate::server::starters::refusal(&p, want) {
+                Some(why) => {
+                    audit(ctx, owner, "starter-refused", want);
+                    Err(why)
+                }
+                None => return None,
+            }
+        }
         _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => crate::host::agent_run_as(owner, domain, prompt, model, cwd.as_deref(), mode.as_deref()).map(|run| {
             started_runs().lock().unwrap().insert(run.clone(), owner.to_owned());
@@ -1592,34 +1659,6 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         // The person's Claude connectors (mcp.rs), kept by this server.
         Query::McpGrants => Ok(crate::server::mcp::grants_of(owner)),
-        // Which frameworks a new project may start as (starters.rs): asked of
-        // this server, never of the session, which runs as the person and
-        // could edit any limit it kept.
-        Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
-        Query::SetStarterPolicy { allowed } => {
-            if is_admin(ctx, owner) || ndexr_admin_cached(owner) {
-                let r = crate::server::starters::set(allowed.as_deref());
-                audit(ctx, owner, "starters", &allowed.as_ref().map_or_else(|| "any".to_owned(), |l| l.join(",")));
-                r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
-            } else {
-                Err("only an admin sets which frameworks people may start".into())
-            }
-        }
-        Query::CreateDomain { .. } | Query::ConvertDomain { .. } => {
-            let want = match &q {
-                Query::CreateDomain { starter, rust, .. } => crate::server::starters::resolved(starter, *rust),
-                Query::ConvertDomain { starter, .. } => starter.as_str(),
-                _ => unreachable!(),
-            };
-            let p = crate::server::starters::policy(is_admin(ctx, owner) || ndexr_admin_cached(owner));
-            match crate::server::starters::refusal(&p, want) {
-                Some(why) => {
-                    audit(ctx, owner, "starter-refused", want);
-                    Err(why)
-                }
-                None => return None,
-            }
-        }
         Query::McpRevoke { id: grant } => {
             let r = crate::server::mcp::revoke(owner, grant);
             if r.is_ok() {
@@ -2466,9 +2505,21 @@ fn open_on(ctx: &Ctx, user: &str, req: &Request, q: &HashMap<String, String>) ->
         return Some(open_direct_on(ctx, user, &folder, kind));
     }
     Some(match latest_or_new(ctx, user) {
-        Ok(id) => redirect(&format!("/s/{id}/?folder={}", encode(&folder))),
+        Ok(id) => redirect(&session_on(ctx, user, &id, &folder)),
         Err(e) => home_page(ctx, user, &e),
     })
+}
+
+/// A session's address opened on `dir`: by the project's name when it is one
+/// of the person's projects (#951: the address showed the server's path,
+/// /s/<id>/?folder=/home/<them>/domains/<host>), else by folder as before.
+/// ?folder= links keep working; the UI takes either (main.rs).
+fn session_on(ctx: &Ctx, user: &str, id: &str, dir: &str) -> String {
+    let mine = |host: &str| account_for(ctx, user).is_ok_and(|a| workable_domains(user, &a).iter().any(|(h, p)| h == host && same_folder(p) == same_folder(dir)));
+    match crate::host::domain_at(Path::new(dir)).map(|d| d.host).filter(|h| mine(h)) {
+        Some(host) => format!("/s/{id}/?project={}", encode(&host)),
+        None => format!("/s/{id}/?folder={}", encode(dir)),
+    }
 }
 
 /// The first minute after sign-up (operator, 2026-10-15, after a new user
@@ -2686,7 +2737,7 @@ fn act_as(ctx: &Ctx, me: &str, f: &HashMap<String, String>) -> Resp {
     };
     audit(ctx, me, "act-as", &format!("{who} session {id}"));
     let to = match own_domain(ctx, &who) {
-        Some(dir) => format!("/s/{id}/?folder={}", encode(&dir)),
+        Some(dir) => session_on(ctx, &who, &id, &dir),
         None => format!("/s/{id}/"),
     };
     redirect(&to).with_header(header("Set-Cookie", &format!("{ACT_AS}={who}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800")))
@@ -2817,7 +2868,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
                             let _ = update_session(ctx, &user, &id);
                         }
                         match own_domain(ctx, &user).filter(|_| fresh || waiting) {
-                            Some(dir) => redirect(&format!("/s/{id}/?folder={}", encode(&dir))),
+                            Some(dir) => redirect(&session_on(ctx, &user, &id, &dir)),
                             None => redirect(&format!("/s/{id}/")),
                         }
                     }
@@ -3136,14 +3187,30 @@ pub fn main(args: &[String]) -> i32 {
         });
     }
     {
-        // Everyone with a Cove session, measured against their plan
-        // (storage.rs). RStudio and Positron sessions have no Cove to show it.
+        // Every account with a home, measured against its plan (storage.rs):
+        // those with a Cove session under the name they signed in with, and
+        // since #821 (2026-12-01) every other account that may sign in, so
+        // ops.ndexr.io sees homes no session has opened. The account list is
+        // read every 10 min (`id` runs once per account to read its groups).
         let ctx = ctx.clone();
+        let accounts: Mutex<(Option<Instant>, Vec<Account>)> = Mutex::new((None, Vec::new()));
         crate::host::storage::keep::keeper(move || {
-            let mut out: Vec<crate::host::storage::keep::Person> = Vec::new();
+            use crate::host::storage::keep::Person;
+            let mut out: Vec<Person> = Vec::new();
             for s in ctx.sessions.lock().unwrap().values().filter(|s| s.kind == Kind::Ide) {
                 if !out.iter().any(|p| p.owner == s.owner) {
-                    out.push(crate::host::storage::keep::Person { owner: s.owner.clone(), home: PathBuf::from(&s.account.home), gid: s.account.gid });
+                    out.push(Person { owner: s.owner.clone(), home: PathBuf::from(&s.account.home), gid: storage_gid(&s.account) });
+                }
+            }
+            let mut list = accounts.lock().unwrap();
+            if list.0.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                *list = (Some(Instant::now()), home_accounts(&ctx.conf));
+            }
+            for a in &list.1 {
+                // Someone who signs in as this account (run_as) owns it under their own name.
+                let owner = ctx.conf.run_as.iter().find(|(_, to)| **to == a.name).map(|(from, _)| from.clone()).unwrap_or_else(|| a.name.clone());
+                if !out.iter().any(|p| p.owner == owner || p.home == Path::new(&a.home)) {
+                    out.push(Person { owner, home: PathBuf::from(&a.home), gid: storage_gid(a) });
                 }
             }
             out

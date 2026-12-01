@@ -501,7 +501,17 @@ impl AccountPane {
                         let k = live[r];
                         match c {
                             0 => {
-                                ui.add(egui::Label::new(RichText::new(k.label.as_deref().filter(|l| !l.trim().is_empty()).unwrap_or("Unnamed key")).size(13.0).color(theme::text_strong())).truncate())
+                                // When it was made, in the label: an unnamed
+                                // key said only "Unnamed key", its date on
+                                // hover (#961), so two looked the same.
+                                let made = when(k.created_at.as_deref(), "").chars().take(10).collect::<String>();
+                                let name = match (k.label.as_deref().map(str::trim).filter(|l| !l.is_empty()), made.is_empty()) {
+                                    (Some(l), false) => format!("{l} · made {made}"),
+                                    (Some(l), true) => l.to_owned(),
+                                    (None, false) => format!("Key made {made}"),
+                                    (None, true) => "Unnamed key".to_owned(),
+                                };
+                                ui.add(egui::Label::new(RichText::new(name).size(13.0).color(theme::text_strong())).truncate())
                                     .on_hover_text(format!("made {} · scopes {}", k.created_at.as_deref().unwrap_or("–"), k.scopes.as_deref().unwrap_or("*")));
                             }
                             1 => {
@@ -756,13 +766,22 @@ fn access_color(level: &str) -> Color32 {
     }
 }
 
-fn cell_state(v: &AccountView) -> (&'static str, Color32) {
+/// The cell's one state, worded once for the tile and the card: it folds in
+/// the app and code services (#961: the tile said "On" while the card said
+/// "App stopped · Code stopped").
+fn cell_state(v: &AccountView) -> (String, Color32) {
     if !v.ready {
-        ("Not ready", theme::warn())
-    } else if v.cell_enabled {
-        ("On", theme::ok())
-    } else {
-        ("Off", theme::hush())
+        return ("Not ready".to_owned(), theme::warn());
+    }
+    if !v.cell_enabled {
+        return ("Off".to_owned(), theme::hush());
+    }
+    match (v.up_app, v.up_code) {
+        (Some(true), Some(true)) => ("Running".to_owned(), theme::ok()),
+        (Some(false), Some(false)) => ("Stopped".to_owned(), theme::hush()),
+        (Some(true), Some(false)) => ("App running, code stopped".to_owned(), theme::warn()),
+        (Some(false), Some(true)) => ("Code running, app stopped".to_owned(), theme::warn()),
+        _ => ("On".to_owned(), theme::ok()),
     }
 }
 
@@ -815,7 +834,7 @@ fn tiles(ui: &mut egui::Ui, v: &AccountView) {
     let items: [(&str, String, String, Color32); 4] = [
         ("Domains", v.domains.len().to_string(), format!("{published} published"), theme::text_strong()),
         ("API keys", live.to_string(), format!("{} in all", v.keys.len()), theme::text_strong()),
-        ("Cell", cs.to_owned(), v.cell_last_seen.as_deref().map(|t| format!("Seen {}", when(Some(t), ""))).unwrap_or_default(), cc),
+        ("Cell", cs, v.cell_last_seen.as_deref().map(|t| format!("Seen {}", when(Some(t), ""))).unwrap_or_default(), cc),
         ("Claude", claude, claude_sub, theme::text_strong()),
     ];
     tile_row(ui, &items);
@@ -862,34 +881,19 @@ fn cell_card(ui: &mut egui::Ui, v: &AccountView) {
     section(ui, "Your cell", "", |_| {}, |ui| {
         padded(ui, |ui| {
             row(ui, "State", |ui| {
+                let (state, c) = cell_state(v);
                 let words = if !v.ready {
-                    format!("Not ready ({})", v.provision_status.as_deref().unwrap_or("pending"))
-                } else if v.cell_enabled {
-                    "On".to_owned()
+                    format!("{state} ({})", v.provision_status.as_deref().unwrap_or("pending"))
+                } else if !v.cell_enabled {
+                    format!("{state} - ask for it to be turned on")
                 } else {
-                    "Off - ask for it to be turned on".to_owned()
+                    state
                 };
                 ui.horizontal(|ui| {
-                    light(ui, cell_state(v).1);
-                    ui.label(RichText::new(words).size(13.0).color(theme::text_strong()));
+                    light(ui, c);
+                    ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::text_strong())).wrap());
                 });
             });
-            if v.ready {
-                row(ui, "Services", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (up, what) in [(v.up_app, "App"), (v.up_code, "Code")] {
-                            let (c, w) = match up {
-                                Some(true) => (theme::ok(), "running"),
-                                Some(false) => (theme::hush(), "stopped"),
-                                None => (theme::warn(), "unknown"),
-                            };
-                            light(ui, c);
-                            ui.label(RichText::new(format!("{what} {w}")).size(13.0).color(theme::text()));
-                            ui.add_space(10.0);
-                        }
-                    });
-                });
-            }
             row(ui, "Username", |ui| {
                 ui.label(RichText::new(v.username.as_deref().unwrap_or("Not picked yet")).monospace().size(12.5).color(theme::text_strong()));
             });

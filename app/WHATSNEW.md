@@ -4,6 +4,14 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-01T20:20Z · + New project sits in the bar at the bottom, beside Help: the same Projects panel as the + by your project tabs
+- 2026-12-01T20:20Z · The R chip at the bottom says "R ready" or "R stopped" (and why, in its menu) instead of "starting…" forever
+- 2026-12-01T20:20Z · Account: each API key's name says when it was made, and your cell shows one state (Running, Stopped, or which part is down) instead of "On" beside "App stopped · Code stopped"
+- 2026-12-01T20:20Z · An agent's reply row no longer draws its cost over Copy and Listen, the thread's cost no longer covers auto-run, and the agent's own plan file is not listed among the files it changed
+- 2026-12-01T20:20Z · Links into Cove name the project (?project=yoursite.com) instead of a folder on the server; old ?folder= links still open
+- 2026-12-01T20:20Z · Setup's last page drops the Look row and the stack's folder; the update strip waits until you have made your first project and says what updating means for you
+- 2026-12-01T20:20Z · On your own Cove server, setup's AI providers step asks how you reach Amazon Bedrock (the server's IAM role, IAM Identity Center, a Bedrock API key and others) and keeps the answer in your settings
+- 2026-12-01T20:20Z · A new Cove server shows a short checklist in About until its first project: version, stack, HTTPS, who can sign in, the server guide, then Connect Claude and Create a project
 - 2026-12-01T20:02Z · Admins choose which frameworks everyone else can start a project from: ☰ › Project › Frameworks people can start…, a checkbox per framework. People who are not admins see only those in the project explorer; on cove.ndexr.io that is React for now. Admins, and a Cove server of your own, start anything.
 - 2026-12-01T18:30Z · Projects is a library: right-click a project to set it Active, Experiment, Paused or Archived and put it in your own collections (as many as you like); List or Gallery; group by collection, status, framework, language, owner or when it changed; sort and filter, all remembered; archived projects stay out of the way until you ask
 - 2026-12-01T18:30Z · Ctrl+K opens Projects from anywhere, and its search now finds by name, what the site is, framework, language, owner, status and collection

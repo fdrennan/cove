@@ -586,6 +586,12 @@ pub struct StorageView {
     /// the read (storage.rs `of`); 0 once it has run out.
     #[serde(default)]
     pub grace_left: u64,
+    /// `used`, split: the home's bytes and the owner folder's on the
+    /// platform checkout (#821: ops.ndexr.io shows them apart).
+    #[serde(default)]
+    pub home_bytes: u64,
+    #[serde(default)]
+    pub owner_bytes: u64,
 }
 
 /// What `StorageClear` removed.
@@ -1245,6 +1251,12 @@ pub struct Settings {
     /// seconds (refresh rate in settings)"). 0 - never set - is 3.
     #[serde(default)]
     pub refresh_secs: u8,
+    /// How this person's Amazon Bedrock access works on this server, as
+    /// setup's AI providers step asked it (#957): a key of
+    /// credentials.rs `BEDROCK_ACCESS`; "" = not answered. Asked only: Cove
+    /// does not run Claude on Bedrock this way yet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bedrock_access: String,
 }
 
 impl Settings {

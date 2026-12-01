@@ -454,6 +454,7 @@ pub mod ctl {
     pub const EXPORT_PATCH: Ctl = Ctl::new(Glyph::Download, "Export patch", "save the patch as a file");
     pub const APPLY_PATCH: Ctl = Ctl::new(Glyph::Upload, "Apply a patch", "paste or open a patch and apply it to the project's files");
     pub const NEW_TAB: Ctl = Ctl::new(Glyph::Plus, "New tab", "go to a project, or create one (Projects)");
+    pub const NEW_PROJECT: Ctl = Ctl::new(Glyph::Plus, "New project", "create a project, or go to one (Projects)");
     pub const SITES_FOCUS: Ctl = Ctl::new(Glyph::Focus, "Focus", "the selected tab large, the others under it");
     pub const SITES_GRID: Ctl = Ctl::new(Glyph::Grid, "Grid", "every open tab the same size");
     pub const SITES_PREV: Ctl = Ctl::new(Glyph::Back, "Previous", "the open tab before this one");

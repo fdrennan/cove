@@ -6,12 +6,15 @@
 //! holds the line.
 //!
 //! Two halves:
-//! - `keeper` runs in `cove multiuser`, as root: for everyone with a Cove
-//!   session it asks billing their plan (every 10 min, so a new subscription
-//!   lifts the cap without a new session) and measures their home plus their
-//!   owner folder on the platform checkout, which their own account cannot
-//!   read. The answer goes to /run/cove/storage/<owner>.json, root-owned and
-//!   readable by the person's group only: a session cannot write its own number.
+//! - `keeper` runs in `cove multiuser`, as root: for every account with a
+//!   home (#821, 2026-12-01: not only those with a Cove session) it asks
+//!   billing their plan (every 10 min, so a new subscription lifts the cap
+//!   without a new session) and measures their home plus their owner folder
+//!   on the platform checkout, which their own account cannot read, apart
+//!   (`home_bytes`, `owner_bytes`) and together (`used`). The answer goes to
+//!   /run/cove/storage/<owner>.json, root-owned and readable by one group (the
+//!   shared ndexr group where the account is in it, so ops.ndexr.io can show
+//!   it, else the person's own): a session cannot write its own number.
 //! - The session (`cove serve`, as the person) reads it (`mine`). Over the cap
 //!   it takes no uploads and makes no new domains, and every agent turn is
 //!   about freeing space (`agent_brief`). Saving an open file still works: a
@@ -296,8 +299,8 @@ pub mod keep {
         measured: Option<SystemTime>,
     }
 
-    /// Someone with a Cove session: their ndexr username, and the home and
-    /// group of the account the session runs as.
+    /// An account the keeper measures: their ndexr username, the home of the
+    /// account it runs as, and the group that may read the answer.
     pub struct Person {
         pub owner: String,
         pub home: PathBuf,
@@ -323,8 +326,9 @@ pub mod keep {
     /// Every 10 s: for each person `people()` names, ask billing their plan
     /// when 10 min old, and measure when due - every 5 min, every minute once
     /// they are within 10% of the cap or over it (so getting back under shows
-    /// soon), or at once when their session poked. No cap, no walk: the
-    /// platform account's home is the whole repository.
+    /// soon), or at once when their session poked; with no cap, every 30 min
+    /// (the numbers are for ops.ndexr.io, nothing is held back). The platform
+    /// account's home is the whole repository: it is never walked.
     pub fn keeper(people: impl Fn() -> Vec<Person> + Send + 'static) {
         std::thread::spawn(move || {
             let mut known: HashMap<String, Known> = HashMap::new();
@@ -346,23 +350,26 @@ pub mod keep {
                             k.view.cap = cap;
                         }
                     }
-                    if k.view.cap > 0 {
+                    let platform_home = Path::new(crate::host::PLATFORM_DOMAINS).starts_with(&p.home);
+                    if !platform_home {
                         let poked = std::fs::metadata(p.home.join(".cache/cove/storage.poke")).and_then(|m| m.modified()).ok();
-                        let every = if k.view.used * 10 >= k.view.cap * 9 { 60 } else { 300 };
+                        let every = if k.view.cap == 0 { 1800 } else if k.view.used * 10 >= k.view.cap * 9 { 60 } else { 300 };
                         let due = match k.measured {
                             None => true,
                             Some(at) => at.elapsed().map_or(true, |e| e > Duration::from_secs(every)) || poked.is_some_and(|t| t > at),
                         };
                         if due {
-                            let mut roots = vec![p.home.clone()];
+                            let (home, mut top) = measure(std::slice::from_ref(&p.home));
                             // Their domains on the platform checkout, when they
                             // are not already under the home.
                             let owned = Path::new(crate::host::PLATFORM_DOMAINS).join(&p.owner);
-                            if owned.is_dir() && !owned.starts_with(&p.home) {
-                                roots.push(owned);
-                            }
-                            let (used, top) = measure(&roots);
-                            k.view.used = used;
+                            let (folder, more) = if owned.is_dir() && !owned.starts_with(&p.home) { measure(&[owned]) } else { (0, Vec::new()) };
+                            top.extend(more);
+                            top.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+                            top.truncate(25);
+                            k.view.home_bytes = home;
+                            k.view.owner_bytes = folder;
+                            k.view.used = home + folder;
                             k.view.top = top;
                             k.view.measured = now_secs();
                             k.measured = Some(SystemTime::now());
@@ -375,7 +382,7 @@ pub mod keep {
                             changed = true;
                         }
                     } else if k.view.measured != 0 {
-                        k.view = StorageView { plan: k.view.plan.clone(), ..Default::default() };
+                        k.view = StorageView { plan: k.view.plan.clone(), cap: k.view.cap, ..Default::default() };
                         changed = true;
                     }
                     if changed || !super::file_for(&p.owner).exists() {

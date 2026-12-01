@@ -1225,13 +1225,20 @@ impl AgentPane {
                 } else {
                     ui.label(RichText::new("idle").size(11.0).color(theme::hush()));
                 }
+                // Only into the room left of the switches: drawn regardless,
+                // the cost landed on top of "auto-run" (#954). Short of room,
+                // the plan's figure drops its words, then both go.
                 if !narrow {
                     let (api, plan) = spent;
                     if plan > 0.0 {
-                        ui.label(RichText::new(format!("≈${plan:.2} on your plan")).monospace().size(11.0).color(theme::hush()))
-                            .on_hover_text("what the turns shown here that your plan paid for would have cost on the API - not money spent");
+                        let text = format!("≈${plan:.2}");
+                        let text = if ui.available_width() > 170.0 { format!("{text} on your plan") } else { text };
+                        if ui.available_width() > 70.0 {
+                            ui.label(RichText::new(text).monospace().size(11.0).color(theme::hush()))
+                                .on_hover_text("what the turns shown here that your plan paid for would have cost on the API - not money spent");
+                        }
                     }
-                    if api > 0.0 {
+                    if api > 0.0 && ui.available_width() > 60.0 {
                         ui.label(RichText::new(format!("${api:.2}")).monospace().size(11.0).color(theme::hush())).on_hover_text("what the turns shown here billed to the API cost");
                     }
                 }
@@ -1491,7 +1498,7 @@ impl AgentPane {
                             ui.add_space(3.0);
                             k += 1;
                         }
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if going {
                                 // Stop sits with the work it stops, not in the bubble.
                                 if !t.id.starts_with('+') && crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Stop, 22.0, theme::surface_hi(), theme::alt(), true).on_hover_text("stop this run").clicked() {
@@ -1551,15 +1558,17 @@ impl AgentPane {
                                         }
                                     }
                                 }
+                                // In the row's flow, after Listen: laid right to
+                                // left over the rest, it was drawn on top of
+                                // Copy and Listen in a narrow pane (#954).
                                 if let Some(c) = s.costs.get(&t.id) {
                                     let (text, tip) = if s.subs.contains(&t.id) {
                                         (format!("≈${c:.2} on your plan"), "what this turn would have cost on the API; your plan paid for it")
                                     } else {
                                         (format!("${c:.2}"), "what this turn cost, billed to the API")
                                     };
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(RichText::new(text).monospace().size(10.5).color(theme::hush())).on_hover_text(tip);
-                                    });
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new(text).monospace().size(10.5).color(theme::hush())).on_hover_text(tip);
                                 }
                             }
                         });
@@ -2251,7 +2260,14 @@ pub struct Provenance {
 /// one of those steps.
 pub fn edit_target(step: &str) -> Option<&str> {
     let (name, what) = step.split_once(" · ")?;
-    (matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") && !what.is_empty()).then_some(what)
+    (matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") && !what.is_empty() && !plan_file(what)).then_some(what)
+}
+
+/// The agent's own plan (~/.claude/plans/<three-words>-<hash>.md): its working
+/// notes, not a file of the site, so a turn never names it (#954: the id
+/// "deep-drifting-flurry-of-e985d189-….md" sat in the turn's header).
+fn plan_file(path: &str) -> bool {
+    path.contains("/.claude/plans/")
 }
 
 pub fn provenance(events: &[AgentEvent]) -> Provenance {
@@ -2263,7 +2279,7 @@ pub fn provenance(events: &[AgentEvent]) -> Provenance {
         match name {
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
                 acted = true;
-                if !what.is_empty() && !p.changed.iter().any(|c| c == what) {
+                if !what.is_empty() && !plan_file(what) && !p.changed.iter().any(|c| c == what) {
                     p.changed.push(what.to_owned());
                 }
             }

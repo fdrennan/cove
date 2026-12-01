@@ -271,6 +271,16 @@ fn main() {
             let name = f.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/");
             document.set_title(&format!("{name} · Cove"));
         }
+        // ?project=<host> opens that project by name (#951: multiuser.rs
+        // session_on), the address no longer showing a path on the server.
+        let project = web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .and_then(|s| web_sys::UrlSearchParams::new_with_str(&s).ok())
+            .and_then(|p| p.get("project"))
+            .filter(|h| !h.is_empty() && h.len() < 254 && !h.contains("..") && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)));
+        if let (None, Some(h)) = (&folder, &project) {
+            document.set_title(&format!("{h} · Cove"));
+        }
         // The public view (view.rs): /view/, the page nobody signed in for.
         let public = dir == "/view";
         if public {
@@ -284,7 +294,7 @@ fn main() {
                     if public {
                         Ok(Box::new(ui::front::view::ViewApp::new(cc, backend)) as Box<dyn eframe::App>)
                     } else {
-                        Ok(Box::new(ui::app::App::new(cc, backend, folder)) as Box<dyn eframe::App>)
+                        Ok(Box::new(ui::app::App::new(cc, backend, folder).with_project(project)) as Box<dyn eframe::App>)
                     }
                 }),
             )

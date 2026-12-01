@@ -467,6 +467,16 @@ pub struct App {
 }
 
 impl App {
+    /// Open the project named `host` once the projects are listed (a
+    /// ?project= address, #951).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn with_project(mut self, host: Option<String>) -> Self {
+        if let Some(h) = host {
+            self.ide.launch_project(h);
+        }
+        self
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, backend: Backend, folder: Option<String>) -> Self {
         theme::apply(&cc.egui_ctx);
         let mut saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
@@ -1653,6 +1663,12 @@ impl App {
                     if help.on_hover_text("help: show me how, a request, shortcuts (F1)").clicked() {
                         self.help_open = !self.help_open;
                     }
+                    // Beside Help, the same Projects panel as the + in the
+                    // project tabs (#937): a first project should not need
+                    // finding that + first.
+                    if self.mode == Mode::Ide && crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::NEW_PROJECT, crate::ui::kit::bar::Weight::Secondary).clicked() {
+                        self.ide.new_tab();
+                    }
                     if self.mode == Mode::Ide {
                         self.ide.push_button(ui, ctx, "Save");
                         // Every save is a version, and going back to one sits
@@ -1706,10 +1722,15 @@ impl App {
         let after = |key: &str| banner.split(" · ").find_map(|p| p.strip_prefix(key)).and_then(|v| v.split_whitespace().next()).map(str::to_owned);
         let r_version = banner.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned);
         let py = after("Python ");
-        let chip = match (&r_version, &py) {
-            (Some(r), Some(p)) => format!("R {r} · Py {p} ▾"),
-            (Some(r), None) => format!("R {r} ▾"),
-            _ => "starting… ▾".to_owned(),
+        // The session's real state once it has one: a banner without a
+        // version used to leave "starting…" here for good (#952).
+        let state = self.ide.session_state(Lang::R);
+        let chip = match (&r_version, &py, &state) {
+            (Some(r), Some(p), _) => format!("R {r} · Py {p} ▾"),
+            (Some(r), None, _) => format!("R {r} ▾"),
+            (None, _, Some(Ok(()))) => "R ready ▾".to_owned(),
+            (None, _, Some(Err(_))) => "R stopped ▾".to_owned(),
+            (None, _, None) => "starting… ▾".to_owned(),
         };
         let quota = self.ide.app_quota();
         let env_r = ui.menu_button(RichText::new(chip).monospace().size(11.0).color(theme::text()), |ui| {
@@ -1721,7 +1742,13 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(v).monospace().size(12.0).color(theme::text_strong())).wrap());
                 });
             };
-            row(ui, "R", if banner.is_empty() { "starting…" } else { banner.split(" · ").next().unwrap_or("") });
+            let r_row = match &state {
+                Some(Err(why)) => format!("stopped: {why}"),
+                _ if !banner.is_empty() => banner.split(" · ").next().unwrap_or("").to_owned(),
+                Some(Ok(())) => "ready".to_owned(),
+                None => "starting…".to_owned(),
+            };
+            row(ui, "R", &r_row);
             row(ui, "Python", py.as_deref().unwrap_or("not started (reticulate starts it on first use)"));
             if let Some(m) = banner.split(" · ").find(|p| p.starts_with("env/") || p.contains('/')) {
                 row(ui, "Environment", m);
@@ -3082,6 +3109,14 @@ impl App {
         if !self.about {
             return;
         }
+        // A self-hosted server before its first project: what to do next, not
+        // internals (#871; operator, 2026-11-27, on a fresh --server install:
+        // "cove deployment on launch is not helpful, need user guide and
+        // system setup for them").
+        if self.first_run_server() {
+            self.first_run_checklist(ctx);
+            return;
+        }
         let r = egui::Modal::new("about".into()).show(ctx, |ui| {
             ui.set_width(520.0f32.min(ctx.content_rect().width() - 40.0));
             ui.heading("Cove");
@@ -3098,6 +3133,69 @@ impl App {
             ui.button("Close").clicked()
         });
         if r.inner || r.should_close() {
+            self.about = false;
+        }
+    }
+
+    /// A Cove session of a self-hosted multi-user server (not ndexr's own),
+    /// whose person has no project yet.
+    fn first_run_server(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let served = web_sys::window().and_then(|w| w.location().pathname().ok()).is_some_and(|p| p.starts_with("/s/"));
+            let platform = self.settings.lock().unwrap().as_ref().is_none_or(|v| v.platform);
+            return served && !platform && self.ide.no_project_yet();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        false
+    }
+
+    /// The first-run checklist in About's place: the server's state for its
+    /// admin, then the person's two first steps.
+    fn first_run_checklist(&mut self, ctx: &egui::Context) {
+        let stack_ok = self.settings.lock().unwrap().as_ref().is_some_and(|v| v.stack.ok);
+        #[cfg(target_arch = "wasm32")]
+        let (https, origin) = {
+            let loc = web_sys::window().map(|w| w.location());
+            (loc.as_ref().and_then(|l| l.protocol().ok()).is_some_and(|p| p == "https:"), loc.and_then(|l| l.origin().ok()).unwrap_or_default())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (https, origin) = (true, String::new());
+        let (mut claude, mut project) = (false, false);
+        let r = egui::Modal::new("about".into()).show(ctx, |ui| {
+            ui.set_width(520.0f32.min(ctx.content_rect().width() - 40.0));
+            ui.heading("Your Cove server");
+            ui.add_space(4.0);
+            let row = |ui: &mut egui::Ui, good: bool, what: &str, how: &str| {
+                ui.horizontal_wrapped(|ui| {
+                    theme::state_mark(ui, if good { theme::State::Good } else { theme::State::Attention }, what);
+                    ui.label(RichText::new(how).size(13.0).color(theme::text()));
+                });
+            };
+            row(ui, true, "Version", &format!("Cove {}", env!("CARGO_PKG_VERSION")));
+            row(ui, stack_ok, "Software stack", if stack_ok { "mounted: R, Python, Julia and their packages are ready" } else { "not mounted yet: Set up Cove in Help sets it up" });
+            row(ui, https, "HTTPS", if https { "on" } else { "off: sign-in needs HTTPS - put the server behind a certificate" });
+            ui.horizontal_wrapped(|ui| {
+                theme::state_mark(ui, theme::State::Idle, "Who can sign in");
+                ui.hyperlink_to(RichText::new("the server's admin page ↗").size(13.0), format!("{origin}/admin"));
+            });
+            ui.hyperlink_to(RichText::new("The server guide ↗").size(13.5), "https://ndexr.io/server-guide.md");
+            ui.add_space(8.0);
+            ui.label(RichText::new("Then, for each person").size(13.5).strong().color(theme::text_strong()));
+            ui.horizontal_wrapped(|ui| {
+                claude = ui.button("1 · Connect Claude").clicked();
+                project = ui.add(theme::primary_button("2 · Create a project")).clicked();
+            });
+            ui.add_space(6.0);
+            ui.button("Close").clicked()
+        });
+        if claude {
+            self.setup.start_claude(ctx);
+        }
+        if project {
+            self.ide.new_tab();
+        }
+        if r.inner || r.should_close() || claude || project {
             self.about = false;
         }
     }
@@ -4901,7 +4999,7 @@ impl eframe::App for App {
         if let Some(home) = self.probe.lock().unwrap().as_ref().map(|p| p.home.clone()) {
             if self.ide.home != home {
                 self.ide.home = home.clone();
-                self.ndexr_due = self.saved.domain.is_none() && self.folder.is_none() && !home.is_empty();
+                self.ndexr_due = self.saved.domain.is_none() && self.folder.is_none() && !self.ide.opening() && !home.is_empty();
             }
         }
         if self.ndexr_due && self.ide.own_site_settled() {
@@ -4952,6 +5050,7 @@ impl eframe::App for App {
         }
 
         self.ide.hold_shots = self.request.is_some();
+        self.release.hold = self.setup.open || self.ide.no_project_yet();
         self.release.ui(root, ctx, &self.backend);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(u) = &self.updater {
