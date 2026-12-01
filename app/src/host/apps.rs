@@ -122,10 +122,13 @@ pub fn framework(dir: &Path, language: &str) -> &'static str {
 
 /// Where a port app is seen (AppStatus `seen_at`). On ndexr's own servers,
 /// not in a cell, Up routes the domain's vhost to the port (route-app.sh), so
-/// its public address is the place. Everywhere else - this computer, a
-/// person's cell (whose domain goes to the cell's Shiny, nginx cell.conf), a
-/// customer's own server - nothing routes a domain to it, and Cove's own
-/// /port/<n>/ shows it, behind Cove's sign-in.
+/// its public address is the place. On a server of someone's own, Cove itself
+/// answers at the project's name: `cove serve` (server.rs, project_port) and
+/// `cove multiuser` with COVE_NAME set (server/routes.rs, under COVE_NAME's
+/// domain). This computer and a person's cell (whose domain goes to the
+/// cell's Shiny, nginx cell.conf) have no such name, so Cove's own
+/// /port/<n>/ shows it, behind Cove's sign-in; it is the place shown
+/// everywhere but the platform.
 fn seen_at(kind: &str, port: &str) -> String {
     let port = port.trim();
     if kind != "port" || port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {

@@ -266,9 +266,12 @@ fn account(name: &str) -> Option<Account> {
 
 /// Every account that may sign in here and has a home on this machine
 /// (storage.rs keeper, #821). The passwd database through getpwent, so
-/// directory-service accounts count too; read only from the keeper's thread.
+/// directory-service accounts count too. getpwent walks one shared cursor,
+/// so the storage keeper and the routes scan take turns (`PWENT`).
 fn home_accounts(c: &Conf) -> Vec<Account> {
+    static PWENT: Mutex<()> = Mutex::new(());
     let mut names: Vec<String> = Vec::new();
+    let held = PWENT.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         libc::setpwent();
         loop {
@@ -283,6 +286,7 @@ fn home_accounts(c: &Conf) -> Vec<Account> {
         }
         libc::endpwent();
     }
+    drop(held);
     names.sort();
     names.dedup();
     names.iter().filter(|n| valid_user(n)).filter_map(|n| account(n)).filter(|a| may_sign_in(a, c).is_ok() && Path::new(&a.home).is_dir() && a.home != "/").collect()
@@ -891,12 +895,8 @@ fn account_for(ctx: &Ctx, user: &str) -> Result<Account, String> {
 /// owner folder (~/ndexr/src/domains/<them>/<host> - owner folders are ndexr
 /// usernames). Read as root; only folder names and marker files are looked at.
 fn person_domains(user: &str, a: &Account) -> Vec<(String, String)> {
-    let home = Path::new(&a.home);
-    let mut roots = vec![home.join("domains").join(user), home.join("ndexr/src/domains").join(user)];
-    // A cell-style checkout holds only the person's own domains, flat.
-    roots.push(home.join("domains"));
     let mut out: Vec<(String, String)> = Vec::new();
-    for root in roots {
+    for root in person_roots(user, a) {
         for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
             if let Some(d) = crate::host::domain_at(&e.path()) {
                 if !out.iter().any(|(h, _)| *h == d.host) {
@@ -907,6 +907,13 @@ fn person_domains(user: &str, a: &Account) -> Vec<(String, String)> {
     }
     out.sort();
     out
+}
+
+/// The folders a person's domains are in (`person_domains`).
+fn person_roots(user: &str, a: &Account) -> Vec<PathBuf> {
+    let home = Path::new(&a.home);
+    // A cell-style checkout holds only the person's own domains, flat.
+    vec![home.join("domains").join(user), home.join("ndexr/src/domains").join(user), home.join("domains")]
 }
 
 /// The domains a person may work on: their own and those shared with them to
@@ -2154,10 +2161,17 @@ fn page(title: &str, body: String) -> String {
 }
 
 fn login_page(msg: &str) -> Resp {
+    login_page_to(msg, "")
+}
+
+/// The sign-in form, coming back to `next` afterwards (a project at its own
+/// name sent the person here, route_project).
+fn login_page_to(msg: &str, next: &str) -> Resp {
+    let next = if next.is_empty() { String::new() } else { format!("<input type=hidden name=next value=\"{}\">", esc(next)) };
     let err = if msg.is_empty() { String::new() } else { format!("<p class=err>{}</p>", esc(msg)) };
     html(
         if msg.is_empty() { 200 } else { 401 },
-        page("sign in", format!("<form class=box method=post action=/login><b>Cove</b><p class=mute>Sign in with your account on this machine.</p>{err}<label>Username<input name=user autocomplete=username autofocus required></label><label>Password<input name=pass type=password autocomplete=current-password required></label><button>Sign in</button></form>")),
+        page("sign in", format!("<form class=box method=post action=/login><b>Cove</b><p class=mute>Sign in with your account on this machine.</p>{err}{next}<label>Username<input name=user autocomplete=username autofocus required></label><label>Password<input name=pass type=password autocomplete=current-password required></label><button>Sign in</button></form>")),
     )
 }
 
@@ -2189,7 +2203,10 @@ fn sign_in(ctx: &Ctx, req: &mut Request) -> Resp {
             ctx.cookies.lock().unwrap().insert(sid.clone(), Signin { user: user.clone(), expires: Instant::now() + Duration::from_secs(12 * 3600) });
             audit(ctx, &user, "sign-in", if is_admin(ctx, &user) { "admin" } else { "" });
             let secure = get_header(req, "X-Forwarded-Proto") == Some("https");
-            redirect("/").with_header(header("Set-Cookie", &format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{}", if secure { "; Secure" } else { "" })))
+            // Back to the project that sent them, when it is one of this
+            // server's names; else Cove.
+            let to = f.get("next").filter(|n| crate::server::routes::domain().is_some_and(|d| crate::server::back_inside(n, d))).map_or("/", String::as_str);
+            redirect(to).with_header(header("Set-Cookie", &format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{}{}", if secure { "; Secure" } else { "" }, cookie_domain())))
         }
         Err(e) => {
             ctx.failures.lock().unwrap().entry(user.clone()).or_insert((0, Instant::now())).0 += 1;
@@ -2772,7 +2789,120 @@ fn acting_banner(who: &str, me: &str) -> String {
     )
 }
 
-fn handle(ctx: &Ctx, mut req: Request) {
+// ── projects at their own names ─────────────────────────────────────────────
+
+/// This server's own name, COVE_NAME, as routes.rs compares names; empty when
+/// it is unset.
+fn cove_name() -> String {
+    std::env::var("COVE_NAME").map(|n| crate::server::routes::norm(&n)).unwrap_or_default()
+}
+
+/// The sign-in cookie's Domain when this server routes projects: the domain,
+/// so `<project>.<domain>` sees the sign-in made at COVE_NAME (as `cove
+/// serve`'s cookie_domain). Nothing otherwise - the cookie stays host-only.
+fn cookie_domain() -> String {
+    crate::server::routes::domain().map(|d| format!("; Domain={d}")).unwrap_or_default()
+}
+
+/// The name a request was sent to: the front proxy's X-Forwarded-Host when
+/// the request came from this machine (Caddy, nginx), else its Host - so a
+/// visitor from outside cannot pick a project by a header.
+fn asked_host(req: &Request) -> Option<String> {
+    let local = req.remote_addr().is_some_and(|a| a.ip().is_loopback());
+    let h = local.then(|| get_header(req, "X-Forwarded-Host")).flatten().or_else(|| get_header(req, "Host"))?;
+    crate::server::name_in(h)
+}
+
+/// The browser's cookies without this server's own: a project never sees a
+/// Cove sign-in, which would let its owner act as whoever visited.
+fn cookies_for_project(req: &Request) -> String {
+    req.headers()
+        .iter()
+        .filter(|h| h.field.equiv("Cookie"))
+        .flat_map(|h| h.value.as_str().split(';'))
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && !c.starts_with(&format!("{COOKIE}=")) && !c.starts_with(&format!("{ACT_AS}=")))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Whoever is signed in may open this private project: its owner, someone
+/// it is shared with to work on (shares.rs), or an admin.
+fn may_open(ctx: &Ctx, req: &Request, r: &crate::server::routes::Route) -> bool {
+    let Some(who) = caller(ctx, req) else { return false };
+    who == r.owner || is_admin(ctx, &who) || account_for(ctx, &who).is_ok_and(|a| workable_domains(&who, &a).iter().any(|(h, _)| *h == r.host))
+}
+
+/// A project at its own name (routes.rs, operator 2026-12-01: Cove serves
+/// the box's domain and its wildcard itself): the whole request to the
+/// project's port, websockets too. Open when the project is public
+/// (APP_PUBLIC=1); else only to `may_open`, and anyone else signs in at this
+/// server and comes back. A name under the domain that no project has gets a
+/// page saying so, not a 502. Anything else is handed back to be served as
+/// before: this server's own name, inlet.* and positron.* (`kind_of_host`),
+/// names outside the domain, and every request when routes are off (no
+/// COVE_NAME - cove.ndexr.io's server on the platform).
+fn route_project(ctx: &Ctx, req: Request, url: &str) -> Option<Request> {
+    let Some(domain) = crate::server::routes::domain() else { return Some(req) };
+    let Some(name) = asked_host(&req) else { return Some(req) };
+    if name == cove_name() || !crate::server::routes::under(&name, domain) || kind_of_host(&name) != Kind::Ide {
+        return Some(req);
+    }
+    let Some(r) = crate::server::routes::find(&name) else {
+        let _ = req.respond(html(404, page("not found", format!("<main><p>No project answers at {}.</p></main>", esc(&name)))));
+        return None;
+    };
+    if r.public || may_open(ctx, &req, &r) {
+        let cookie = cookies_for_project(&req);
+        crate::server::pass_through(req, r.port, url, &name, Some(cookie));
+        return None;
+    }
+    let to = match &ctx.conf.auth {
+        Auth::Pam => format!("https://{}/login?next={}", cove_name(), encode(&format!("https://{name}{url}"))),
+        Auth::Proxy { .. } => sign_in_url(&req, url),
+    };
+    let _ = req.respond(redirect(&to));
+    None
+}
+
+/// Every account's projects that run on a port (.cove/app.env APP_KIND=port
+/// with an APP_PORT), for the routes table. A person's folders are where
+/// their sessions find them (`person_roots`) and, on a server of someone's
+/// own, Cove's projects folder (host.rs projects_root: ~/.cove/projects, or
+/// the folder chosen in Settings). An account someone signs in as (run-as)
+/// is owned under their name, as the storage keeper counts it.
+fn routable_projects(ctx: &Ctx, accounts: &[Account]) -> Vec<crate::server::routes::Route> {
+    let mut out = Vec::new();
+    for a in accounts {
+        let owner = ctx.conf.run_as.iter().find(|(_, to)| **to == a.name).map(|(from, _)| from.clone()).unwrap_or_else(|| a.name.clone());
+        let home = Path::new(&a.home);
+        let mut roots = person_roots(&owner, a);
+        roots.push(home.join(".cove/projects"));
+        let chosen = std::fs::read(home.join(".config/ndexr/cove.json")).ok().and_then(|b| serde_json::from_slice::<crate::api::Settings>(&b).ok()).map(|s| s.projects_dir.trim().to_owned()).unwrap_or_default();
+        if Path::new(&chosen).is_absolute() {
+            roots.push(PathBuf::from(chosen));
+        }
+        for e in roots.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten()) {
+            let dir = e.path();
+            let host = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if !crate::host::is_host_name(&host) || !dir.is_dir() {
+                continue;
+            }
+            let env = std::fs::read_to_string(crate::project::dotcove::contract_dir(&dir).join("app.env")).unwrap_or_default();
+            let kv = crate::host::apps::read_env(&env);
+            let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+            if get("APP_KIND") != Some("port") {
+                continue;
+            }
+            if let Some(port) = get("APP_PORT").and_then(|p| p.parse::<u16>().ok()) {
+                out.push(crate::server::routes::Route { host, owner: owner.clone(), project_dir: dir.display().to_string(), port, public: get("APP_PUBLIC") == Some("1") });
+            }
+        }
+    }
+    out
+}
+
+fn handle(ctx: &Ctx, req: Request) {
     let url = req.url().to_owned();
     let path = url.split('?').next().unwrap_or("/").to_owned();
     let method = req.method().clone();
@@ -2780,7 +2910,9 @@ fn handle(ctx: &Ctx, mut req: Request) {
     // A certificate for a name, asked by the server's front (Caddy's on-demand
     // TLS, `cove setup-front`) before it issues one: yes only for this
     // server's own name, COVE_NAME in /etc/cove/multiuser.env - an
-    // organisation's Cove at its own address (2026-11-24).
+    // organisation's Cove at its own address (2026-11-24) - and for the names
+    // its routes table holds (routes.rs), so no certificate is issued for a
+    // name nobody's project has.
     if path == "/__tls/ask" {
         let asked = url
             .split_once('?')
@@ -2791,10 +2923,11 @@ fn handle(ctx: &Ctx, mut req: Request) {
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        let ours = std::env::var("COVE_NAME").is_ok_and(|n| !asked.is_empty() && n.trim().eq_ignore_ascii_case(&asked));
+        let ours = !asked.is_empty() && (std::env::var("COVE_NAME").is_ok_and(|n| n.trim().eq_ignore_ascii_case(&asked)) || crate::server::routes::find(&asked).is_some());
         let _ = req.respond(Response::from_string(if ours { "yes" } else { "not a name this Cove serves" }).with_status_code(if ours { 200 } else { 404 }));
         return;
     }
+    let Some(mut req) = route_project(ctx, req, &url) else { return };
     if path == "/__rstudio_gate" {
         let resp = rstudio_gate(ctx, &req);
         let _ = req.respond(resp);
@@ -2835,13 +2968,13 @@ fn handle(ctx: &Ctx, mut req: Request) {
     let banner = acting.as_deref().zip(real.as_deref()).map(|(a, r)| acting_banner(a, r));
     let who = if path == "/admin" || path.starts_with("/admin/") { real.clone() } else { acting.clone().or_else(|| real.clone()) };
     let resp = match (method, path.as_str(), who) {
-        (Method::Get, "/login", _) if pam => login_page(""),
+        (Method::Get, "/login", _) if pam => login_page_to("", query(&url).get("next").map_or("", String::as_str)),
         (Method::Post, "/login", _) if pam && same_origin(&req) => sign_in(ctx, &mut req),
         (Method::Get, "/logout", _) if pam => {
             if let Some(sid) = cookie(&req) {
                 ctx.cookies.lock().unwrap().remove(&sid);
             }
-            redirect("/login").with_header(header("Set-Cookie", &format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")))
+            redirect("/login").with_header(header("Set-Cookie", &format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", cookie_domain())))
         }
         (_, _, None) => {
             if !pam && *req.method() == Method::Get && !path.contains("/api/") && signing_up(ctx, &req) {
@@ -3192,6 +3325,25 @@ pub fn main(args: &[String]) -> i32 {
     };
     let ctx = Arc::new(Ctx { conf, web, exe, sessions: Default::default(), cookies: Default::default(), failures: Default::default(), modules: Default::default(), audit: Default::default(), people });
     reaper(ctx.clone());
+    // Projects at their own names under COVE_NAME's domain (routes.rs). Off
+    // without COVE_NAME: on the platform nginx and the R router route.
+    let domain = crate::api::primary_domain(&cove_name());
+    if !domain.is_empty() {
+        let path = crate::server::routes::db_path();
+        let rctx = ctx.clone();
+        let accounts: Mutex<(Option<Instant>, Vec<Account>)> = Mutex::new((None, Vec::new()));
+        let scan = move || {
+            let mut list = accounts.lock().unwrap();
+            if list.0.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                *list = (Some(Instant::now()), home_accounts(&rctx.conf));
+            }
+            routable_projects(&rctx, &list.1)
+        };
+        match crate::server::routes::start(&path, &domain, scan) {
+            Ok(()) => println!("multiuser: projects at their own names under {domain} ({})", path.display()),
+            Err(e) => eprintln!("multiuser: no project routing - {e}"),
+        }
+    }
     {
         // Domains shared to work on: the units match the database within 20 s
         // of any change, wherever it was made (a platform session writes

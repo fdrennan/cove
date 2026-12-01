@@ -1759,6 +1759,10 @@ pub struct Ide {
     /// and starter, offered in the Projects flow once the list is here, or
     /// opened when it exists. Nothing is made until the person presses Create.
     new_ask: Option<(String, String)>,
+    /// The project new_ask opened, and when: the start-up folder that comes
+    /// after it (a first visit's own site, relayed through app.rs as a folder)
+    /// does not take its place for the next 30 s.
+    asked_open: Option<(String, f64)>,
     /// The person's home (the app's probe), for their own ndexr at ~/ndexr.
     pub home: String,
     /// A folder the Domain menu asked to open as the project (app.rs takes
@@ -2187,6 +2191,7 @@ impl Ide {
             restore: None,
             folder_domain: None,
             new_ask: crate::ui::learn::url_ask().map(|a| (a.host, a.starter)),
+            asked_open: None,
             home: String::new(),
             want_folder: None,
             want_access: None,
@@ -2778,7 +2783,11 @@ impl Ide {
             };
             if let Some(d) = found {
                 self.folder_domain = None;
-                if let Some(d) = d {
+                // A project a link or Learn asked for a moment ago stays: this
+                // folder was the session's start, relayed late (new_ask).
+                let now = ctx.input(|i| i.time);
+                let asked = self.asked_open.take().filter(|(h, t)| now - t < 30.0 && self.domain.as_ref().is_some_and(|c| c.host == *h));
+                if let Some(d) = d.filter(|_| asked.is_none()) {
                     self.restore = None;
                     self.own_opened = true;
                     if self.domain.as_ref().is_none_or(|c| c.host != d.host) {
@@ -2794,8 +2803,10 @@ impl Ide {
         // both carry Learn's); another one waits for that to close. It waits
         // for the start to settle (own site, a ?folder=, the last project,
         // home): opened before, it was covered a frame later by the project
-        // the session would have opened anyway (measured 2026-12-01).
-        let settled = self.own_new_done && self.folder_domain.is_none() && self.restore.is_none() && (self.own_opened || self.domain.is_some());
+        // the session would have opened anyway - a first visit's own site
+        // goes on through app.rs as start_fresh, then a folder (measured
+        // 2026-12-01, a headless test opening learn.ndexr.io by link).
+        let settled = self.own_new_done && self.folder_domain.is_none() && self.start_fresh.is_none() && self.restore.is_none() && (self.own_opened || self.domain.is_some());
         if let Some((host, starter)) = self.new_ask.clone().filter(|_| settled) {
             if self.choosing.as_ref().is_some_and(|c| c.host == host) {
                 self.new_ask = None;
@@ -2811,6 +2822,7 @@ impl Ide {
                     if let Some(d) = v.iter().find(|d| d.host == host).cloned() {
                         self.restore = None;
                         self.own_opened = true;
+                        self.asked_open = Some((d.host.clone(), ctx.input(|i| i.time)));
                         if self.domain.as_ref().is_some_and(|c| c.host == d.host) {
                             crate::ui::learn::event("project.opened", &d.host, "", "");
                         } else {
