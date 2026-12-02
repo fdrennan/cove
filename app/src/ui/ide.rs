@@ -8542,6 +8542,7 @@ impl Ide {
         let mut fav_only = self.fav_only;
         egui::Modal::new(egui::Id::new("new-project")).show(ctx, |ui| {
             ui.set_width(w);
+            ui.set_max_width(w);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Projects").font(theme::display(if desk { 24.0 } else { 20.0 })).color(theme::text_strong()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -12257,27 +12258,41 @@ fn library_controls(ui: &mut egui::Ui, lib: &mut crate::project::library::Librar
             }
         }
         ui.add_space(6.0);
-        egui::ComboBox::from_id_salt("projects-group").selected_text(format!("Group: {}", lib.group.word())).width(if desk { 190.0 } else { 150.0 }).show_ui(ui, |ui| {
-            for g in GroupBy::ALL {
-                ui.selectable_value(&mut lib.group, g, g.word());
-            }
-        });
-        egui::ComboBox::from_id_salt("projects-sort").selected_text(format!("Sort: {}", lib.sort.word())).width(if desk { 200.0 } else { 160.0 }).show_ui(ui, |ui| {
-            for o in Sort::ALL {
-                ui.selectable_value(&mut lib.sort, o, o.word());
-            }
-        });
         let shown = if lib.only.is_empty() { "Everything".to_owned() } else { lib.only.clone() };
-        egui::ComboBox::from_id_salt("projects-only").selected_text(format!("Show: {shown}")).width(if desk { 190.0 } else { 150.0 }).show_ui(ui, |ui| {
-            ui.selectable_value(&mut lib.only, String::new(), "Everything");
-            for st in Status::ALL {
-                ui.selectable_value(&mut lib.only, st.word().to_owned(), format!("{} {}", st.mark(), st.word()));
-            }
-            for c in lib.collections() {
-                ui.selectable_value(&mut lib.only, c.clone(), c);
-            }
-        });
-        ui.checkbox(&mut lib.show_archived, "Archived too");
+        let pickers = |ui: &mut egui::Ui, lib: &mut crate::project::library::Library| {
+            egui::ComboBox::from_id_salt("projects-group").selected_text(format!("Group: {}", lib.group.word())).width(190.0).show_ui(ui, |ui| {
+                for g in GroupBy::ALL {
+                    ui.selectable_value(&mut lib.group, g, g.word());
+                }
+            });
+            egui::ComboBox::from_id_salt("projects-sort").selected_text(format!("Sort: {}", lib.sort.word())).width(200.0).show_ui(ui, |ui| {
+                for o in Sort::ALL {
+                    ui.selectable_value(&mut lib.sort, o, o.word());
+                }
+            });
+            egui::ComboBox::from_id_salt("projects-only").selected_text(format!("Show: {shown}")).width(190.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut lib.only, String::new(), "Everything");
+                for st in Status::ALL {
+                    ui.selectable_value(&mut lib.only, st.word().to_owned(), format!("{} {}", st.mark(), st.word()));
+                }
+                for c in lib.collections() {
+                    ui.selectable_value(&mut lib.only, c.clone(), c);
+                }
+            });
+            ui.checkbox(&mut lib.show_archived, "Archived too");
+        };
+        if desk {
+            pickers(ui, lib);
+        } else {
+            // A phone: the three pickers were wider than the screen and
+            // pushed the dialog off its left edge (operator's iPhone,
+            // 2026-12-02): one Arrange menu holds them.
+            let word = if lib.organised() { "Arrange ✓" } else { "Arrange" };
+            ui.menu_button(RichText::new(word).size(12.5), |ui| {
+                ui.set_min_width(240.0);
+                ui.vertical(|ui| pickers(ui, lib));
+            });
+        }
     });
 }
 
