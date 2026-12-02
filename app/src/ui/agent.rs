@@ -374,6 +374,11 @@ pub struct AgentPane {
     pub carry: Option<Carry>,
     /// Run the code the agent replies with as it arrives, without a click.
     auto_run: Arc<AtomicBool>,
+    /// A Run was clicked this frame: the IDE brings that console forward
+    /// (operator, 2026-12-02: "it should open up the console when i push it
+    /// not remain on the agents tab"). Code run on its own, as it arrives,
+    /// leaves the view where it is.
+    pub ran_by_hand: Option<Lang>,
     /// The R console under the thread (Ide draws it).
     pub split: bool,
     /// The composer's height last frame. The thread takes what is left above
@@ -547,6 +552,7 @@ impl Default for AgentPane {
             share_console: true,
             carry: None,
             auto_run: Default::default(),
+            ran_by_hand: None,
             split: false,
             composer_h: 120.0,
             reveal: HashMap::new(),
@@ -1136,6 +1142,7 @@ impl AgentPane {
             self.draft_saved = self.input.clone();
         }
         let mut run: Vec<(Lang, String)> = std::mem::take(&mut self.st.lock().unwrap().outbox);
+        let auto_n = run.len();
         if self.st.lock().unwrap().loaded_for != d.host {
             self.load(backend, ctx, &d.host);
             load_know(&self.know, backend, ctx, d);
@@ -1860,6 +1867,7 @@ impl AgentPane {
                 self.send(backend, ctx, &d.host, console_tail);
             }
         }
+        self.ran_by_hand = run.get(auto_n..).and_then(|clicked| clicked.last()).map(|(l, _)| *l);
         run
     }
 

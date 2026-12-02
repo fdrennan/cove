@@ -4651,6 +4651,20 @@ impl Ide {
         crate::ui::ide::term::signin_link_in(&rows, cols)
     }
 
+    /// A Run clicked in an agent's thread: the console it ran in comes
+    /// forward, so the output is what the person sees next. Shell code goes
+    /// to the Terminal; R, Python and Julia to the Console.
+    fn bring_console_for(&mut self, lang: Option<Lang>) {
+        match lang {
+            Some(Lang::Shell) => self.bring(Tab::Terminal),
+            Some(l) => {
+                self.bring(Tab::Console);
+                self.lang = l;
+            }
+            None => {}
+        }
+    }
+
     /// Bring `t` forward in whichever window holds it.
     pub fn bring(&mut self, t: Tab) {
         match t {
@@ -4970,6 +4984,8 @@ impl Ide {
         for (lang, code) in run {
             self.send(lang, code, ctx);
         }
+        let by_hand = self.agent.ran_by_hand.take();
+        self.bring_console_for(by_hand);
         // A doc or a changed file the agent pane points at: Files.
         for p in std::mem::take(&mut self.agent.open) {
             self.open(p, ctx);
@@ -5030,6 +5046,8 @@ impl Ide {
         for (lang, code) in run {
             self.send(lang, code, ctx);
         }
+        let by_hand = self.agent.ran_by_hand.take().or(self.exec.ran_by_hand.take());
+        self.bring_console_for(by_hand);
         self.agent.big = false;
         self.exec.big = false;
     }
@@ -5356,6 +5374,8 @@ impl Ide {
         for (lang, code) in run {
             self.send(lang, code, ctx);
         }
+        let by_hand = self.exec.ran_by_hand.take();
+        self.bring_console_for(by_hand);
         for p in std::mem::take(&mut self.exec.open) {
             self.open(p, ctx);
             self.show_lower(Lower::Files);

@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-02T20:44Z · Pressing Run on code in an agent's thread brings the Console forward (the Terminal for shell code), so you see it run; code the agent runs on its own still leaves you where you are
 - 2026-12-02T17:30Z · Messages is messenger now, inside Cove: Chats, People, Requests and Referrals with avatars and bubbles, in your Cove theme, answered by Cove itself; More, at the foot of its rail, opens the earlier window for privacy, files, shares and handing a request to Exec until they move over
 - 2026-12-02T08:54Z · Messages › Referrals: what one site's agent hands another with ndexr refer, for the sites you hold - open ones first, searchable, with Accept, Done, Decline and Reopen and a note of what was done (admins: every site)
 - 2026-12-02T07:57Z · Play in the bottom bar steps to the next open tab on a timer, as → does, with the seconds to the next one beside it; right-click it to choose every 5 or 10 seconds, 30 seconds, or 1, 5 or 15 minutes

@@ -1,11 +1,121 @@
-# From Source to Scientific Application
+<p align="center"><img src="docs/images/splash.png" alt="Cove: from an idea to a running application" width="100%"></p>
 
-### A living model of reproducible scientific computing
+<h1 align="center">Cove</h1>
 
-**System:** ndexr and Cove · **Implementation:** Rust and WebAssembly over Gentoo Prefix, EasyBuild, Lmod and CernVM-FS
-**Read it running:** [ndexr.io](https://ndexr.io), Cove's public viewer, no account · **Use it:** [cove.ndexr.io](https://cove.ndexr.io) · **Licence:** MIT
+<p align="center"><b>From an idea to a running application, on scientific software built from source and traced down to the kernel.</b></p>
+
+<p align="center">
+<a href="https://ndexr.io">Look around, no account</a> ·
+<a href="https://cove.ndexr.io">Sign in and build</a> ·
+<a href="#run-your-own">Run your own</a> ·
+<a href="#the-long-read">The long read</a> ·
+MIT licence
+</p>
 
 ---
+
+Cove is a workspace where you say what you want built and an agent builds it
+beside you. The application runs at its own address while you work on it, and
+every version is kept. Underneath is a software stack of nearly 4,000 programs,
+every R from 4.0 to 4.6, Python 3.8 to 3.14, Julia and Rust, each compiled from
+source and recorded, so you can follow any result down to the library, the
+compiler and the kernel it ran on.
+
+It is one Rust program. The same code is a desktop app, a server for one
+person or many, and, compiled to WebAssembly, the page you are reading about.
+
+## Write the code, watch it run
+
+![Cove with an R Shiny app's code on the left and the running app on the right](docs/images/code-and-app.png)
+
+*The editor on the left, the live application on the right. This is the Chaos
+Lab starter: the Lorenz system solved in plain R, two runs started a hair apart
+drifting into the butterfly. Save the file and the app on the right changes.*
+
+![The agent pane beside the same running app](docs/images/agent-and-app.png)
+
+*The agent works in the same window. Ask it for a feature in your own words;
+it reads the project, edits it, runs it and shows you the result in App.*
+
+## Start from something that already works
+
+![Choose your next experiment: Interactive Science, Epidemics, Maps, Clinical Trials, Statistics, Genomics](docs/images/starters.png)
+
+More than seventy starters, grouped by what you want to explore rather than by
+tool: interactive science, epidemics, maps, clinical trials, statistics,
+genomics. Each one is a small working instrument, not a hello-world.
+
+![The same Chaos Lab offered in R Shiny, Rust and Python](docs/images/frameworks.png)
+
+*Many experiments come in several languages. The Chaos Lab exists in R Shiny,
+in Rust (egui, in the browser and on the desktop) and in Python with Dash and
+NumPy, so you can start in the one you know and read the one you don't.*
+
+![orbits.localhost is live: project files, environment, started, answering](docs/images/live.png)
+
+*A new project goes live as it is made: files laid out, its environment loaded
+from the stack, the app started and answering, each step ticked as it lands.*
+
+## See everything it stands on
+
+The public viewer at [ndexr.io](https://ndexr.io) is Cove itself with editing
+taken out. Nothing in it is typed by hand; every number is read from the
+stack's own build records.
+
+| | |
+|---|---|
+| ![The atlas: the whole stack from the kernel up](docs/images/atlas.png) | ![Builds: cumulative builds per machine with cost per package](docs/images/builds.png) |
+| **[Atlas](https://ndexr.io/view/?tab=atlas).** Every package, language set and build, kernel to application, with each package's dependencies as edges. A binary that was downloaded rather than built is marked as such. | **[Builds](https://ndexr.io/view/?tab=builds).** Four machines (Intel, AMD, Arm and a GPU box) building the same specification: packages built, failures, hours and dollars per package. |
+
+![Packages: 3,984 pieces of software, searchable by language, architecture and build state](docs/images/packages.png)
+
+*[Packages](https://ndexr.io/view/?tab=packages): every piece of software the
+stack carries, its versions, the architectures it is built for, and whether
+each build succeeded. On 2026-12-02 that was 3,984 pieces of software and
+1.6 million recorded builds.*
+
+## Run your own
+
+Cove needs no ndexr account. Build it, start it, sign in with the token it
+writes for you:
+
+```bash
+git clone https://github.com/fdrennan/cove && cd cove/app
+cargo build --release                  # Rust 1.96 or later
+./build-web.sh                         # the browser bundle (wasm-bindgen-cli at Cargo.lock's version)
+target/release/cove serve --listen 127.0.0.1:8796 --web-dir dist/web
+# open http://127.0.0.1:8796/login?token=$(cat ~/.config/ndexr/cove-token)
+```
+
+![First start: Your workspace starts here](docs/images/setup.png)
+
+*The first start asks a few questions: personal or team, your AI providers,
+how you like to work. Every step can be skipped and changed later.*
+
+Projects load their R, Python, Julia or Rust from the software stack: mount
+the CernVM-FS repository `stack.ndexr.io` at `/opt/ndexr/stack` and every
+starter has what it needs, nothing compiled on your machine. What still assumes
+ndexr's own servers is listed under [Limitations](#6-limitations).
+
+## What is in this repository
+
+| path | what it is |
+|---|---|
+| `app/src/` | the program, laid out by system (`app/ARCHITECTURE.md`): `ui/` everything drawn, `host/` the machine side, `server/` `cove serve` and multi-user, `desktop/`, `project/`, `catalog/` |
+| `app/templates/starters/` | the starters, compiled into the binary |
+| `app/WHATSNEW.md` | what changed, release by release, in plain words |
+| `onprem/` | build-on-save service, systemd units, session launchers |
+| `docs/` | the stack measured against Compute Canada and EESSI, targets, compliance notes |
+
+---
+
+<a id="the-long-read"></a>
+
+# The long read: from source to scientific application
+
+*A living model of reproducible scientific computing. System: ndexr and Cove.
+Implementation: Rust and WebAssembly over Gentoo Prefix, EasyBuild, Lmod and
+CernVM-FS.*
 
 ## Abstract
 
