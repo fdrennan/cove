@@ -34,33 +34,13 @@ const ORG_EXCLUDED: &str = "'gmail.com', 'googlemail.com', 'outlook.com', 'hotma
      'ymail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', \
      'mail.com', 'yandex.com', 'zoho.com', 'fastmail.com', 'hey.com', 'tutanota.com', 'qq.com', '163.com', 'example.com'";
 
-// Who can see whom (operator, 2026-12-02: "admins should be able to see ALL
-// users, otherwise, each user has similar permissions you would see in
-// facebook privacy where they can be seen or not"; superseding 2026-11-02's
-// "all users publicly searchable to all users"). A person is seen - found by
-// name, listed as here now, written to, asked to connect - by:
-// - an admin, always;
-// - anyone, when they chose Everyone (findable 'public');
-// - people with their email's organization, when they chose that ('org');
-// - people they are connected with or have talked with, whatever they chose;
-// and admins are seen by everyone, so the team can always be reached. No
-// choice yet is Nobody ('private', the table's default).
+// Who sees whom is one rule, in Postgres (AGENTS-shared.md 7c, operator
+// 2026-12-02: "admins should be able to see ALL users, otherwise ... facebook
+// privacy"): people_seen_by(viewer) lists whom a viewer may see, people_can()
+// answers one question, and triggers refuse a first message or a connection
+// request the recipient's message_by does not allow. Cove calls it and keeps
+// no filter of its own.
 
-/// `X` (a lowercased email expression) is someone `me` may see.
-fn sees(x: &str) -> String {
-    format!(
-        "((select admin from me) \
-          or exists (select 1 from admin_users a where lower(a.email) = {x} and a.is_admin) \
-          or coalesce((select p.findable from user_presence p where p.email = {x} limit 1), 'private') = 'public' \
-          or (coalesce((select p.findable from user_presence p where p.email = {x} limit 1), 'private') = 'org' \
-              and split_part({x}, '@', 2) = split_part((select email from me), '@', 2) \
-              and split_part({x}, '@', 2) not in ({ORG_EXCLUDED})) \
-          or exists (select 1 from connections c where c.status <> 'declined' and (select email from me) in (c.from_email, c.to_email) and {x} in (c.from_email, c.to_email)) \
-          or exists (select 1 from direct_messages d where d.to_group is null \
-                     and ((lower(d.from_email) = (select email from me) and lower(d.to_email) = {x}) \
-                       or (lower(d.to_email) = (select email from me) and lower(d.from_email) = {x}))))"
-    )
-}
 
 const NAME_OF: &str = "coalesce((select nu.username from ndexr_users nu where lower(nu.email) = lower(EMAIL) and nu.username <> '' limit 1), \
        case when (select admin from me) then EMAIL else 'someone' end)";
@@ -98,7 +78,7 @@ pub fn inbox(owner: &str, all: bool, chat: &str, find: &str) -> Result<InboxView
                   from connections c where (select email from me) in (c.from_email, c.to_email) and c.status <> 'declined'), \
          folk as (select p.email, p.username, p.public, p.last_seen > now() - interval '2 minutes' as live from user_presence p \
                   where p.email <> (select email from me) and p.username <> '' \
-                    and ((p.last_seen > now() - interval '2 minutes' and {sees_p}) or p.email in (select email from talked) \
+                    and ((p.last_seen > now() - interval '2 minutes' and people_can((select email from me), p.email, 'online')) or p.email in (select email from talked) \
                          or p.email in (select other from conn where status = 'accepted'))), \
          mine_g as (select g.*, m.status as my from people_groups g \
                     join people_group_members m on m.group_id = g.id and m.email = (select email from me)), \
@@ -109,6 +89,9 @@ pub fn inbox(owner: &str, all: bool, chat: &str, find: &str) -> Result<InboxView
            'public', coalesce((select public from stamp limit 1), false), \
            'findable', coalesce((select findable from stamp limit 1), 'private'), \
            'has_org', coalesce((select split_part(email, '@', 2) not in ({ORG_EXCLUDED}) from me), false), \
+           'org', coalesce((select case when split_part(email, '@', 2) not in ({ORG_EXCLUDED}) then split_part(email, '@', 2) else '' end from me), ''), \
+           'privacy', coalesce((select json_build_object('find_by', p.find_by, 'online_to', p.online_to, 'message_by', p.message_by, 'projects_to', p.projects_to) \
+                                from user_presence p where p.email = (select email from me)), '{{}}'::json), \
            'open', case when (select admin from me) then (select count(*) from complaints where status in ('open', 'working')) else 0 end, \
            'connections', coalesce((select json_agg(json_build_object( \
                'username', {other}, 'status', c.status, \
@@ -171,13 +154,12 @@ pub fn inbox(owner: &str, all: bool, chat: &str, find: &str) -> Result<InboxView
            'found', coalesce((select json_agg(json_build_object('username', f.username, 'live', f.live, 'public', true, 'unread', 0, \
                'admin', exists (select 1 from admin_users a where lower(a.email) = f.email and a.is_admin)) \
                order by f.exact desc, f.live desc, f.username) \
-             from (select lower(u.email) as email, u.username, coalesce(p.last_seen > now() - interval '2 minutes', false) as live, \
-                          lower(u.username) = lower(:'find') as exact \
-                   from ndexr_users u left join user_presence p on p.email = lower(u.email) \
-                   where u.username <> '' and lower(u.email) <> (select email from me) \
-                     and {sees_u} \
-                     and ((:'find' <> '' and position(lower(:'find') in lower(u.username)) > 0) or (:'find' = '' and (select admin from me))) \
-                   order by lower(u.username) = lower(:'find') desc, p.last_seen desc nulls last, u.username \
+             from (select lower(s.email) as email, s.username, coalesce(s.live, false) as live, \
+                          lower(s.username) = lower(:'find') as exact \
+                   from people_seen_by((select email from me)) s \
+                   where s.username <> '' and lower(s.username) <> lower((select username from me)) \
+                     and ((:'find' <> '' and position(lower(:'find') in lower(s.username)) > 0) or (:'find' = '' and (select admin from me))) \
+                   order by lower(s.username) = lower(:'find') desc, s.last_seen desc nulls last, s.username \
                    limit case when :'find' = '' then 2000 else 20 end) f), '[]'::json), \
            'chat', coalesce((select json_agg(x order by x.id) from (select d.id, \
                lower(d.from_email) = (select email from me) as mine, d.body, d.kind, coalesce(d.size, 0) as size, \
@@ -194,8 +176,6 @@ pub fn inbox(owner: &str, all: bool, chat: &str, find: &str) -> Result<InboxView
         owner_name = name_of("s.owner_email"),
         to_name = name_of("s.to_email"),
         sender = name_of("d.from_email"),
-        sees_p = sees("p.email"),
-        sees_u = sees("lower(u.email)"),
     );
     let v = json(&sql, &[("owner", owner), ("all", if all { "1" } else { "0" }), ("chat", chat.trim()), ("find", find.trim())])?;
     serde_json::from_value(v).map_err(|e| format!("messages: {e}"))
@@ -322,6 +302,7 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
         ),
         InboxAct::Public { on } => set_findable(&email, if *on { "public" } else { "private" }),
         InboxAct::Findable { level } => set_findable(&email, level),
+        InboxAct::Privacy { question, audience } => set_privacy(&email, question, audience),
         InboxAct::Dm { to, body, kind, file } => {
             let kind = if kind.is_empty() { "text" } else { kind.as_str() };
             let bytes = match (kind, file) {
@@ -362,8 +343,8 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
                 }
                 (String::new(), g)
             } else {
-                // To anyone they may see (`sees`): one who chose Nobody is
-                // written to only by people they already know, and admins.
+                // To anyone with an account: whether they take messages from
+                // this sender is the database's (message_by, its trigger).
                 let v = json(
                     "with them as (select lower(u.email) as email from ndexr_users u where lower(u.username) = lower(:'to') limit 1) \
                      select json_build_object('to', coalesce((select email from them), ''))",
@@ -371,9 +352,6 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
                 )?;
                 let target = v["to"].as_str().unwrap_or_default().to_owned();
                 if target.is_empty() {
-                    return Err(format!("no ndexr account named {to}"));
-                }
-                if target != email && !can_see(owner, &target)? {
                     return Err(format!("no ndexr account named {to}"));
                 }
                 if target == email {
@@ -402,9 +380,6 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
             let other = email_of(to)?;
             if other == email {
                 return Err("that is you".into());
-            }
-            if !can_see(owner, &other)? {
-                return Err(format!("no one on ndexr by the name {to}"));
             }
             // One row a pair. Asking someone who asked me accepts theirs; asking
             // again after I turned them down asks them. Asking again after they
@@ -584,11 +559,6 @@ fn host_ok(h: &str) -> bool {
 }
 
 /// The email (lowercased) of the ndexr account named `username`.
-/// `owner` may see the person at `other` (`sees`).
-fn can_see(owner: &str, other: &str) -> Result<bool, String> {
-    let v = json(&format!("with {ME} select json_build_object('ok', {})", sees(":'other'")), &[("owner", owner), ("other", other)])?;
-    Ok(v["ok"].as_bool().unwrap_or(false))
-}
 
 fn email_of(username: &str) -> Result<String, String> {
     let v = json(
@@ -785,6 +755,30 @@ mod tests {
     }
 }
 
+/// One of my four privacy answers (AGENTS-shared.md 7c): who finds me, sees
+/// me online, writes to me first, sees my projects.
+fn set_privacy(email: &str, question: &str, audience: &str) -> Result<Value, String> {
+    let col = match question {
+        "find_by" | "online_to" | "message_by" | "projects_to" => question,
+        q => return Err(format!("{q}: not a privacy question")),
+    };
+    if !["only_me", "connections", "org", "everyone"].contains(&audience) {
+        return Err(format!("{audience}: not an audience - only_me, connections, org or everyone"));
+    }
+    let dom = email.rsplit('@').next().unwrap_or("");
+    if audience == "org" && ORG_EXCLUDED.contains(&format!("'{dom}'")) {
+        return Err(format!("{dom} is shared by strangers, not an organization - choose another audience"));
+    }
+    json(
+        &format!(
+            "insert into user_presence (email, username, {col}) \
+               select :'email', coalesce((select username from ndexr_users where lower(email) = :'email' limit 1), ''), :'aud' \
+             on conflict (email) do update set {col} = excluded.{col}; select '{{\"ok\":true}}'"
+        ),
+        &[("email", email), ("aud", audience)],
+    )
+}
+
 /// Set who can find me (InboxAct::Findable); `public` follows for everything
 /// that reads the old switch.
 fn set_findable(email: &str, level: &str) -> Result<Value, String> {
@@ -817,10 +811,18 @@ mod privacy_live {
         assert!(v.found.len() > 40, "an admin sees every user: {}", v.found.len());
         let (a, b) = ("fvidoli", "josiah");
         let (ea, eb) = (super::email_of(a).unwrap(), super::email_of(b).unwrap());
-        let stranger = super::can_see(a, &eb).unwrap();
-        let admin_seen = super::can_see(a, &super::email_of(&admin).unwrap()).unwrap();
-        let by_admin = super::can_see(&admin, &ea).unwrap();
+        let can = |viewer: &str, subject: &str| -> bool {
+            super::json("select json_build_object('ok', people_can(:'v', :'s', 'find'))", &[("v", viewer), ("s", subject)]).unwrap()["ok"].as_bool().unwrap()
+        };
+        let ead = super::email_of(&admin).unwrap();
+        let (stranger, admin_seen, by_admin) = (can(&ea, &eb), can(&ea, &ead), can(&ead, &ea));
         eprintln!("{a} sees {b}: {stranger}; {a} sees {admin}: {admin_seen}; {admin} sees {a}: {by_admin}");
         assert!(admin_seen && by_admin);
+        // A privacy answer is written and read back: the admin's own, set to
+        // what it already is, so nothing about them changes.
+        let now = v.privacy.get("message_by").cloned().unwrap_or_else(|| "everyone".into());
+        super::act(&admin, &crate::api::InboxAct::Privacy { question: "message_by".into(), audience: now.clone() }).expect("privacy");
+        assert_eq!(super::inbox(&admin, false, "", "").unwrap().privacy.get("message_by"), Some(&now));
+        assert!(super::act(&admin, &crate::api::InboxAct::Privacy { question: "email".into(), audience: "everyone".into() }).is_err(), "only the four questions");
     }
 }

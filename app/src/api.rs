@@ -2054,6 +2054,9 @@ pub enum InboxAct {
     /// my email's domain) or "public" (anyone). Public above is the old
     /// two-way switch: on = "public", off = "private".
     Findable { level: String },
+    /// One privacy answer: `question` find_by | online_to | message_by |
+    /// projects_to, `audience` only_me | connections | org | everyone.
+    Privacy { question: String, audience: String },
     /// A direct message to `to` (a username, or "#<id>" for a group's chat): `kind` "text" (or ""), "file"
     /// (`file` carries it; body is its name) or "site" (body is a host).
     Dm {
@@ -2635,6 +2638,15 @@ pub struct InboxView {
     /// My email's domain is one an organization owns (not gmail.com and the
     /// like), so "org" means something for me.
     pub has_org: bool,
+    /// My email's organization ("regeneron.com"), "" when it has none: what
+    /// the "org" audience names.
+    #[serde(default)]
+    pub org: String,
+    /// My four privacy answers (AGENTS-shared.md 7c): find_by, online_to,
+    /// message_by, projects_to -> only_me | connections | org | everyone.
+    /// Missing ones are the database's defaults.
+    #[serde(default)]
+    pub privacy: std::collections::BTreeMap<String, String>,
     pub requests: Vec<RequestView>,
     pub people: Vec<Person>,
     /// Public people whose username holds what is typed in Chat's "with",

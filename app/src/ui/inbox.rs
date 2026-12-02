@@ -726,10 +726,37 @@ impl Inbox {
     /// offered - one click each), the team, my groups, then people.
     /// Whether one was opened.
     fn conversations(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, v: &InboxView) -> bool {
-        // Everyone on ndexr is findable by everyone (operator, 2026-11-02), so
-        // there is no "who can find you" switch: the search is the whole list.
+        let mut acts: Vec<InboxAct> = Vec::new();
+        // Privacy, as on Facebook (operator, 2026-12-02): who finds me, sees
+        // me online, writes to me first, sees my projects - each its own
+        // audience, kept in Postgres (AGENTS-shared.md 7c), which every page
+        // that lists or reaches people obeys. Folded away until wanted.
         ui.add_space(4.0);
-        let r = ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("⚲ find anyone on ndexr by name…").desired_width(f32::INFINITY));
+        egui::CollapsingHeader::new(RichText::new("Privacy").size(12.5).strong().color(theme::text_strong())).id_salt("chat-privacy").show(ui, |ui| {
+            let mut audiences: Vec<(&str, String)> = vec![("everyone", "Everyone".into()), ("connections", "People you're connected with".into())];
+            if v.has_org {
+                audiences.insert(1, ("org", format!("People at {}", v.org)));
+            }
+            audiences.push(("only_me", "Only you".into()));
+            for (q, word) in [("find_by", "Who can find you"), ("online_to", "Who sees you're here"), ("message_by", "Who can message you first"), ("projects_to", "Who sees your projects")] {
+                let now = v.privacy.get(q).cloned().unwrap_or_default();
+                let shown = audiences.iter().find(|(a, _)| *a == now).map_or("…".to_owned(), |(_, w)| w.clone());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(word).size(12.5).color(theme::text_strong()));
+                    egui::ComboBox::from_id_salt(("privacy", q)).selected_text(shown).width(200.0).show_ui(ui, |ui| {
+                        for (a, w) in &audiences {
+                            if ui.selectable_label(now == *a, if now == *a { format!("✓ {w}") } else { w.clone() }).clicked() && now != *a {
+                                acts.push(InboxAct::Privacy { question: q.to_owned(), audience: (*a).to_owned() });
+                            }
+                        }
+                    });
+                });
+            }
+            if v.admin {
+                ui.label(RichText::new("As an admin you see everyone on ndexr, whatever they chose.").size(12.0).color(theme::text()));
+            }
+        });
+        let r = ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("⚲ find people on ndexr by name…").desired_width(f32::INFINITY));
         if r.changed() {
             self.asked = f64::NEG_INFINITY;
         }
@@ -737,7 +764,6 @@ impl Inbox {
         let find = self.find.trim().to_owned();
         let searching = !find.is_empty();
         let connected = |name: &str| v.connections.iter().find(|c| c.username.eq_ignore_ascii_case(name));
-        let mut acts: Vec<InboxAct> = Vec::new();
         let mut open: Option<String> = None;
         egui::ScrollArea::vertical().id_salt("chat-people").auto_shrink([false, false]).show(ui, |ui| {
             if searching {
@@ -748,7 +774,7 @@ impl Inbox {
                     connect_button(ui, connected(&p.username), &p.username, &mut acts);
                 }
                 if v.found.is_empty() {
-                    ui.label(RichText::new("No one on ndexr by that name.").size(12.5).color(theme::text()));
+                    ui.label(RichText::new("No one you can see on ndexr by that name.").size(12.5).color(theme::text()));
                 }
                 return;
             }
@@ -819,6 +845,19 @@ impl Inbox {
                 };
                 if conversation_row(ui, on, p.live, &format!("{}{tag}", p.username), last, p.unread + waiting, &p.last_at).clicked() {
                     open = Some(p.username.clone());
+                }
+            }
+            // An admin: everyone on ndexr, whatever they chose (`found`, all
+            // of them when nothing is searched).
+            let rest: Vec<&crate::api::Person> = if v.admin { v.found.iter().filter(|f| !people.iter().any(|p| p.username.eq_ignore_ascii_case(&f.username))).collect() } else { Vec::new() };
+            if !rest.is_empty() {
+                ui.separator();
+                ui.label(RichText::new(format!("Everyone on ndexr · {}", v.found.len())).size(12.5).strong().color(theme::text_strong()));
+                for p in rest {
+                    if conversation_row(ui, self.chat_with.eq_ignore_ascii_case(&p.username), p.live, &p.username, if p.live { "here now" } else { "away" }, 0, "").clicked() {
+                        open = Some(p.username.clone());
+                    }
+                    connect_button(ui, connected(&p.username), &p.username, &mut acts);
                 }
             }
             // Shared with me: one click to open.
@@ -1625,6 +1664,9 @@ fn show_now(v: &mut InboxView, act: &InboxAct, pending: i64, now: &str) {
             }
         }
         InboxAct::ShareRevoke { id } => v.shares.retain(|sh| sh.id != *id),
+        InboxAct::Privacy { question, audience } => {
+            v.privacy.insert(question.clone(), audience.clone());
+        }
         _ => {}
     }
 }
