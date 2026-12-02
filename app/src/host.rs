@@ -3853,6 +3853,21 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
         Some(brief) => format!("{brief}{prompt}"),
         None => prompt.to_owned(),
     };
+    // The person's own Amazon Bedrock: Cove starts the turn itself, as this
+    // account, into the same thread (localagent.rs run_bedrock); the
+    // platform's runner has no Bedrock (referral #963). Never as root: that
+    // would be no one's AWS.
+    if model.starts_with("bedrock:") {
+        #[cfg(unix)]
+        if is_root() {
+            return Err("Bedrock turns run in your own session: open Cove from your own sign-in".into());
+        }
+        let id = localagent::run_bedrock(Path::new(HOST_RUNS).to_path_buf(), thread_dir_as(owner, &domain)?, &domain, &prompt, model, (!cwd.is_empty()).then_some(cwd.as_str()), Some(mode))?;
+        if let Ok(td) = thread_dir_as(owner, &domain) {
+            let _ = std::fs::write(td.join(format!("{id}.by")), owner);
+        }
+        return Ok(id);
+    }
     let pf = platform_file(&format!("prompt-{}-{}.txt", std::process::id(), unique()), prompt.as_bytes())?;
     let v = platform_r_as(owner, "agent.R", AGENT_R, &[&domain, model, &pf.display().to_string(), &cwd, mode], 90);
     let _ = std::fs::remove_file(&pf);
@@ -5326,6 +5341,44 @@ fn write_file(path: &str, text: &str) -> Result<FileText, String> {
     }
     std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(FileText { path: p.display().to_string(), text: String::new() })
+}
+
+/// A turn on the person's Bedrock, the way cove.ndexr.io starts one for the
+/// operator's session: a throwaway thread, read-only, polled to its end and
+/// then removed. Needs this account's AWS sign-in in cove-aws.json.
+#[cfg(test)]
+mod bedrock_live {
+    #[test]
+    #[ignore]
+    fn a_bedrock_turn_runs_and_lands_in_the_thread() {
+        let owner = std::env::var("COVE_TEST_OWNER").unwrap_or_else(|_| "drennanfreddy".into());
+        let domain = "cove-bedrock-test.ndexr.io";
+        let id = super::agent_run_as(&owner, domain, "Reply with the single word OK.", "bedrock:global.anthropic.claude-haiku-5-5", None, Some("ask")).expect("started");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
+        let (mut off, mut text) = (0, String::new());
+        loop {
+            let c = super::agent_poll(&id, off).expect("poll");
+            off = c.offset;
+            for e in c.events {
+                text.push_str(&format!("[{}] {}\n", e.kind, e.text));
+            }
+            if c.done {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "still going: {text}");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let td = super::thread_dir_as(&owner, domain).unwrap();
+        let listed = td.join(format!("{id}.prompt")).is_file();
+        let runs = std::path::Path::new(super::HOST_RUNS);
+        for ext in ["prompt", "stream", "err", "done", "pid"] {
+            let _ = std::fs::remove_file(runs.join(format!("{id}.{ext}")));
+        }
+        let _ = std::fs::remove_dir_all(&td);
+        println!("{text}");
+        assert!(listed, "the turn is in the thread");
+        assert!(text.to_lowercase().contains("ok"), "{text}");
+    }
 }
 
 #[cfg(test)]

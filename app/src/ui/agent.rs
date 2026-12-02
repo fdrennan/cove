@@ -47,7 +47,7 @@ const PRESENTING: &str = "(Presenting: a live talk is going on. Keep what is on 
 /// wrapper strips `sub-` and runs the alias on OAuth (ndexr-claude-run).
 /// The first two stay sub-opus and sub-sonnet: the agent's and file-ask's
 /// defaults are indexes into this list.
-const MODELS: [(&str, &str); 19] = [
+const MODELS: [(&str, &str); 24] = [
     ("sub-opus", "Opus 5.5 · subscription"),
     ("sub-sonnet", "Sonnet 5.5 · subscription"),
     ("sub-fable", "Fable 5.1 · subscription"),
@@ -71,14 +71,23 @@ const MODELS: [(&str, &str); 19] = [
     ("gpt-5.5", "GPT-5.5 · OpenAI"),
     ("gpt-5.4-mini", "GPT-5.4 mini · OpenAI"),
     ("gpt-5.3-codex", "GPT-5.3 Codex · OpenAI"),
+    // The person's own Amazon Bedrock (host/secrets.rs, operator 2026-12-02:
+    // "I expected I would see bedrock in a drop down in my cove thread"):
+    // Bedrock's global inference profiles, run on their AWS sign-in.
+    ("bedrock:global.anthropic.claude-opus-5-5", "Opus 5.5 · your Bedrock"),
+    ("bedrock:global.anthropic.claude-sonnet-5-5", "Sonnet 5.5 · your Bedrock"),
+    ("bedrock:global.anthropic.claude-fable-5-2", "Fable 5.2 · your Bedrock"),
+    ("bedrock:global.anthropic.claude-haiku-5-5", "Haiku 5.5 · your Bedrock"),
+    // Amazon's open model, through Cove's own gateway (secrets/gateway.rs).
+    ("bedrock:us.amazon.ergo-1.0", "Ergo 1.0 (Amazon) · your Bedrock"),
 ];
 
 /// The model picker's list: subscription models, then API ones, a heading
 /// over each.
 fn model_menu(ui: &mut egui::Ui, model: &mut String) {
     // Anthropic on a subscription, Anthropic on the API, then OpenAI.
-    let group = |m: &str| if m.starts_with("sub-") { 0 } else if m.starts_with("gpt-") { 2 } else { 1 };
-    for (g, head) in ["Anthropic · subscription", "Anthropic · API", "OpenAI · API"].into_iter().enumerate() {
+    let group = |m: &str| if m.starts_with("sub-") { 0 } else if m.starts_with("gpt-") { 2 } else if m.starts_with("bedrock:") { 3 } else { 1 };
+    for (g, head) in ["Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"].into_iter().enumerate() {
         if g > 0 {
             ui.separator();
         }

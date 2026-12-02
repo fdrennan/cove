@@ -18,6 +18,7 @@
 //! Secrets Manager are held in memory. A value bound for AWS goes through a
 //! 0600 file that is removed at once, never the command line.
 
+pub(crate) mod gateway;
 pub(crate) mod okta;
 
 use std::collections::HashMap;
@@ -620,6 +621,44 @@ pub fn env_for(agent: bool) -> Vec<(String, String)> {
         out.push(("ANTHROPIC_MODEL".into(), s.bedrock_model.clone()));
     }
     out
+}
+
+/// What a turn picked on Bedrock runs with: the AWS sign-in (checked now, so
+/// a signed-out one says what to do), its region, and Claude Code told to use
+/// Bedrock. The model is the turn's own (localagent.rs).
+pub fn bedrock_env() -> Result<Vec<(String, String)>, String> {
+    let s = setup();
+    if s.login == AwsLogin::None {
+        return Err("Bedrock runs on your own AWS: sign in first in Help › Credentials and AWS… (an AWS profile on this computer, or Okta)".into());
+    }
+    keys(&s).map_err(|e| format!("Bedrock: {}", signin_words(&e)))?;
+    let mut out = vec![("AWS_REGION".to_owned(), region(&s)), ("CLAUDE_CODE_USE_BEDROCK".to_owned(), "1".to_owned())];
+    match &s.login {
+        AwsLogin::IdentityCenter { .. } | AwsLogin::Profile { .. } => profile_env(&s, &mut |k, v| out.push((k.to_owned(), v))),
+        _ => {
+            let k = keys(&s)?;
+            out.extend([("AWS_ACCESS_KEY_ID".to_owned(), k.id), ("AWS_SECRET_ACCESS_KEY".to_owned(), k.secret)]);
+            if !k.token.is_empty() {
+                out.push(("AWS_SESSION_TOKEN".to_owned(), k.token));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One Bedrock Converse call on the person's sign-in (gateway.rs): the input
+/// through a 0600 file, as every value bound for AWS goes.
+pub(crate) fn converse(input: &Value, limit: Duration) -> Result<Value, String> {
+    let s = setup();
+    if s.login == AwsLogin::None {
+        return Err("Bedrock runs on your own AWS: sign in first in Help › Credentials and AWS…".into());
+    }
+    let k = keys(&s).map_err(|e| signin_words(&e))?;
+    let f = Private::new(&input.to_string())?;
+    // A profile signs its own calls (and renews); Okta's keys are passed.
+    let with = matches!(s.login, AwsLogin::Okta { .. }).then_some(&k);
+    let out = aws(&s, &["bedrock-runtime", "converse", "--cli-input-json", &f.url(), "--output", "json"], with, limit)?;
+    serde_json::from_str(&out).map_err(|_| "Bedrock gave no answer".to_owned())
 }
 
 /// The Bedrock model id Claude runs as, when it runs on Bedrock.

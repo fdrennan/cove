@@ -350,6 +350,22 @@ fn permission(mode: Option<&str>) -> &'static str {
 }
 
 fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<&str>, fresh: bool) -> Result<String, String> {
+    let d = domain.trim().to_ascii_lowercase();
+    run_in(runs(), thread(&d), domain, prompt, model, cwd, mode, fresh)
+}
+
+/// A turn on the person's own Amazon Bedrock (a `bedrock:<model id>` from
+/// the picker), started here as this account, its files in `runs` and
+/// `thread` - the platform's own layout on ndexr's servers (host.rs
+/// agent_run_as), so it is a turn of the same thread, polled, listed and
+/// stopped like the others (operator, 2026-12-02: "I expected I would see
+/// bedrock in a drop down in my cove thread").
+pub(crate) fn run_bedrock(runs: PathBuf, thread: PathBuf, domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<&str>) -> Result<String, String> {
+    run_in(runs, thread, domain, prompt, model, cwd, mode, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<&str>, fresh: bool) -> Result<String, String> {
     let domain = domain.trim().to_ascii_lowercase();
     if !crate::host::is_host_name(&domain) {
         return Err(format!("{domain}: not a domain name"));
@@ -358,9 +374,15 @@ fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<
         return Err("say what you want done".into());
     }
     let dir = cwd.map(str::trim).filter(|c| Path::new(c).is_dir()).map(str::to_owned).unwrap_or_else(|| crate::host::project_dir(&crate::host::saved_settings()));
-    let (runs, td) = (runs(), thread(&domain));
     std::fs::create_dir_all(&runs).and_then(|_| std::fs::create_dir_all(&td)).map_err(|e| e.to_string())?;
     let on_codex = codex::is_codex(model);
+    let bedrock = model.strip_prefix("bedrock:");
+    // Its AWS sign-in first: a turn that cannot reach Bedrock says so now,
+    // not as an empty run.
+    let bedrock_env = match bedrock {
+        Some(_) => crate::host::secrets::bedrock_env()?,
+        None => Vec::new(),
+    };
     // `fresh`: a saved thread brought back "as it was" starts a new session.
     let resume = if fresh { None } else { last_session(&td, &runs, on_codex) };
     let id = new_id();
@@ -382,8 +404,9 @@ fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<
         "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
         dir = crate::api::shell_quote(&dir),
         claude = crate::api::shell_quote(&claude),
-        // On Bedrock, Claude is the Bedrock model id the person set (secrets.rs).
-        model = crate::api::shell_quote(&crate::host::secrets::bedrock_model().unwrap_or_else(|| model_name(model))),
+        // On Bedrock, Claude is a Bedrock model id: the one picked for this
+        // turn, else the one the person set (secrets.rs).
+        model = crate::api::shell_quote(&bedrock.map(str::to_owned).or_else(crate::host::secrets::bedrock_model).unwrap_or_else(|| model_name(model))),
         perm = permission(mode),
         resume = resume.map(|s| format!(" --resume {}", crate::api::shell_quote(&s))).unwrap_or_default(),
         prompt = q(f("prompt")),
@@ -402,8 +425,32 @@ fn run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<
         cmd.env("CODEX_API_KEY", k);
     }
     // What the person keeps in their AWS Secrets Manager, and Bedrock: after
-    // the files, so a key kept there wins.
-    cmd.envs(crate::host::secrets::env_for(true));
+    // the files, so a key kept there wins. A turn picked on Bedrock gets its
+    // AWS sign-in and that model whatever the default is.
+    match bedrock {
+        // Claude on Bedrock: Claude Code's own Bedrock support.
+        Some(id) if id.contains("anthropic.") => {
+            cmd.env_remove("ANTHROPIC_API_KEY").env_remove("CLAUDE_CODE_OAUTH_TOKEN");
+            cmd.envs(bedrock_env);
+            cmd.env("ANTHROPIC_MODEL", id);
+        }
+        // Any other Bedrock model (Ergo): the same agent through Cove's
+        // gateway (secrets/gateway.rs), which speaks Converse on its behalf.
+        Some(id) => {
+            let (port, token) = crate::host::secrets::gateway::ensure()?;
+            cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN").env_remove("CLAUDE_CODE_USE_BEDROCK");
+            cmd.env("ANTHROPIC_BASE_URL", format!("http://127.0.0.1:{port}"))
+                .env("ANTHROPIC_API_KEY", token)
+                .env("ANTHROPIC_MODEL", id)
+                // Its quick side calls (titles, summaries) go to the same model.
+                .env("ANTHROPIC_DEFAULT_HAIKU_MODEL", id)
+                .env("ANTHROPIC_SMALL_FAST_MODEL", id)
+                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        }
+        None => {
+            cmd.envs(crate::host::secrets::env_for(true));
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
