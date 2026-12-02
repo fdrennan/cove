@@ -5351,9 +5351,16 @@ mod bedrock_live {
     #[test]
     #[ignore]
     fn a_bedrock_turn_runs_and_lands_in_the_thread() {
+        // COVE_TEST_MODEL: another Bedrock model (us.amazon.ergo-1.0 runs
+        // through the gateway); a turn that reads a file needs a tool.
+        let model = std::env::var("COVE_TEST_MODEL").unwrap_or_else(|_| "global.anthropic.claude-haiku-5-5".into());
         let owner = std::env::var("COVE_TEST_OWNER").unwrap_or_else(|_| "drennanfreddy".into());
         let domain = "cove-bedrock-test.ndexr.io";
-        let id = super::agent_run_as(&owner, domain, "Reply with the single word OK.", "bedrock:global.anthropic.claude-haiku-5-5", None, Some("ask")).expect("started");
+        let dir = std::env::temp_dir().join("cove-bedrock-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("note.txt"), "the secret word is pelican\n").unwrap();
+        let dir_s = dir.display().to_string();
+        let id = super::localagent::run_bedrock(std::path::Path::new(super::HOST_RUNS).to_path_buf(), super::thread_dir_as(&owner, domain).unwrap(), domain, "Read note.txt in this folder and reply with only the secret word in it.", &format!("bedrock:{model}"), Some(dir_s.as_str()), Some("ask")).expect("started");
         let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
         let (mut off, mut text) = (0, String::new());
         loop {
@@ -5377,7 +5384,8 @@ mod bedrock_live {
         let _ = std::fs::remove_dir_all(&td);
         println!("{text}");
         assert!(listed, "the turn is in the thread");
-        assert!(text.to_lowercase().contains("ok"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.to_lowercase().contains("pelican"), "{text}");
     }
 }
 
