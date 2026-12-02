@@ -408,6 +408,7 @@ pub struct AgentPane {
     pub listen_left: Option<u32>,
     /// Why the last Paste (paste.rs) got nothing, until the next one works.
     paste_err: Option<String>,
+    paste_err_at: f64,
     /// The last message sent from this pane (its text and when), and the note
     /// shown when the same one is sent again within DUP_SECS: it is not run a
     /// second time (operator review, 2026-11-29: "its still under a 5xx" sent
@@ -560,6 +561,7 @@ impl Default for AgentPane {
             listen_secs: 60,
             listen_left: None,
             paste_err: None,
+            paste_err_at: 0.0,
             last_sent: (String::new(), 0.0),
             dup_note: None,
             scope: None,
@@ -1636,9 +1638,23 @@ impl AgentPane {
                     self.input.push_str(&t);
                     self.paste_err = None;
                 }
-                Ok(_) => self.paste_err = Some("Paste: the clipboard has no text".into()),
-                Err(e) => self.paste_err = Some(format!("Paste: {e}")),
+                Ok(_) => {
+                    self.paste_err = Some("Paste: the clipboard has no text".into());
+                    self.paste_err_at = ctx.input(|i| i.time);
+                }
+                Err(e) => {
+                    self.paste_err = Some(paste_words(&e));
+                    self.paste_err_at = ctx.input(|i| i.time);
+                }
             }
+        }
+        // Said once, then out of the way: it went on showing over the
+        // composer long after (operator's iPhone, 2026-12-02).
+        if self.paste_err.is_some() && ctx.input(|i| i.time) - self.paste_err_at > 10.0 {
+            self.paste_err = None;
+        }
+        if self.paste_err.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         if !self.mic.problem(ui, ctx, backend) {
             if let Some(e) = self.mic.error().or(self.paste_err.as_deref()).or(self.dup_note.as_deref()) {
@@ -2809,5 +2825,31 @@ mod tests {
         assert_eq!(preview_type("/a/logo.svg"), Some("image/svg+xml"));
         assert_eq!(preview_type("/a/module.r"), None);
         assert_eq!(preview_type("/a/Makefile"), None);
+    }
+}
+
+/// Why Paste did not paste, in words to act on. Safari's own was "The
+/// request is not allowed by the user agent or the platform in the current
+/// context, possibly because the user denied permission" (operator's iPhone,
+/// 2026-12-02): it means the small Paste bubble the phone shows after the tap
+/// was not tapped.
+fn paste_words(e: &str) -> String {
+    let l = e.to_ascii_lowercase();
+    if l.contains("not allowed") || l.contains("denied") || l.contains("notallowed") {
+        "Paste needs your OK: tap Paste, then the small Paste bubble your phone shows above it".into()
+    } else if l.contains("does not let a page read") {
+        "This browser does not let Cove read the clipboard: type it, or use the mic".into()
+    } else {
+        format!("Paste: {e}")
+    }
+}
+
+#[cfg(test)]
+mod paste_words_tests {
+    #[test]
+    fn safaris_refusal_says_what_to_do() {
+        let safari = "The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.";
+        assert!(super::paste_words(safari).starts_with("Paste needs your OK"));
+        assert_eq!(super::paste_words("boom"), "Paste: boom");
     }
 }
