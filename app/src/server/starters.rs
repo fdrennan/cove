@@ -175,6 +175,23 @@ mod tests {
     use super::*;
 
     // One test: COVE_STARTERS_FILE is process-wide, and tests run in threads.
+    /// A non-admin's new project goes under <username>.ndexr.io (operator,
+    /// 2026-12-02: Emma made fire-indicators.ndexr.io and it 500'd).
+    #[test]
+    fn new_projects_go_under_the_persons_own_domain() {
+        let p = crate::api::StarterPolicy { under: Some("emmaarcheyea.ndexr.io".into()), ..Default::default() };
+        let own = vec!["emma.example.org".to_owned()];
+        assert_eq!(misplaced(&p, "fire-indicators.ndexr.io", &own).as_deref(), Some("new projects go under your own domain - fire-indicators.emmaarcheyea.ndexr.io"));
+        assert!(misplaced(&p, "fire-indicators.emmaarcheyea.ndexr.io", &own).is_none());
+        assert!(misplaced(&p, "Fire-Indicators.EmmaArcheyea.ndexr.io.", &own).is_none());
+        assert!(misplaced(&p, "maps.emma.example.org", &own).is_none(), "under a domain of hers");
+        assert!(misplaced(&p, "emmaarcheyea.ndexr.io", &own).is_some(), "her own domain itself is not a new project's name");
+        assert!(misplaced(&p, "xemmaarcheyea.ndexr.io", &own).is_some(), "a suffix that is not a label boundary");
+        assert!(misplaced(&p, "fire.someoneelse.ndexr.io", &own).is_some());
+        // An admin's policy has no `under`: any name.
+        assert!(misplaced(&crate::api::StarterPolicy::default(), "fire-indicators.ndexr.io", &own).is_none());
+    }
+
     #[test]
     fn policy_file_round_trip() {
         let dir = std::env::temp_dir().join(format!("cove-starters-{}", std::process::id()));
