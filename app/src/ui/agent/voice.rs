@@ -320,6 +320,7 @@ impl Mic {
             "no-service" => "No speech to text on this Cove",
             "offline" => "Speech to text could not be reached",
             "dictate" => "The browser's dictation stopped",
+            "empty" => "Nothing was heard",
             _ => "The recording did not become text",
         };
         let kept = self.retry.is_some();

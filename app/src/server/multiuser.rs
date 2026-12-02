@@ -3514,7 +3514,7 @@ fn handle(ctx: &Ctx, req: Request) {
                             };
                             match got {
                                 Ok(t) => Response::from_data(serde_json::json!({ "text": t }).to_string().into_bytes()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
-                                Err(e) => Response::from_data(e.into_bytes()).with_status_code(500),
+                                Err(e) => { let code = crate::host::voice_status(&e); Response::from_data(e.into_bytes()).with_status_code(code) }
                             }
                         }
                     }

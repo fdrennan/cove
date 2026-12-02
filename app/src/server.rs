@@ -472,7 +472,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
             false => text(403, "recordings come from Cove"),
             true => match crate::host::transcribe_via(&body, if url.contains("via=own") { "own" } else { "" }) {
                 Ok(t) => json(200, &serde_json::json!({ "text": t })),
-                Err(e) => text(500, &e),
+                Err(e) => text(crate::host::voice_status(&e), &e),
             },
         };
         let _ = req.respond(resp);

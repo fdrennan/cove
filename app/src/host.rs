@@ -4536,8 +4536,13 @@ pub fn transcribe_with(owner: &str, data_url: &str, own_key: Option<String>) -> 
         _ => "webm",
     };
     let bytes = crate::api::b64_decode(b64).ok_or("the recording did not decode")?;
+    // Under half a kilobyte is no speech: the mic was tapped off at once, or
+    // the browser handed over silence (no microphone allowed, or another app
+    // holding it). It is the person's to fix, so it says how, in the mic's
+    // own box - it came up as a red "500 nothing was recorded" (operator,
+    // 2026-12-01, a person's screenshot: "it shouldn't be 500").
     if bytes.len() < 512 {
-        return Err("nothing was recorded".into());
+        return Err("voice-empty|Nothing was heard. Hold the microphone a moment longer, and check this browser is allowed to use your microphone (the icon at the left of the address bar).".into());
     }
     // What the bytes are, over what the browser said: an iPhone's Safari
     // labelled its recording one thing and Whisper refused it as "Invalid
@@ -4598,6 +4603,13 @@ fn whisper_direct(key: &str, file: &Path) -> Result<String, String> {
 /// error 429: { "error": { "message": "You have no credits remaining ...")
 /// was what the box showed (operator, 2026-11-30: "this needs to be a better
 /// error in the UI").
+/// The status a failed transcription goes back with: a failure said in the
+/// mic's words (`voice-<kind>|...`: nothing heard, no credit, a refused key)
+/// is not the server breaking, so not a 500.
+pub(crate) fn voice_status(e: &str) -> u16 {
+    if e.starts_with("voice-") { 422 } else { 500 }
+}
+
 pub(crate) fn voice_error(raw: &str, mine: bool) -> String {
     let l = raw.to_ascii_lowercase();
     let whose = if mine { "Your OpenAI account" } else { "ndexr's OpenAI account, which turns speech into text here," };

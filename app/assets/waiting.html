@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Cove's waiting page (app/assets/waiting.html): what a site shows while
+its program is not answering yet - in Cove's App pane (server.rs proxy_port,
+host/waiting.rs) and at its public address (ndexr's cell agent keeps a copy,
+crate/src/bin/cell_agent/waiting.html, held equal by a test). Placeholders:
+__NAME__ __HOST__ __DESC__ __COLOUR__ __MARK__ __SAID__, filled escaped.
+It loads the site once an answer no longer carries X-Ndexr-Wake. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="__COLOUR__">
+<title>__NAME__ · starting</title>
+<noscript><meta http-equiv="refresh" content="5"></noscript>
+<style>
+:root{--c:__COLOUR__;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#eef0f4;
+background:radial-gradient(120% 80% at 50% 0%,color-mix(in srgb,var(--c) 38%,#0d1018) 0%,#0d1018 70%);
+display:flex;align-items:center;justify-content:center;padding:24px;
+padding-bottom:max(24px,env(safe-area-inset-bottom))}
+main{width:100%;max-width:440px;text-align:center}
+.ring{position:relative;width:132px;height:132px;margin:0 auto 22px}
+.ring svg{position:absolute;inset:0;animation:spin 1.6s linear infinite}
+.ring circle{fill:none;stroke-width:5;stroke-linecap:round}
+.track{stroke:rgba(255,255,255,.12)}
+.arc{stroke:#fff;stroke-dasharray:90 300}
+.mark{position:absolute;left:18px;top:18px;width:96px;height:96px;border-radius:24px;object-fit:cover;
+background:var(--c);box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.mono{display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700;color:#fff}
+h1{font-size:26px;line-height:1.2;margin:0 0 6px;overflow-wrap:anywhere}
+.host{font-size:14px;color:#c3c9d6;margin:0 0 18px;overflow-wrap:anywhere}
+.desc{font-size:15px;color:#dfe3ea;margin:0 0 22px}
+.state{display:inline-flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;
+background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);font-size:15px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;background:#fff;animation:pulse 1.2s ease-in-out infinite}
+.time{display:block;margin-top:12px;font-size:14px;color:#c3c9d6;font-variant-numeric:tabular-nums}
+.slow{margin-top:16px;font-size:14px;color:#dfe3ea}
+.foot{margin-top:28px;font-size:13px;color:#aab2c0}
+.foot a{color:#dfe3ea}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.ring svg,.dot{animation:none}}
+</style></head><body><main>
+<div class="ring"><svg viewBox="0 0 132 132" aria-hidden="true"><circle class="track" cx="66" cy="66" r="62"/><circle class="arc" cx="66" cy="66" r="62"/></svg>__MARK__</div>
+<h1>__NAME__</h1>
+<p class="host">__HOST__</p>
+__DESC__
+<div class="state" role="status" aria-live="polite"><span class="dot"></span><span id="s">__SAID__</span></div>
+<span class="time" id="t"></span>
+<p class="slow" id="slow" hidden>Taking longer than usual. This page will open the site by itself as soon as it answers.</p>
+<p class="foot">Built with <a href="https://ndexr.io/">Cove</a></p>
+</main>
+<script>
+(function(){
+  var said={waking:"Waking up - it was resting",restarting:"Restarting with the latest changes",starting:"Starting",stopped:"Stopped - press Up in Cove to start it",ready:"Opening"};
+  var s=document.getElementById("s"),t=document.getElementById("t"),slow=document.getElementById("slow");
+  var t0=Date.now(),busy=false;
+  function tick(){var n=Math.round((Date.now()-t0)/1000);t.textContent=n+" s";if(n>=90)slow.hidden=false;}
+  function poll(){
+    if(busy||document.hidden)return;busy=true;
+    fetch(location.href,{cache:"no-store",redirect:"manual",credentials:"same-origin"}).then(function(r){
+      var w=r.headers.get("X-Ndexr-Wake");
+      if(r.type==="opaqueredirect"||!w||w==="ready"){s.textContent=said.ready;location.reload();return;}
+      if(said[w])s.textContent=said[w];
+    }).catch(function(){}).then(function(){busy=false;});
+  }
+  tick();setInterval(tick,1000);setInterval(poll,1500);
+  document.addEventListener("visibilitychange",poll);
+})();
+</script></body></html>
