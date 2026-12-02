@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-02T02:28Z · Amazon's Ergo is in the agent's model picker under Amazon Bedrock · your AWS: the same agent - files, commands, thread - runs on it through Cove's own gateway on your AWS sign-in
 - 2026-12-02T02:12Z · The agent's model picker has Amazon Bedrock · your AWS: Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5 run on your own Bedrock through your AWS sign-in (Help › Credentials and AWS…), in the same thread as your other turns
 - 2026-12-02T00:57Z · Projects on a phone fits the screen again: Group, Sort and Show are in one Arrange menu beside List and Gallery
 - 2026-12-01T23:35Z · On ndexr, a new project goes under your own name: typing fire-indicators offers fire-indicators.<you>.ndexr.io, and a name straight under ndexr.io, or under a domain that is not yours, is refused with the name it would take instead. Admins name anything

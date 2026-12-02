@@ -14,6 +14,7 @@
 
 /// The agent on OpenAI's Codex, for the gpt-* models (codex.rs).
 pub mod codex;
+pub(crate) mod gateway;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -379,7 +380,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     let bedrock = model.strip_prefix("bedrock:");
     // Its AWS sign-in first: a turn that cannot reach Bedrock says so now,
     // not as an empty run.
-    let bedrock_env = match bedrock {
+    let mut bedrock_env = match bedrock {
         Some(_) => crate::host::secrets::bedrock_env()?,
         None => Vec::new(),
     };
@@ -390,6 +391,17 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     std::fs::write(f("prompt"), prompt).map_err(|e| e.to_string())?;
     std::fs::write(td.join(format!("{id}.prompt")), prompt).map_err(|e| e.to_string())?;
     let q = |p: PathBuf| crate::api::shell_quote(&p.display().to_string());
+    // A Bedrock model that is not Claude (Ergo) runs through the gateway
+    // (gateway.rs): its install and start go ahead of claude in the script,
+    // and claude is pointed at it instead of at Bedrock.
+    let gateway_shell = match bedrock.filter(|id| gateway::needed(id)) {
+        Some(id) => {
+            let (env, shell) = gateway::prepare(id, &bedrock_env, &f("stream"), &f("err"), &f("done"))?;
+            bedrock_env = env;
+            shell
+        }
+        None => String::new(),
+    };
     // Which agent ran it, so its thread carries on in that agent's session.
     if on_codex {
         std::fs::write(f("agent"), "codex").map_err(|e| e.to_string())?;
@@ -401,7 +413,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     } else {
     let claude = claude_bin().ok_or("no claude here - install Claude Code, then claude login")?;
     format!(
-        "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
+        "{gateway}cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
         dir = crate::api::shell_quote(&dir),
         claude = crate::api::shell_quote(&claude),
         // On Bedrock, Claude is a Bedrock model id: the one picked for this
@@ -413,6 +425,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         stream = q(f("stream")),
         err = q(f("err")),
         done = q(f("done")),
+        gateway = gateway_shell,
     )
     };
     let mut cmd = Command::new(crate::host::runner::login_shell());
