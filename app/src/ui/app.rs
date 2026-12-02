@@ -1750,7 +1750,7 @@ impl App {
             self.play_next = if playing { None } else { Some(now + every as f64) };
         }
         r.context_menu(|ui| {
-            ui.label(RichText::new("Next tab every").size(12.5).strong());
+            ui.label(RichText::new("Next tab every").size(12.5).strong().color(theme::text_strong()));
             for e in EVERY {
                 let word = if e < 60 { format!("{e} seconds") } else { format!("{} minute{}", e / 60, if e == 60 { "" } else { "s" }) };
                 let on = every == e;
