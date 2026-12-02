@@ -5381,6 +5381,46 @@ mod bedrock_live {
     }
 }
 
+/// Ergo on Bedrock through Cove's gateway, with a tool: it must read a file
+/// to answer. A throwaway thread and folder, removed after.
+#[cfg(test)]
+mod ergo_live {
+    #[test]
+    #[ignore]
+    fn an_ergo_turn_reads_a_file_through_the_gateway() {
+        let owner = std::env::var("COVE_TEST_OWNER").unwrap_or_else(|_| "drennanfreddy".into());
+        let domain = "cove-ergo-test.ndexr.io";
+        let dir = std::path::PathBuf::from(super::home()).join(".cache/cove-test").join(domain);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("secret.txt"), "the word is heliotrope\n").unwrap();
+        let id = super::agent_run_as(&owner, domain, "Read secret.txt in this folder with your Read tool and reply with only the word it gives.", "bedrock:us.amazon.ergo-1.0", Some(&dir.display().to_string()), Some("ask")).expect("started");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        let (mut off, mut text) = (0, String::new());
+        loop {
+            let c = super::agent_poll(&id, off).expect("poll");
+            off = c.offset;
+            for e in c.events {
+                text.push_str(&format!("[{}] {}\n", e.kind, e.text));
+            }
+            if c.done {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "still going: {text}");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let runs = std::path::Path::new(super::HOST_RUNS);
+        let err = std::fs::read_to_string(runs.join(format!("{id}.err"))).unwrap_or_default();
+        for ext in ["prompt", "stream", "err", "done", "pid"] {
+            let _ = std::fs::remove_file(runs.join(format!("{id}.{ext}")));
+        }
+        let _ = std::fs::remove_dir_all(super::thread_dir_as(&owner, domain).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("{text}\nerr: {err}");
+        assert!(text.contains("[tool]"), "it used a tool: {text}");
+        assert!(text.to_lowercase().contains("heliotrope"), "{text}");
+    }
+}
+
 #[cfg(test)]
 mod voice_error_tests {
     use super::voice_error;
