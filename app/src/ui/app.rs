@@ -1803,7 +1803,9 @@ impl App {
         let m = self.messenger.as_mut().expect("made above");
         let mut close = false;
         window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
-            ui.set_min_size(egui::vec2(ui.available_width().max(w * 0.6), (h - 8.0).max(300.0)));
+            // Its full size whatever is open: sized to its content, it
+            // shrank to the conversation's width when one was opened.
+            ui.set_min_size(egui::vec2(w - 2.0, (h - 8.0).max(300.0)));
             close = m.ui(ui);
         });
         if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

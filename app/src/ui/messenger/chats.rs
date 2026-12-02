@@ -572,9 +572,9 @@ fn welcome(ui: &mut egui::Ui, s: &mut Shared, naming: &mut bool) {
                 ui.painter().circle_filled(rect.center(), 42.0, look::accent_soft());
                 crate::ui::kit::icons::paint(ui.painter(), egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 44.0)), crate::ui::kit::icons::Glyph::Chat, look::accent());
                 ui.add_space(12.0);
-                ui.label(RichText::new("messenger · ndexr").size(22.0).strong().color(look::text()));
+                ui.label(RichText::new("Messages").size(22.0).strong().color(look::text()));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Talk with anyone signed in to ndexr. These are the same conversations as Messages in Cove.").size(14.5).color(look::muted()));
+                ui.label(RichText::new("Talk with anyone signed in to ndexr: pick a conversation, find someone, or start a group.").size(14.5).color(look::text()));
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     ui.add_space(60.0);
