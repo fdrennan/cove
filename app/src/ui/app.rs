@@ -171,6 +171,12 @@ struct Saved {
     /// Play's step, in seconds (status bar; 0 = the first time, 30 s).
     #[serde(default)]
     play_every: u32,
+    /// The tabs a phone leaves out of its strip (View › Tabs on a phone).
+    /// None: the first time, Viewer, Plots and Install (operator, 2026-12-02:
+    /// "hide viewer, plots, install, on mobile but bring back console - allow
+    /// settings to hide open any of them").
+    #[serde(default)]
+    phone_hidden: Option<Vec<Tab>>,
     /// The windows (dock.rs). Empty when a layout from before 2026-10-19
     /// was read: then `dock`, the corners it was saved in, makes it.
     #[serde(default = "no_grid")]
@@ -1501,6 +1507,21 @@ impl App {
                             }
                         }
                     }
+                    // Which tabs a phone shows (Saved.phone_hidden).
+                    let hidden = self.phone_hidden();
+                    crate::ui::kit::theme::menu_fold(ui, "Tabs on a phone", &format!("{} hidden", hidden.len()), false, |ui| {
+                        for t in Tab::ALL {
+                            let mut shown = !hidden.contains(&t);
+                            if ui.checkbox(&mut shown, t.name()).changed() {
+                                let mut h = hidden.clone();
+                                h.retain(|x| *x != t);
+                                if !shown {
+                                    h.push(t);
+                                }
+                                self.saved.phone_hidden = Some(h);
+                            }
+                        }
+                    });
                     // Sites by what they are called, or by their domain (2026-11-30).
                     let names = if self.saved.nav.domain_names { "Name tabs by the site" } else { "Name tabs by the domain" };
                     if item(ui, names, "") {
@@ -1765,6 +1786,12 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The tabs a phone leaves out (Saved.phone_hidden; the first time,
+    /// Viewer, Plots and Install).
+    fn phone_hidden(&self) -> Vec<Tab> {
+        self.saved.phone_hidden.clone().unwrap_or_else(|| vec![Tab::Viewer, Tab::Plots, Tab::Install])
     }
 
     /// Messages open on a tab (after a request is sent: Requests).
@@ -2429,6 +2456,7 @@ impl App {
             // move when another is picked; each opens in its own window.
             let wins = self.saved.grid.windows();
             let home_front: std::collections::HashMap<At, Option<Tab>> = wins.iter().map(|&w| (w, self.saved.grid.win(w).and_then(|x| x.shown()))).collect();
+            let phone_hidden = self.phone_hidden();
             let shown_tabs: Vec<(Tab, At)> = if phone {
                 let mut all: Vec<(Tab, At)> = wins.iter().flat_map(|&w| self.saved.grid.win(w).map(|x| x.tabs.iter().map(move |&t| (t, w)).collect::<Vec<_>>()).unwrap_or_default()).collect();
                 all.sort_by_key(|(t, _)| PHONE_TAB_ORDER.iter().position(|o| o == t).unwrap_or(PHONE_TAB_ORDER.len()));
@@ -2460,7 +2488,8 @@ impl App {
                                 ui.horizontal(|ui| {
                                     for &(t, home) in &shown_tabs {
                                         let lead = home_front.get(&home).copied().flatten() == Some(t);
-                                        if phone && !lead && matches!(t, Tab::Console | Tab::Terminal | Tab::Files) {
+                                        // The tab in front always shows, so the strip says where you are.
+                                        if phone && !lead && phone_hidden.contains(&t) {
                                             continue;
                                         }
                                         // No status light in the strip (operator, 2026-10-20: "we
