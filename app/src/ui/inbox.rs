@@ -621,7 +621,10 @@ impl Inbox {
             .filter(|r| find.is_empty() || [&r.from_domain, &r.to_domain, &r.ask, &r.why].iter().any(|t| t.to_lowercase().contains(&find)))
             .collect();
         let mut moves: Vec<(i64, String, String)> = Vec::new();
-        egui::ScrollArea::vertical().id_salt("inbox-refs").auto_shrink([false, false]).show(ui, |ui| {
+        // The window's whole height, as Requests and Chat take it: shorter,
+        // the window shrank to the list on switching to this tab.
+        let h = ui.available_height();
+        egui::ScrollArea::vertical().id_salt("inbox-refs").auto_shrink([false, false]).min_scrolled_height(h).max_height(h).show(ui, |ui| {
             if shown.is_empty() {
                 ui.label(RichText::new(if self.refs_every { "No referrals to or from your sites." } else { "Nothing open to or from your sites." }).size(13.0).color(theme::text()));
             }
