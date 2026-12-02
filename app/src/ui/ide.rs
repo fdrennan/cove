@@ -1786,7 +1786,9 @@ pub struct Ide {
     /// A domain CreateDomain just made, to step into on the next frame.
     created: Slot<DomainInfo>,
     /// A conversion done (convert_domain): the project, and what its agent is asked.
-    converted: Slot<(crate::api::Converted, String)>,
+    /// The converted project, its agent's prompt, and whether its starter is
+    /// the egui Rust app (deployed by DeployApp) rather than a port app.
+    converted: Slot<(crate::api::Converted, String, bool)>,
     /// Which starters this person may pick (api.rs StarterPolicy), asked each
     /// time the explorer opens; `starter_policy_asked` until it closes.
     starter_policy: Slot<crate::api::StarterPolicy>,
@@ -2731,7 +2733,7 @@ impl Ide {
         // registered already, so the window starts the new app and routes it,
         // and its agent rebuilds the old app in the new framework.
         let converted = self.converted.lock().unwrap().take();
-        if let Some((c, prompt)) = converted {
+        if let Some((c, prompt, rust)) = converted {
             if let Some(Ok(v)) = self.domains.lock().unwrap().as_mut() {
                 if let Some(x) = v.iter_mut().find(|x| x.host == c.domain.host) {
                     *x = c.domain.clone();
@@ -2739,7 +2741,12 @@ impl Ide {
             }
             let host = c.domain.host.clone();
             crate::ui::learn::event("project.converted", &host, &c.domain.framework, "");
-            let rust = c.domain.framework == "rust" && !host.ends_with(crate::ui::ide::tabs::LOCAL);
+            // Only the egui app is built by deploy-app.sh: the other Rust
+            // starters are port apps (.cove/app.env), started by Up and
+            // routed like any other. Testing the framework sent rust-blank
+            // down deploy-app.sh, which refused it (repo.ndexr.io, 2026-12-02:
+            // "not a Rust app (no Cargo.toml / build-web.sh)").
+            let rust = rust && !host.ends_with(crate::ui::ide::tabs::LOCAL);
             self.launch = Some(Launch::new(&host, false, rust, true, ctx.input(|i| i.time)));
             self.domain = Some(c.domain.clone());
             self.app_status_at = f64::NEG_INFINITY;
@@ -9330,6 +9337,7 @@ impl Ide {
     /// its agent to rebuild the old app in it - the same app, or `change`d.
     fn convert_domain(&mut self, host: String, starter: &'static str, way: String, change: Option<String>, outcome: Arc<Mutex<Option<Result<(), String>>>>, ctx: &egui::Context) {
         let slot = self.converted.clone();
+        let rust = starter == crate::project::starters::RUST_APP;
         self.backend.query(Query::ConvertDomain { host, starter: starter.to_owned() }, ctx, move |r: Result<crate::api::Converted, String>| match r {
             Ok(c) => {
                 let goal = match &change {
@@ -9341,7 +9349,7 @@ impl Ide {
                     from = c.from,
                     was = c.was
                 );
-                *slot.lock().unwrap() = Some((c, prompt));
+                *slot.lock().unwrap() = Some((c, prompt, rust));
                 *outcome.lock().unwrap() = Some(Ok(()));
             }
             Err(e) => *outcome.lock().unwrap() = Some(Err(e)),
