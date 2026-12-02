@@ -40,6 +40,9 @@ enum Tab {
     #[default]
     Requests,
     Chat,
+    /// What one site's agent handed another (`ndexr refer`), for the sites
+    /// the person holds - absorbed from messenger.ndexr.io (2026-12-02).
+    Referrals,
 }
 
 /// Chat's conversation with the ndexr team: a person's own requests, and new
@@ -121,6 +124,14 @@ pub struct Inbox {
     pub to_exec: Option<(i64, String)>,
     /// Requests handed to Exec this session: the turn, how far it is.
     exec: std::collections::HashMap<i64, ExecRun>,
+    /// Referrals: the list, when it was asked, and what is shown of it.
+    refs: Slot<Result<Vec<crate::api::ReferralView>, String>>,
+    refs_asked: f64,
+    refs_all: bool,
+    refs_every: bool,
+    refs_find: String,
+    /// What was done, typed under a referral before moving it.
+    refs_note: std::collections::HashMap<i64, String>,
 }
 
 /// One request's Exec turn.
@@ -367,6 +378,10 @@ impl Inbox {
                 let tabs = [
                     (Tab::Requests, if reqs > 0 { format!("Requests · {reqs} new") } else if v.admin && v.open > 0 { format!("Requests · {} open", v.open) } else { "Requests".to_owned() }),
                     (Tab::Chat, if chat > 0 { format!("Chat · {chat} new") } else { "Chat".to_owned() }),
+                    (Tab::Referrals, {
+                        let n = self.refs.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).map_or(0, |l| l.iter().filter(|r| r.mine && r.status == "open").count());
+                        if n > 0 { format!("Referrals · {n} open") } else { "Referrals".to_owned() }
+                    }),
                 ];
                 for (t, label) in tabs {
                     if crate::ui::software::segment(ui, &label, "", self.tab == t).clicked() && self.tab != t {
@@ -387,6 +402,7 @@ impl Inbox {
             match self.tab {
                 Tab::Requests => self.requests(ui, ctx, backend, &v),
                 Tab::Chat => self.chat(ui, ctx, backend, &v),
+                Tab::Referrals => self.referrals(ui, ctx, backend, &v),
             }
         });
         self.open &= open;
@@ -553,6 +569,116 @@ impl Inbox {
                 }
             });
         chose
+    }
+
+    /// Referrals (from messenger.ndexr.io): to and from the sites the person
+    /// holds, open ones first; a holder of the target, or an admin, moves one
+    /// to accepted, done or declined with a note of what was done.
+    fn referrals(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, v: &InboxView) {
+        let now = ctx.input(|i| i.time);
+        if self.refs.lock().unwrap().is_none() || now - self.refs_asked > 30.0 {
+            self.refs_asked = now;
+            let slot = self.refs.clone();
+            backend.query(Query::Referrals { all: self.refs_all }, ctx, move |r: Result<Vec<crate::api::ReferralView>, String>| *slot.lock().unwrap() = Some(r));
+        }
+        let mut again = false;
+        ui.horizontal_wrapped(|ui| {
+            for (every, word) in [(false, "Open"), (true, "Every status")] {
+                if crate::ui::software::segment(ui, word, "", self.refs_every == every).clicked() {
+                    self.refs_every = every;
+                }
+            }
+            if v.admin {
+                ui.separator();
+                for (all, word) in [(false, "My sites"), (true, "Every site")] {
+                    if crate::ui::software::segment(ui, word, "", self.refs_all == all).clicked() && self.refs_all != all {
+                        self.refs_all = all;
+                        again = true;
+                    }
+                }
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.refs_find).hint_text("site or ask").desired_width(180.0));
+        });
+        if again {
+            *self.refs.lock().unwrap() = None;
+        }
+        ui.separator();
+        let list = match self.refs.lock().unwrap().clone() {
+            None => {
+                ui.spinner();
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).size(13.0).color(theme::warn()));
+                return;
+            }
+            Some(Ok(l)) => l,
+        };
+        let find = self.refs_find.trim().to_lowercase();
+        let shown: Vec<&crate::api::ReferralView> = list
+            .iter()
+            .filter(|r| self.refs_every || r.status == "open")
+            .filter(|r| find.is_empty() || [&r.from_domain, &r.to_domain, &r.ask, &r.why].iter().any(|t| t.to_lowercase().contains(&find)))
+            .collect();
+        let mut moves: Vec<(i64, String, String)> = Vec::new();
+        egui::ScrollArea::vertical().id_salt("inbox-refs").auto_shrink([false, false]).show(ui, |ui| {
+            if shown.is_empty() {
+                ui.label(RichText::new(if self.refs_every { "No referrals to or from your sites." } else { "Nothing open to or from your sites." }).size(13.0).color(theme::text()));
+            }
+            for r in shown {
+                egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("#{}", r.id)).monospace().size(12.0).color(theme::text()));
+                        ui.label(RichText::new(format!("{} → {}", r.from_domain, r.to_domain)).size(13.0).strong().color(theme::text_strong()));
+                        // Its state as a word, high severity in words too.
+                        ui.label(RichText::new(r.status.as_str()).size(12.0).strong().color(theme::text_strong()));
+                        if r.severity == "high" {
+                            ui.label(RichText::new("HIGH").size(11.5).strong().color(theme::alt()));
+                        }
+                        ui.label(RichText::new(format!("{} · {}", r.created_at, r.created_by)).size(12.0).color(theme::text()));
+                    });
+                    ui.add(egui::Label::new(RichText::new(&r.ask).size(13.5).color(theme::text_strong())).wrap());
+                    if !r.why.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(format!("Why: {}", r.why)).size(12.5).color(theme::text())).wrap());
+                    }
+                    if !r.evidence.is_empty() {
+                        egui::CollapsingHeader::new(RichText::new("Evidence").size(12.5)).id_salt(("ref-ev", r.id)).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(&r.evidence).monospace().size(11.5).color(theme::text())).wrap());
+                        });
+                    }
+                    if !r.resolution.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(format!("Done: {}", r.resolution)).size(12.5).color(theme::text_strong())).wrap());
+                    }
+                    if r.mine {
+                        let note = self.refs_note.entry(r.id).or_default();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(egui::TextEdit::singleline(note).hint_text("what was done (optional)").desired_width(260.0));
+                            for (status, word) in [("accepted", "Accept"), ("done", "Done"), ("declined", "Decline"), ("open", "Reopen")] {
+                                if r.status != status && ui.button(word).clicked() {
+                                    moves.push((r.id, status.to_owned(), note.trim().to_owned()));
+                                }
+                            }
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
+        // Moved at once on screen, then sent; the next read brings the truth.
+        for (id, status, resolution) in moves {
+            if let Some(Ok(l)) = self.refs.lock().unwrap().as_mut() {
+                if let Some(r) = l.iter_mut().find(|r| r.id == id) {
+                    r.status = status.clone();
+                    if !resolution.is_empty() {
+                        r.resolution = resolution.clone();
+                    }
+                }
+            }
+            self.refs_note.remove(&id);
+            self.refs_asked = now - 28.0;
+            self.act(backend, ctx, InboxAct::ReferralResolve { id, status, resolution });
+        }
     }
 
     fn request(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, v: &InboxView, r: &RequestView) {

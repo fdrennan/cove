@@ -1320,6 +1320,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // says - account.r keys every read and the revoke by their email.
         // Messages: the platform's database, which only this server reads.
         Query::Inbox { all, chat, find } => crate::host::messages::inbox(owner, *all, chat, find).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+        Query::Referrals { all } => crate::host::messages::referrals(owner, *all).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
         Query::ProjectNames { names } => crate::host::messages::project_names(owner, names).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
         Query::InboxAct { act } => {
             let r = crate::host::messages::act(owner, act);

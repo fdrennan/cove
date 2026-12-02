@@ -303,6 +303,7 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
         InboxAct::Public { on } => set_findable(&email, if *on { "public" } else { "private" }),
         InboxAct::Findable { level } => set_findable(&email, level),
         InboxAct::Privacy { question, audience } => set_privacy(&email, question, audience),
+        InboxAct::ReferralResolve { id, status, resolution } => resolve_referral(&email, admin, *id, status, resolution),
         InboxAct::Dm { to, body, kind, file } => {
             let kind = if kind.is_empty() { "text" } else { kind.as_str() };
             let bytes = match (kind, file) {
@@ -755,6 +756,57 @@ mod tests {
     }
 }
 
+// ── Referrals (from messenger.ndexr.io's db.rs, 2026-12-02) ──────────────────
+
+/// The sites a person holds: registry owner, or a seat in user_domains.
+const HELD: &str = "held as (select domain from domain_registry where lower(owner_email) = (select email from me) \
+                    union select domain from user_domains where lower(email) = (select email from me))";
+
+/// Referrals to and from the sites `owner` holds, open ones first; an
+/// admin's `all`, every site's.
+pub fn referrals(owner: &str, all: bool) -> Result<Vec<crate::api::ReferralView>, String> {
+    let by = format!("case when position('@' in coalesce(r.created_by, '')) > 0 then {} else coalesce(r.created_by, '') end", name_of("r.created_by"));
+    let v = json(
+        &format!(
+            "with {ME}, {HELD} select coalesce(json_agg(json_build_object( \
+               'id', r.id, 'from_domain', r.from_domain, 'to_domain', r.to_domain, 'ask', r.ask, 'why', coalesce(r.why, ''), \
+               'evidence', coalesce(r.evidence, ''), 'severity', coalesce(r.severity, ''), 'status', r.status, \
+               'resolution', coalesce(r.resolution, ''), 'created_by', {by}, \
+               'created_at', to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI'), \
+               'mine', (select admin from me) or r.to_domain in (select domain from held)) \
+               order by r.status = 'open' desc, r.created_at desc), '[]'::json) \
+             from (select * from domain_referrals r \
+                   where ((select admin from me) and :'all' = '1') or r.to_domain in (select domain from held) or r.from_domain in (select domain from held) \
+                   order by r.status = 'open' desc, r.created_at desc limit 300) r"
+        ),
+        &[("owner", owner), ("all", if all { "1" } else { "0" })],
+    )?;
+    serde_json::from_value(v).map_err(|e| format!("referrals: {e}"))
+}
+
+/// A referral moved by a holder of its target site, or an admin.
+fn resolve_referral(email: &str, admin: bool, id: i64, status: &str, resolution: &str) -> Result<Value, String> {
+    if !crate::api::REFERRAL_STATUSES.contains(&status) {
+        return Err(format!("{status}: not a referral status"));
+    }
+    let resolution: String = resolution.trim().chars().take(4000).collect();
+    let id_s = id.to_string();
+    let v = json(
+        "with held as (select domain from domain_registry where lower(owner_email) = :'email' \
+                       union select domain from user_domains where lower(email) = :'email'), \
+              u as (update domain_referrals set status = :'status', resolution = nullif(:'res', ''), \
+                      resolved_at = case when :'status' in ('done', 'declined') then now() else null end \
+                    where id = :'id'::bigint and (:'admin' = '1' or to_domain in (select domain from held)) returning id) \
+         select json_build_object('n', (select count(*) from u))",
+        &[("email", email), ("status", status), ("res", &resolution), ("id", &id_s), ("admin", if admin { "1" } else { "0" })],
+    )?;
+    if v["n"].as_i64() == Some(1) {
+        Ok(serde_json::json!({ "ok": true }))
+    } else {
+        Err("only the target site's holders or an admin can move that one".into())
+    }
+}
+
 /// One of my four privacy answers (AGENTS-shared.md 7c): who finds me, sees
 /// me online, writes to me first, sees my projects.
 fn set_privacy(email: &str, question: &str, audience: &str) -> Result<Value, String> {
@@ -824,5 +876,22 @@ mod privacy_live {
         super::act(&admin, &crate::api::InboxAct::Privacy { question: "message_by".into(), audience: now.clone() }).expect("privacy");
         assert_eq!(super::inbox(&admin, false, "", "").unwrap().privacy.get("message_by"), Some(&now));
         assert!(super::act(&admin, &crate::api::InboxAct::Privacy { question: "email".into(), audience: "everyone".into() }).is_err(), "only the four questions");
+    }
+}
+
+/// Referrals against the live table, read only: an admin's every site, the
+/// open ones first; a move on a referral that is not there is refused.
+#[cfg(test)]
+mod referrals_live {
+    #[test]
+    #[ignore]
+    fn referrals_read_and_a_stranger_moves_none() {
+        let admin = std::env::var("COVE_TEST_OWNER").unwrap_or_else(|_| "drennanfreddy".into());
+        let all = super::referrals(&admin, true).expect("admin's referrals");
+        let open = all.iter().filter(|r| r.status == "open").count();
+        eprintln!("{} referrals, {open} open; newest: {:?}", all.len(), all.first().map(|r| (r.id, &r.from_domain, &r.to_domain, &r.status)));
+        assert!(!all.is_empty() && all.iter().take(open).all(|r| r.status == "open"), "open ones first");
+        assert!(super::act(&admin, &crate::api::InboxAct::ReferralResolve { id: -1, status: "done".into(), resolution: String::new() }).is_err(), "no such referral");
+        assert!(super::act(&admin, &crate::api::InboxAct::ReferralResolve { id: -1, status: "maybe".into(), resolution: String::new() }).is_err(), "no such status");
     }
 }
