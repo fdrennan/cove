@@ -21,7 +21,7 @@ src/
   host/            what it answers with, one subsystem a file
                    kernel runner envs stack apps record storage limits patches
                    pkgflow boxes recap brief messages lsp boxcomplete zippack
-                   vitals localagent account shares update git secrets
+                   vitals localagent account shares update git secrets messenger
   server.rs      `cove serve`: the UI and /api over HTTP (Unix)
   server/          what builds on it: multiuser (a serve per person), localserve,
                    mcp (Cove as a remote MCP server for Claude, docs/mcp.md),

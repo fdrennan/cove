@@ -16,6 +16,7 @@ pub(crate) mod atlas;
 pub(crate) mod software;
 pub(crate) mod manage;
 pub(crate) mod inbox;
+pub(crate) mod messenger;
 pub(crate) mod recents;
 pub(crate) mod setup;
 pub(crate) mod tour;

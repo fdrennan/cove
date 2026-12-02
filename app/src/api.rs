@@ -270,7 +270,7 @@ pub enum Query {
     /// every site's). Messages › Referrals.
     /// Messages, as messenger.ndexr.io built it (api/messenger.rs): every
     /// question its screens ask, answered by Cove's server (host/messenger).
-    Messenger { q: messenger::Query },
+    Messenger { ask: messenger::Query },
     Referrals { all: bool },
     Inbox {
         #[serde(default)]

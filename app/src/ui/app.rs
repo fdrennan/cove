@@ -328,6 +328,10 @@ pub struct App {
     request_sent: Arc<Mutex<Option<Result<i64, String>>>>,
     /// Messages: requests and their answers, people, chat (inbox.rs).
     inbox: crate::ui::inbox::Inbox,
+    /// Messages: messenger.ndexr.io's app, inside Cove (ui/messenger.rs);
+    /// made on the first frame, its window open or not.
+    messenger: Option<crate::ui::messenger::Messenger>,
+    messages_open: bool,
     /// Project › Access (access.rs): who may open the open project's app.
     access: crate::ui::ide::access::Access,
     /// Connections' management of the person's own projects (manage.rs).
@@ -617,6 +621,8 @@ impl App {
             request: None,
             request_sent: Default::default(),
             inbox: Default::default(),
+            messenger: None,
+            messages_open: false,
             access: Default::default(),
             manage: Default::default(),
             request_drops: Default::default(),
@@ -1646,15 +1652,11 @@ impl App {
                     self.connection_chip(ui, ctx);
                     ui.separator();
                 }
-                let unread = self.inbox.unread();
+                let unread = self.messages_unread();
                 let (st, word) = if unread > 0 { (theme::State::Attention, format!("Messages · {unread} new")) } else { (theme::State::Idle, "Messages".to_owned()) };
                 let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click());
-                if r.on_hover_text("requests, answers and people - click to open").clicked() {
-                    if self.inbox.open {
-                        self.inbox.open = false;
-                    } else {
-                        self.inbox.show_requests();
-                    }
+                if r.on_hover_text("chats, people, requests and referrals - click to open").clicked() {
+                    self.messages_open = !self.messages_open;
                 }
                 ui.separator();
                 if crate::ui::setup::chip(ui, self.setup.status()) {
@@ -1763,6 +1765,50 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Messages open on a tab (after a request is sent: Requests).
+    fn open_messages(&mut self, ctx: &egui::Context, tab: crate::ui::messenger::Tab) {
+        let b = self.backend.clone();
+        self.messenger.get_or_insert_with(|| crate::ui::messenger::Messenger::new(ctx, b)).go(tab, "");
+        self.messages_open = true;
+    }
+
+    fn messages_unread(&self) -> i64 {
+        self.messenger.as_ref().map_or(0, |m| m.unread())
+    }
+
+    /// Messages (messenger.ndexr.io's app, integrated inside Cove): a large
+    /// window, kept current while closed for the badge. Its rail's "More"
+    /// opens Cove's earlier Messages window for what has not moved over yet
+    /// (privacy, files, shares, connections, handing a request to Exec).
+    fn messages_window(&mut self, ctx: &egui::Context) {
+        let b = self.backend.clone();
+        let m = self.messenger.get_or_insert_with(|| crate::ui::messenger::Messenger::new(ctx, b));
+        m.tick(ctx, self.messages_open);
+        if std::mem::take(&mut m.more) {
+            self.messages_open = false;
+            self.inbox.open = true;
+        }
+        if !self.messages_open {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let phone = screen.width() < 600.0;
+        let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(1180.0);
+        let h = if phone { screen.height() - 76.0 } else { (screen.height() - 96.0).min(780.0) };
+        let mut open = true;
+        let mut window = egui::Window::new("Messages").id(egui::Id::new("messenger-window")).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
+        window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([640.0f32.min(w), 420.0f32.min(h)]) };
+        let m = self.messenger.as_mut().expect("made above");
+        let mut close = false;
+        window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width().max(w * 0.6), (h - 8.0).max(300.0)));
+            close = m.ui(ui);
+        });
+        if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.messages_open = false;
+        }
     }
 
     /// Cove's other sessions, in a window of their own (they were a submenu).
@@ -2946,7 +2992,7 @@ impl App {
                 Ok(id) => {
                     let to_stack = self.request.as_ref().is_some_and(|d| d.software) || self.mode == Mode::Atlas;
                     self.request = None;
-                    self.inbox.show_requests();
+                    self.open_messages(ctx, crate::ui::messenger::Tab::Requests);
                     self.toast(
                         if to_stack {
                             format!("Request #{id} sent to {STACK_DOMAIN} - the stack's builders take it from there")
@@ -4445,7 +4491,7 @@ impl App {
                 Mode::Account => Tool::Account,
                 Mode::Go => Tool::Workspace,
             }),
-            unread: self.inbox.unread().max(0) as usize,
+            unread: self.messages_unread().max(0) as usize,
         };
         let r = panel.resizable(false).exact_size(w).frame(frame).show(root, |ui| self.ide.sidebar(ui, ctx, &mut prefs, wide, at));
         let over = r.response.rect.contains(ctx.pointer_hover_pos().unwrap_or_default());
@@ -4468,13 +4514,7 @@ impl App {
             Some(Tool::Builds) => self.mode = Mode::Builds,
             Some(Tool::Atlas) => self.mode = Mode::Atlas,
             Some(Tool::Account) => self.mode = Mode::Account,
-            Some(Tool::Messages) => {
-                if self.inbox.open {
-                    self.inbox.open = false;
-                } else {
-                    self.inbox.show_requests();
-                }
-            }
+            Some(Tool::Messages) => self.messages_open = !self.messages_open,
             Some(Tool::Sessions) => self.sessions_open = true,
             None => {}
         }
@@ -5207,6 +5247,7 @@ impl eframe::App for App {
             }
         }
         self.inbox.ui(ctx, &self.backend);
+        self.messages_window(ctx);
         if let Some(h) = self.ide.want_access.take() {
             self.access.open_for(&h, &self.backend, ctx);
         }

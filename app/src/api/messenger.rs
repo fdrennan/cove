@@ -1,0 +1,194 @@
+//! Messages, as messenger.ndexr.io built it and Cove now runs it (operator,
+//! 2026-12-02: messenger "integrated inside cove"). What the Messages UI
+//! (ui/messenger) may ask Cove's server (host/messenger), and what comes back.
+//! Carried over from messenger.ndexr.io's src/api.rs.
+//!
+//! Originally: What the UI may ask the server, and what comes back. Shared by both ends:
+//! a new question is one variant of `Query` here, one arm in server.rs and one
+//! control in the screen that asks it.
+//!
+//! People are named by their ndexr username, never by email (an admin also
+//! sees emails, as in Cove's Messages). A chat is a username, or `#<id>` for a
+//! group: the same key Cove's Messages uses, over the same tables.
+
+// MAX_BODY and Done::ok are the server's; the browser build compiles this file without them.
+
+use serde::{Deserialize, Serialize};
+
+/// Longest message body kept, in characters (Cove's clip is the same).
+pub const MAX_BODY: usize = 4000;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "q", rename_all = "snake_case")]
+pub enum Query {
+    /// Everything the Chats and People tabs show, with `chat`'s thread open
+    /// ("" for none). Also stamps the viewer as here.
+    Inbox { chat: String },
+    /// Accounts whose username contains `text`.
+    Find { text: String },
+    /// Send `body` to `chat` (a username or `#<id>`).
+    Send { chat: String, body: String },
+    /// Start a group with the viewer in it.
+    GroupNew { name: String },
+    /// Invite a username into a group the viewer is in.
+    GroupInvite { id: i64, who: String },
+    /// Accept or decline an invitation.
+    GroupJoin { id: i64, accept: bool },
+    /// Referrals to or from the domains the viewer holds; an admin's `all`
+    /// shows every one.
+    Referrals { all: bool },
+    /// Move a referral to a status, with what was done. Holders of its
+    /// target domain, and admins.
+    Resolve { id: i64, status: String, resolution: String },
+    /// Requests (the platform's `complaints`): the viewer's own; an admin's
+    /// `all` shows everyone's.
+    Requests { all: bool },
+    /// File a request about `domain`, as the platform's Request button does:
+    /// the operator is texted and it lands in the site's thread.
+    RequestNew { domain: String, what: String, trying: String, blocked: bool },
+    /// Write on a request's thread: its sender, or an admin (whose answer
+    /// moves an open request to working).
+    RequestPost { id: i64, body: String },
+    /// Move a request: an admin to any status; its sender to resolved or open.
+    RequestStatus { id: i64, status: String },
+    /// The sender has read their request's thread.
+    RequestSeen { id: i64 },
+}
+
+/// One person in the list.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Person {
+    pub username: String,
+    /// Their email: filled for an admin viewer only.
+    pub email: String,
+    /// Seen in the last two minutes, here or in Cove.
+    pub live: bool,
+    pub admin: bool,
+    pub unread: i64,
+    pub last: String,
+    pub last_at: String,
+    /// When they were last here (UTC, "YYYY-MM-DD HH:MM"), "" when never.
+    #[serde(default)]
+    pub seen: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub id: i64,
+    pub name: String,
+    /// The viewer is a member (else invited).
+    pub member: bool,
+    pub members: Vec<String>,
+    pub last: String,
+    pub last_at: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Message {
+    pub id: i64,
+    pub who: String,
+    pub mine: bool,
+    /// text, file or site (Cove's kinds); a file's body is its name.
+    pub kind: String,
+    pub body: String,
+    pub at: String,
+    pub read: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Inbox {
+    /// The viewer's username; "" when the account has none yet.
+    pub me: String,
+    pub admin: bool,
+    pub people: Vec<Person>,
+    pub groups: Vec<Group>,
+    pub chat: Vec<Message>,
+    /// The server's clock, UTC "YYYY-MM-DD HH:MM": what Today and Yesterday are measured from.
+    #[serde(default)]
+    pub now: String,
+    /// The Requests badge: for an admin, requests waiting on an answer; for
+    /// anyone else, their own requests with an answer they have not read.
+    #[serde(default)]
+    pub requests: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Referral {
+    pub id: i64,
+    pub from_domain: String,
+    pub to_domain: String,
+    pub ask: String,
+    pub why: String,
+    pub evidence: String,
+    pub severity: String,
+    pub status: String,
+    pub resolution: String,
+    pub created_by: String,
+    pub created_at: String,
+    /// The viewer may change its status.
+    pub mine: bool,
+}
+
+pub const STATUSES: [&str; 4] = ["open", "accepted", "done", "declined"];
+
+/// A request's statuses, in the order it moves through them (complaints.r STATUSES).
+pub const REQUEST_STATUSES: [&str; 4] = ["open", "working", "resolved", "wontfix"];
+
+/// One request (a `complaints` row) and its thread.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Request {
+    pub id: i64,
+    /// Who sent it, by username.
+    pub who: String,
+    /// Admins only: their email, the page they were on, where their uploads are.
+    pub email: String,
+    pub page_url: String,
+    pub upload_dir: String,
+    pub domain: String,
+    /// What they asked for, and what they were trying to do.
+    pub what: String,
+    pub trying: String,
+    pub status: String,
+    /// normal, or blocked.
+    pub urgency: String,
+    pub created: String,
+    pub n_uploads: i32,
+    /// The viewer sent it.
+    pub mine: bool,
+    /// For its sender: an answer they have not read. For an admin: it waits on the team.
+    pub unread: bool,
+    pub messages: Vec<RequestMsg>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct RequestMsg {
+    pub who: String,
+    /// message, or status (body names the new status).
+    pub kind: String,
+    pub body: String,
+    pub at: String,
+    pub mine: bool,
+    /// Written by the ndexr team rather than the request's sender.
+    pub team: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Requests {
+    pub admin: bool,
+    pub requests: Vec<Request>,
+    /// What a new request can be about: Cove, and the sites the viewer holds.
+    pub domains: Vec<String>,
+}
+
+/// A write's answer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Done {
+    pub ok: bool,
+    pub msg: String,
+}
+
+impl Done {
+    pub fn ok(msg: impl Into<String>) -> Self {
+        Done { ok: true, msg: msg.into() }
+    }
+}
