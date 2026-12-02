@@ -168,6 +168,9 @@ struct Saved {
     /// The tab whose window fills the screen (Ctrl+Shift+1…4, a window's zoom control).
     #[serde(default)]
     zoom_tab: Option<Tab>,
+    /// Play's step, in seconds (status bar; 0 = the first time, 30 s).
+    #[serde(default)]
+    play_every: u32,
     /// The windows (dock.rs). Empty when a layout from before 2026-10-19
     /// was read: then `dock`, the corners it was saved in, makes it.
     #[serde(default = "no_grid")]
@@ -298,6 +301,8 @@ pub struct App {
     openai: crate::ui::openai::ConnectOpenAi,
     /// AWS sign-in (Okta) and the keys kept in Secrets Manager (credentials.rs).
     credentials: crate::ui::credentials::Credentials,
+    /// Play in the status bar: when the next tab comes, while playing.
+    play_next: Option<f64>,
     /// Sites: the open tabs side by side, each through its own lens (sites.rs).
     wall: crate::ui::sites::SitesWall,
     /// On a phone (compact): the one window showing, picked from the bottom bar.
@@ -599,6 +604,7 @@ impl App {
             connect: Default::default(),
             openai: Default::default(),
             credentials: Default::default(),
+            play_next: None,
             wall: Default::default(),
             compact_cell: 0,
             drag: Drag::default(),
@@ -1678,6 +1684,9 @@ impl App {
                     // Beside Help, the same Projects panel as the + in the
                     // project tabs (#937): a first project should not need
                     // finding that + first.
+                    if self.mode == Mode::Ide && !compact(ctx) {
+                        self.play_control(ui, ctx);
+                    }
                     if self.mode == Mode::Ide {
                         let new = crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::NEW_PROJECT, crate::ui::kit::bar::Weight::Secondary);
                         crate::ui::tour::mark(ui, "status.new", new.rect);
@@ -1706,6 +1715,53 @@ impl App {
                     self.session_blocks(ui);
                 });
             });
+        });
+    }
+
+    /// Play (operator, 2026-12-02: "a play button on the bottom row ... the
+    /// equivalent of the right button (at a particular interval of the users
+    /// choice)"): the next open tab every few seconds, as → does, until
+    /// paused. One control: click plays or pauses, right-click picks how
+    /// often; while playing, the seconds to the next tab beside it.
+    fn play_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::ui::kit::{bar, icons::ctl};
+        const EVERY: [u32; 6] = [5, 10, 30, 60, 300, 900];
+        let every = if self.saved.play_every == 0 { 30 } else { self.saved.play_every };
+        let now = ctx.input(|i| i.time);
+        let tabs = self.ide.tabs.open.len();
+        if let Some(at) = self.play_next {
+            // Nothing to step through: it stops itself.
+            if tabs < 2 {
+                self.play_next = None;
+            } else if now >= at {
+                self.ide.next_tab(ctx);
+                self.play_next = Some(now + every as f64);
+            }
+        }
+        let playing = self.play_next.is_some();
+        // Shown in the order it reads: the countdown, then the control.
+        let r = bar::button_if(ui, tabs > 1 || playing, if playing { &ctl::PAUSE_TABS } else { &ctl::PLAY_TABS }, bar::Weight::Secondary);
+        if let Some(at) = self.play_next {
+            let left = (at - now).max(0.0).ceil() as u32;
+            ui.label(RichText::new(format!("next tab in {left} s")).size(12.0).color(theme::text_strong()));
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if r.clicked() {
+            self.play_next = if playing { None } else { Some(now + every as f64) };
+        }
+        r.context_menu(|ui| {
+            ui.label(RichText::new("Next tab every").size(12.5).strong());
+            for e in EVERY {
+                let word = if e < 60 { format!("{e} seconds") } else { format!("{} minute{}", e / 60, if e == 60 { "" } else { "s" }) };
+                let on = every == e;
+                if ui.selectable_label(on, if on { format!("✓ {word}") } else { word }).clicked() {
+                    self.saved.play_every = e;
+                    if self.play_next.is_some() {
+                        self.play_next = Some(now + e as f64);
+                    }
+                    ui.close();
+                }
+            }
         });
     }
 

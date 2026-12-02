@@ -132,6 +132,8 @@ pub enum Glyph {
     Collapse,
     /// Start: a play triangle.
     Play,
+    /// Pause: two bars.
+    Pause,
     /// Stop or interrupt: a square.
     Halt,
     /// Build: a hammer.
@@ -243,6 +245,10 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
         }
         Glyph::Play => {
             p.add(egui::Shape::convex_polygon(vec![at(-4.0, -6.0), at(6.0, 0.0), at(-4.0, 6.0)], c, Stroke::NONE));
+        }
+        Glyph::Pause => {
+            p.rect_filled(egui::Rect::from_min_max(at(-5.0, -6.0), at(-1.5, 6.0)), 1.0 * s, c);
+            p.rect_filled(egui::Rect::from_min_max(at(1.5, -6.0), at(5.0, 6.0)), 1.0 * s, c);
         }
         Glyph::Halt => {
             p.rect_filled(egui::Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0)), 1.5 * s, c);
@@ -461,5 +467,7 @@ pub mod ctl {
     pub const SITES_NEXT: Ctl = Ctl::new(Glyph::Forward, "Next", "the open tab after this one");
     pub const SITES_VIEW: Ctl = Ctl::new(Glyph::More, "View", "tiles across, page zoom and tile height");
     pub const OPEN_SITE: Ctl = Ctl::new(Glyph::Open, "Open", "open the site in a new browser tab");
+    pub const PLAY_TABS: Ctl = Ctl::new(Glyph::Play, "Play", "step to the next open tab on a timer, as → does - right-click to choose how often");
+    pub const PAUSE_TABS: Ctl = Ctl::new(Glyph::Pause, "Pause", "stop stepping through the tabs - right-click to choose how often");
     pub const VERSIONS: Ctl = Ctl::new(Glyph::Undo, "Versions", "every saved version of this project: see what changed, restore one");
 }

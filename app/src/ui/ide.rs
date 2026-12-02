@@ -7451,6 +7451,17 @@ impl Ide {
         act
     }
 
+    /// The next open tab, as → in the tab strip: the status bar's Play steps
+    /// it on a timer. Nothing with one tab, or a dialog open.
+    pub fn next_tab(&mut self, ctx: &egui::Context) {
+        let n = self.tabs.open.len();
+        if n < 2 || self.naming.is_some() || self.choosing.is_some() {
+            return;
+        }
+        let at = self.domain.as_ref().and_then(|d| self.tabs.open.iter().position(|h| *h == d.host)).map_or(0, |i| (i + 1) % n);
+        self.pending_open = Some((self.tabs.open[at].clone(), ctx.input(|i| i.time), 0.0));
+    }
+
     fn tab_act(&mut self, a: TabAct, active: Option<&str>, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         match a {
