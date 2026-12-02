@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-02T08:54Z · Messages › Referrals: what one site's agent hands another with ndexr refer, for the sites you hold - open ones first, searchable, with Accept, Done, Decline and Reopen and a note of what was done (admins: every site)
 - 2026-12-02T07:57Z · Play in the bottom bar steps to the next open tab on a timer, as → does, with the seconds to the next one beside it; right-click it to choose every 5 or 10 seconds, 30 seconds, or 1, 5 or 15 minutes
 - 2026-12-02T07:30Z · Messages › Chat › Privacy: choose who can find you, see you're here, message you first and see your projects - everyone, your organization, people you're connected with, or only you. Admins see everyone on ndexr, listed in Chat
 - 2026-12-02T06:58Z · Converting a project to the small Rust starter (a page and a handler) brings it live like any other app, instead of stopping at "not a Rust app (no Cargo.toml / build-web.sh)"
