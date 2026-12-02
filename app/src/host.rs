@@ -16,6 +16,7 @@ pub(crate) mod limits;
 pub(crate) mod localagent;
 pub(crate) mod lsp;
 pub(crate) mod messages;
+pub(crate) mod messenger;
 pub(crate) mod patches;
 pub(crate) mod pkgflow;
 pub(crate) mod recap;
@@ -99,6 +100,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::ListDomains => serde_json::to_value(list_domains()),
         Query::Inbox { all, chat, find } => serde_json::to_value(crate::host::messages::inbox(&session_owner(), *all, chat, find)?),
         Query::Referrals { all } => serde_json::to_value(crate::host::messages::referrals(&session_owner(), *all)?),
+        Query::Messenger { q } => crate::host::messenger::answer(&session_owner(), q),
         Query::InboxAct { act } => Ok(crate::host::messages::act(&session_owner(), act)?),
         Query::ProjectNames { names } => serde_json::to_value(crate::host::messages::project_names(&session_owner(), names)?),
         Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. } => return Err("apps are routed from cove.ndexr.io, where they are served".into()),

@@ -29,6 +29,8 @@ regex-lite = "0.1"
 
 # Native: the desktop app (wgpu on macOS, glow on Linux) and the server.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Messages, as messenger.ndexr.io built it (host/messenger/db.rs): the platform's Postgres.
+postgres = "0.19"
 eframe = { version = "0.36", features = ["wgpu", "glow", "persistence"] }
 # `cove serve` (server.rs).
 tiny_http = "0.12"

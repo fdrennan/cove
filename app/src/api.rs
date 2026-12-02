@@ -5,6 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Messages, as messenger.ndexr.io built it: its questions and answers.
+pub mod messenger;
+
 /// A typed question. The IDE runs code only by handing it to a kernel
 /// (kernel.rs) in one of `Lang`'s languages: R, Python, or the Prefix shell.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -265,6 +268,9 @@ pub enum Query {
     },
     /// Referrals to and from the sites the person holds (an admin's `all`:
     /// every site's). Messages › Referrals.
+    /// Messages, as messenger.ndexr.io built it (api/messenger.rs): every
+    /// question its screens ask, answered by Cove's server (host/messenger).
+    Messenger { q: messenger::Query },
     Referrals { all: bool },
     Inbox {
         #[serde(default)]
@@ -582,6 +588,7 @@ impl Query {
                 | Query::SendRequest { .. }
                 | Query::Inbox { .. }
                 | Query::Referrals { .. }
+                | Query::Messenger { .. }
                 | Query::InboxAct { .. }
                 | Query::ProjectNames { .. }
                 | Query::Spoken { .. }
