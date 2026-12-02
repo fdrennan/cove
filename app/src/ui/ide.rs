@@ -1791,6 +1791,10 @@ pub struct Ide {
     /// time the explorer opens; `starter_policy_asked` until it closes.
     starter_policy: Slot<crate::api::StarterPolicy>,
     starter_policy_asked: bool,
+    /// rtk in the open project (Query::ProjectRtk), and the host last asked
+    /// about, so the Project menu asks once per project.
+    rtk: Slot<crate::api::RtkProject>,
+    rtk_asked: String,
     /// Admins: the "Frameworks people can start" window, open.
     starters_edit: Option<StartersEdit>,
     /// The Viewer shows the domain's live site (else the last render).
@@ -2208,6 +2212,8 @@ impl Ide {
             converted: Default::default(),
             starter_policy: Default::default(),
             starter_policy_asked: false,
+            rtk: Default::default(),
+            rtk_asked: String::new(),
             starters_edit: None,
             site_seq: 0,
             removing: None,
@@ -9159,6 +9165,32 @@ impl Ide {
     /// which frameworks everyone else starts from (server/starters.rs).
     pub fn can_set_starters(&self) -> bool {
         self.starter_policy.lock().unwrap().as_ref().is_some_and(|p| p.admin && p.server)
+    }
+
+    /// Whether rtk is on in project `host` (☰ › Project › Token saver), asked
+    /// of the server the first time the menu shows for that project; None
+    /// until it answers.
+    pub fn rtk_on(&mut self, host: &str, ctx: &egui::Context) -> Option<bool> {
+        if self.rtk_asked != host {
+            self.rtk_asked = host.to_owned();
+            *self.rtk.lock().unwrap() = None;
+            self.ask_rtk(host, None, ctx);
+        }
+        self.rtk.lock().unwrap().as_ref().filter(|r| r.host == host).map(|r| r.on)
+    }
+
+    /// Turn rtk on or off for `host` (an admin; the server checks again).
+    pub fn set_rtk(&mut self, host: &str, on: bool, ctx: &egui::Context) {
+        self.ask_rtk(host, Some(on), ctx);
+    }
+
+    fn ask_rtk(&mut self, host: &str, on: Option<bool>, ctx: &egui::Context) {
+        let slot = self.rtk.clone();
+        let tell = self.errors.clone();
+        self.backend.query(Query::ProjectRtk { host: host.to_owned(), on }, ctx, move |r: Result<crate::api::RtkProject, String>| match r {
+            Ok(r) => *slot.lock().unwrap() = Some(r),
+            Err(e) => tell.lock().unwrap().push(format!("Token saver: {e}")),
+        });
     }
 
     /// ☰ › Project › Frameworks people can start…

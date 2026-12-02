@@ -1422,6 +1422,19 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // A user the file names `unrestricted` gets every starter here and in
         // the arm below, and nothing more: is_admin and the ndexr admin check
         // never read that list.
+        // rtk per project (server/rtk.rs): anyone may read it, an admin sets it.
+        Query::ProjectRtk { host, on } => {
+            let admin = is_admin(ctx, owner) || ndexr_admin_cached(owner);
+            let r = match on {
+                None => Ok(crate::server::rtk::state(host, admin)),
+                Some(_) if !admin => Err("only an admin turns the token saver on or off".to_owned()),
+                Some(on) => {
+                    audit(ctx, owner, "rtk", &format!("{host} {}", if *on { "on" } else { "off" }));
+                    crate::server::rtk::set(host, *on)
+                }
+            };
+            r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
+        }
         Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
         Query::SetStarterPolicy { allowed, unrestricted } => {
             if is_admin(ctx, owner) || ndexr_admin_cached(owner) {

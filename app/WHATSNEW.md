@@ -4,6 +4,8 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-02T04:40Z · Admins have a Token saver switch under ☰ › Project: rtk, built in the ndexr stack, shortens what the agent's commands print so each run costs fewer tokens. It is on for every project; turn it off for one that needs the full output
+- 2026-12-02T04:40Z · When the microphone hears nothing it says so, with what to check, instead of a red "500 nothing was recorded"
 - 2026-12-02T02:59Z · On a phone, when Paste is refused, it says what to do - tap Paste, then the small Paste bubble your phone shows - instead of Safari's own wording, and the line clears itself after ten seconds
 - 2026-12-02T02:28Z · Amazon's Ergo is in the agent's model picker under Amazon Bedrock · your AWS: the same agent - files, commands, thread - runs on it through Cove's own gateway on your AWS sign-in
 - 2026-12-02T02:12Z · The agent's model picker has Amazon Bedrock · your AWS: Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5 run on your own Bedrock through your AWS sign-in (Help › Credentials and AWS…), in the same thread as your other turns

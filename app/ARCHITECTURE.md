@@ -26,6 +26,7 @@ src/
   server/          what builds on it: multiuser (a serve per person), localserve,
                    mcp (Cove as a remote MCP server for Claude, docs/mcp.md),
                    starters (which frameworks non-admins may start: /etc/cove/starters.json)
+                   rtk (projects an admin turned rtk off for: /etc/cove/rtk/projects.json)
                    supervisor (keeps every routed project app up: restart on crash and boot),
                    versions (several versions of a project at once, each at
                    <label>--<ver>.<domain>, promoted with no 502: docs/replace-ndexr-repo.md step 3)

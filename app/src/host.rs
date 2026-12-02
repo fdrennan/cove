@@ -162,6 +162,8 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         // server) is the person's: no limit. multiuser.rs answers these for a
         // signed-in server before they reach a session.
         Query::StarterPolicy => serde_json::to_value(crate::api::StarterPolicy { allowed: None, admin: true, ..Default::default() }),
+        Query::ProjectRtk { host, on: None } => serde_json::to_value(crate::server::rtk::state(host, false)),
+        Query::ProjectRtk { .. } => return Err("the token saver is set on a Cove server people sign in to".into()),
         Query::SetStarterPolicy { .. } => return Err("which frameworks people may start is set on a Cove server people sign in to".into()),
         Query::CreateDomain { host, parent, rust, starter } => {
             let starter = match starter.as_str() {

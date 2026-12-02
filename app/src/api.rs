@@ -127,6 +127,12 @@ pub enum Query {
     /// `unrestricted`: the usernames the limit does not apply to; None (an
     /// older client) keeps the list as it is.
     SetStarterPolicy { allowed: Option<Vec<String>>, #[serde(default)] unrestricted: Option<Vec<String>> },
+    /// Whether rtk compresses what the agents' commands print in project
+    /// `host` (scripts/rtk/README.md: every agent's Bash calls go through it
+    /// unless an admin turns it off for a project). `on` Some sets it - an
+    /// admin on a Cove server people sign in to only (server/rtk.rs).
+    /// Answers `RtkProject`.
+    ProjectRtk { host: String, #[serde(default)] on: Option<bool> },
     /// Name `modules` as the environment of the folder `dir` (its
     /// `.ndexr-env`), or "" to stop naming one; returns what it names now.
     PinEnv { dir: String, modules: String },
@@ -1005,6 +1011,16 @@ pub struct StarterPolicy {
     /// under neither it nor one of the person's own domains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<String>,
+}
+
+/// rtk in one project (Query::ProjectRtk).
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RtkProject {
+    pub host: String,
+    pub on: bool,
+    /// The asker may change it (an admin, on a server people sign in to).
+    pub can_set: bool,
 }
 
 impl StarterPolicy {

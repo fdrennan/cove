@@ -1385,6 +1385,16 @@ impl App {
                             self.ide.open_starters();
                             ui.close();
                         }
+                        // Admins: rtk on this project's agent commands
+                        // (server/rtk.rs). Words, not a hue, say which.
+                        if self.ide.can_set_starters() {
+                            if let Some(on) = self.ide.rtk_on(&host, ctx) {
+                                let word = if on { "Token saver: on" } else { "Token saver: off" };
+                                if ui.add(egui::Button::new(word)).on_hover_text("rtk shortens what the agent's commands print in this project, so each run costs fewer tokens. Click to turn it off or on.").clicked() {
+                                    self.ide.set_rtk(&host, !on, ctx);
+                                }
+                            }
+                        }
                         if item(ui, "Save file", "Ctrl+S") {
                             self.ide.save_current(ctx);
                             ui.close();
