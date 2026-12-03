@@ -55,6 +55,11 @@ pub enum Query {
         #[serde(default)]
         row: usize,
     },
+    /// What the editor knows of an R name (boxcomplete.rs `resolve`):
+    /// `alias$name`, a name a box::use attaches, a module alias or a
+    /// function `text` defines - where it is defined, its signature, its
+    /// roxygen title and @params. Answers `Option<Intel>`.
+    RIntel { path: String, text: String, word: String },
     /// An ask in the R, Python or shell input - Agent ticked, or spoken (operator, 2026-10-18):
     /// code in `lang` for what was asked, written with the console's recent
     /// lines and environment as `context`. The language model is OpenAI's, not
@@ -1226,6 +1231,27 @@ pub struct Completion {
     /// empty when the language says nothing more.
     #[serde(default)]
     pub detail: Vec<String>,
+}
+
+/// An R name, as the editor shows it on hover, in argument hints and when it
+/// goes to it (Query::RIntel). `path` is empty for a package's name.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Intel {
+    pub path: String,
+    /// 1-based; 0 when not known.
+    pub line: usize,
+    pub name: String,
+    /// `ui_app(id, request)`, or `shiny::tags` for a package's.
+    pub signature: String,
+    /// The roxygen block's first line.
+    #[serde(default)]
+    pub title: String,
+    /// Each formal, with its @param words ("" without).
+    #[serde(default)]
+    pub params: Vec<(String, String)>,
+    /// Where it comes from: "this file", "r/app", "shiny".
+    #[serde(default)]
+    pub from: String,
 }
 
 /// The machine's settings. Empty means "not chosen yet": the app asks.

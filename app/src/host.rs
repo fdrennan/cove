@@ -75,6 +75,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         }
         Query::Complete { lang, line, cursor } => serde_json::to_value(kernel::complete(*lang, line, *cursor)?),
         Query::CodeComplete { path, lang, line, col, text, row } => serde_json::to_value(code_complete(path, lang, line, *col, text, *row)?),
+        Query::RIntel { path, text, word } => serde_json::to_value(crate::host::boxcomplete::resolve(path, text, word)),
         Query::Assist { lang, ask, context } => serde_json::to_value(assist(*lang, ask, context)?),
         Query::Interrupt { lang } => serde_json::to_value(kernel::interrupt(*lang)?),
         Query::Restart { lang } => {
@@ -3464,8 +3465,24 @@ pub fn versions_at(dir: &Path) -> Result<Vec<crate::api::Version>, String> {
 pub fn code_complete(path: &str, lang: &str, line: &str, col: usize, text: &str, row: usize) -> Result<crate::api::Completion, String> {
     // `alias$` of a box::use: the module's own exports, R running or not.
     if lang == "r" {
-        if let Some(c) = crate::host::boxcomplete::complete(path, text, line, col, &saved_settings().module) {
+        if let Some(c) = crate::host::boxcomplete::complete(path, text, line, col, row, &saved_settings().module) {
             return Ok(c);
+        }
+        // A bare word: what the box::use lines attach first, then R's own.
+        if let Some(boxed) = crate::host::boxcomplete::attached_words(path, text, line, col) {
+            return Ok(match kernel::complete(Lang::R, line, col) {
+                Ok(mut r) if r.start == boxed.start => {
+                    let (mut items, mut detail) = (boxed.items, boxed.detail);
+                    for (k, it) in r.items.drain(..).enumerate() {
+                        if !items.contains(&it) {
+                            detail.push(r.detail.get(k).cloned().unwrap_or_default());
+                            items.push(it);
+                        }
+                    }
+                    crate::api::Completion { start: boxed.start, items, detail }
+                }
+                _ => boxed,
+            });
         }
     }
     let session = match lang {
