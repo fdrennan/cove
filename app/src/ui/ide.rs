@@ -1979,8 +1979,10 @@ impl Tab {
     /// Packages (`Software`) went to Builds as well (operator, 2026-10-23:
     /// "the users then can focus in their tab exclusively on their site or
     /// environment"): the stack's catalog is Builds' Find, Tree and
-    /// Manifests. Install stays - it is the person's own environment.
-    pub const ALL: [Tab; 10] = [Tab::Agents, Tab::Console, Tab::Files, Tab::App, Tab::Logs, Tab::Environment, Tab::Install, Tab::Plots, Tab::Viewer, Tab::Account];
+    /// Manifests. Install went too (operator, 2026-12-03: "We can remove the
+    /// install tab entirely"); its variant stays so a saved layout still
+    /// loads, and Grid::mend drops it.
+    pub const ALL: [Tab; 9] = [Tab::Agents, Tab::Console, Tab::Files, Tab::App, Tab::Logs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
 
     pub fn name(self) -> &'static str {
         match self {

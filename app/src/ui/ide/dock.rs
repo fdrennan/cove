@@ -71,7 +71,7 @@ impl Default for Grid {
     fn default() -> Self {
         let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files], front: Some(Tab::Agents) };
         let right = Win {
-            tabs: vec![Tab::App, Tab::Environment, Tab::Install, Tab::Plots, Tab::Viewer, Tab::Account],
+            tabs: vec![Tab::App, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account],
             front: Some(Tab::App),
         };
         Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]] }
@@ -332,7 +332,7 @@ mod tests {
         // A fourth column fits now (4×4); a fifth does not.
         let four = g.dropped(Tab::Viewer, Drop::Col(3));
         assert_eq!(four.cols.len(), 4);
-        assert!(!four.fits(Tab::Install, Drop::Col(4)), "4 columns at most");
+        assert!(!four.fits(Tab::Environment, Drop::Col(4)), "4 columns at most");
         // The last tab out of a column closes it, and the others take its room.
         let back = g.dropped(Tab::Plots, Drop::Join(0, 0));
         assert_eq!(back.cols.len(), 2);
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(g.find(Tab::Plots), Some((1, 2)));
         let four = g.dropped(Tab::Account, Drop::Row(1, 0));
         assert_eq!(tabs(&four)[1].len(), 4, "a fourth window in a column fits");
-        assert!(!four.fits(Tab::Install, Drop::Row(1, 0)), "4 windows a column at most");
+        assert!(!four.fits(Tab::Environment, Drop::Row(1, 0)), "4 windows a column at most");
         // Moving a window's only tab within its own column is not a new window.
         assert!(g.fits(Tab::Plots, Drop::Row(1, 0)));
     }
@@ -375,4 +375,15 @@ mod tests {
         assert_eq!(g.win(g.find(Tab::Agents).unwrap()).unwrap().front, Some(Tab::Agents));
         assert!(g.cols.iter().all(|c| c.iter().all(|w| !w.tabs.is_empty())));
     }
+
+    /// A layout saved with Install (removed 2026-12-03) loads without it.
+    #[test]
+    fn a_saved_install_tab_leaves() {
+        let mut g = Grid::default();
+        g.cols[1][0].tabs.insert(1, Tab::Install);
+        g.mend();
+        assert!(g.find(Tab::Install).is_none());
+        assert_eq!(g.find(Tab::Environment), Some((1, 0)), "the rest stay");
+    }
+
 }
