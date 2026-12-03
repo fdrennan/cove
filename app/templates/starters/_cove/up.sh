@@ -13,6 +13,24 @@ if [ "${APP_KIND:-}" != port ]; then
   echo "up: a ${APP_KIND:-module} app - the platform serves it, nothing to start"
   exit 0
 fi
+# Kept up by a systemd user unit (scripts/new-rust-app.sh installs one): start
+# the unit rather than a second copy. Two copies fight over the port, and
+# without this Up reads "already serving" while the unit keeps old code (#992).
+unit="app-$(basename "$PWD").service"
+if systemctl --user cat "$unit" >/dev/null 2>&1; then
+  systemctl --user start "$unit"
+  for ((i = 0; i < ${WAIT:-600}; i++)); do
+    if ss -ltn "sport = :$APP_PORT" | grep -q LISTEN; then
+      printf '%s %-7s [cove] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" SUCCESS "$unit answering on 127.0.0.1:$APP_PORT" >>.cove/run/app.log 2>/dev/null || true
+      echo "up: $unit serving on 127.0.0.1:$APP_PORT (log .cove/run/app.log)"
+      exit 0
+    fi
+    systemctl --user is-failed -q "$unit" && { echo "up: $unit failed; see .cove/run/app.log" >&2; tail -n 20 .cove/run/app.log >&2; exit 1; }
+    sleep 1
+  done
+  echo "up: $unit still starting after ${WAIT:-600} s; follow .cove/run/app.log" >&2
+  exit 1
+fi
 url="http://127.0.0.1:$APP_PORT$APP_HEALTH"
 healthy() { curl -fs -o /dev/null --max-time 2 "$url"; }
 

@@ -7,6 +7,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . .cove/app.env
 
+# Kept up by a systemd user unit (scripts/new-rust-app.sh installs one: restart
+# on crash, start at boot): stop the unit, or it starts the app again 3 s after
+# any kill and Down reads "not running" while the old code serves (#992).
+unit="app-$(basename "$PWD").service"
+if systemctl --user cat "$unit" >/dev/null 2>&1; then
+  systemctl --user stop "$unit"
+  rm -f .cove/run/app.pid
+  printf '%s %-7s [cove] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" INFO "stopped ($unit)" >>.cove/run/app.log 2>/dev/null || true
+  echo "down: stopped $unit, port ${APP_PORT:-} free"
+  exit 0
+fi
+
 pid="$(cat .cove/run/app.pid 2>/dev/null || true)"
 if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   rm -f .cove/run/app.pid
