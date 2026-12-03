@@ -20,6 +20,12 @@ if systemctl --user cat "$unit" >/dev/null 2>&1; then
 fi
 
 pid="$(cat .cove/run/app.pid 2>/dev/null || true)"
+# No pid file, but something serves the port: stop that process's group. A lost
+# pid file made Down say "not running" while the app served (2026-12-03).
+if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+  held="$(ss -ltnpH "sport = :${APP_PORT:-0}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
+  [ -n "$held" ] && pid="$(ps -o pgid= -p "$held" | tr -d ' ')"
+fi
 if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   rm -f .cove/run/app.pid
   echo "down: not running"

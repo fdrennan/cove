@@ -252,15 +252,34 @@ fn refresh_verbs(dir: &Path, files: &dyn Fn(&str) -> Vec<(&'static str, &'static
     // before them - its own heading, no [cove] mark - gets the current one,
     // the old kept beside it. One a person changed so it lost that heading is
     // theirs and stays.
-    for (verb, heading) in [("up.sh", "# Up: start .cove/run.sh in the background"), ("down.sh", "# Down: stop what .cove/up.sh started")] {
+    //
+    // The same for one that predates the start lock and its release (2026-12-03,
+    // fire-indicators: the app inherited up.sh's lock, every later Up waited on it
+    // for two days, and with its pid file lost Down said "not running" while it
+    // served): `fix` is a line only the current one has.
+    for (verb, heading, fix) in [
+        ("up.sh", "# Up: start .cove/run.sh in the background", "</dev/null 9>&- &"),
+        ("down.sh", "# Down: stop what .cove/up.sh started", "sport = :${APP_PORT:-0}"),
+    ] {
         let f = cove.join(verb);
         if let Ok(t) = std::fs::read_to_string(&f) {
-            if t.contains(heading) && !t.contains("[cove]") {
+            if t.contains(heading) && (!t.contains("[cove]") || !t.contains(fix)) {
                 if let Some((_, now)) = files("_cove").into_iter().find(|(p, _)| *p == verb) {
                     let _ = std::fs::write(cove.join(format!("{verb}.prev")), &t);
                     changed |= std::fs::write(&f, now).is_ok();
                 }
             }
+        }
+    }
+    // An R app runApp serves re-read app.R only when app.R changed, so an edit
+    // to a module under r/ never reached the page (fire-indicators, 2026-12-03:
+    // "I have to refresh every time"). The run.sh line the R starters wrote
+    // gets shiny.autoreload; one a person wrote otherwise is theirs.
+    let rr = cove.join("r").join("run.sh");
+    if let Ok(t) = std::fs::read_to_string(&rr) {
+        if t.contains(R_RUN_BEFORE_AUTORELOAD) && !t.contains("shiny.autoreload") {
+            let _ = std::fs::write(cove.join("r").join("run.sh.prev"), &t);
+            changed |= std::fs::write(&rr, t.replace(R_RUN_BEFORE_AUTORELOAD, R_RUN_AUTORELOAD)).is_ok();
         }
     }
     if cove.join("app.env").is_file() {
@@ -310,6 +329,16 @@ fn stack_choice(cove: &Path, files: &dyn Fn(&str) -> Vec<(&'static str, &'static
     }
     changed
 }
+
+/// The line every R starter's run.sh ended with before shiny.autoreload, and
+/// what it is now (templates/starters/r-blank-shiny/run.sh).
+const R_RUN_BEFORE_AUTORELOAD: &str = "exec Rscript -e 'shiny::runApp(\".\", host = \"127.0.0.1\", port = as.integer(Sys.getenv(\"PORT\")), launch.browser = FALSE)'";
+const R_RUN_AUTORELOAD: &str = "# shiny.autoreload: an edit to any .r, .css, .js or .html under the project
+# reloads the app and every open page. Without it runApp re-reads app.R only
+# when app.R itself changes, so edits to r/*.r modules never reached the page
+# (fire-indicators, 2026-12-03: \"I have to refresh every time\"). Hidden folders
+# such as .cove/stage are not watched: build there, move into place, one reload.
+exec Rscript -e 'options(shiny.autoreload = TRUE, shiny.autoreload.pattern = \"\\\\.(r|R|css|js|html?)$\"); shiny::runApp(\".\", host = \"127.0.0.1\", port = as.integer(Sys.getenv(\"PORT\")), launch.browser = FALSE)'";
 
 const STACK_SH_HEADING: &str = "# Sourced by .cove/<language>/env.sh: which software stack";
 
@@ -540,6 +569,39 @@ mod tests {
         refresh_verbs(&d, &crate::host::starter_files);
         assert_eq!(std::fs::read_to_string(d.join(DIR).join("up.sh")).unwrap(), "#!/bin/sh\n./serve &\n");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_up_holding_its_lock_and_an_r_app_without_autoreload_are_brought_up_to_date() {
+        let d = std::env::temp_dir().join(format!("cove-dot-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(DIR).join("r")).unwrap();
+        std::fs::write(d.join(DIR).join("app.env"), "APP_LANGUAGE=r\nAPP_KIND=port\nAPP_PORT=8999\n").unwrap();
+        // The version 64 projects carried on 2026-12-03: marks, no lock release.
+        let old_up = "#!/usr/bin/env bash\n# Up: start .cove/run.sh in the background\nmark() { echo \"[cove]\"; }\nsetsid nohup bash -c x >>\"$log\" 2>&1 </dev/null &\n";
+        let old_down = "#!/usr/bin/env bash\n# Down: stop what .cove/up.sh started (its whole process group)\nprintf '[cove] stopped'\n";
+        std::fs::write(d.join(DIR).join("up.sh"), old_up).unwrap();
+        std::fs::write(d.join(DIR).join("down.sh"), old_down).unwrap();
+        let old_run = format!("#!/usr/bin/env bash\nset -euo pipefail\n{R_RUN_BEFORE_AUTORELOAD}\n");
+        std::fs::write(d.join(DIR).join("r").join("run.sh"), &old_run).unwrap();
+        assert!(refresh_verbs(&d, &crate::host::starter_files));
+        let up = std::fs::read_to_string(d.join(DIR).join("up.sh")).unwrap();
+        assert!(up.contains("flock 9") && up.contains("</dev/null 9>&- &"), "up.sh takes no lock, or hands it to the app");
+        assert!(std::fs::read_to_string(d.join(DIR).join("down.sh")).unwrap().contains("sport = :${APP_PORT:-0}"));
+        let run = std::fs::read_to_string(d.join(DIR).join("r").join("run.sh")).unwrap();
+        assert!(run.contains("options(shiny.autoreload = TRUE") && !run.contains(R_RUN_BEFORE_AUTORELOAD));
+        assert_eq!(std::fs::read_to_string(d.join(DIR).join("up.sh.prev")).unwrap(), old_up, "the old one is kept beside it");
+        assert_eq!(std::fs::read_to_string(d.join(DIR).join("r").join("run.sh.prev")).unwrap(), old_run);
+        assert!(!refresh_verbs(&d, &crate::host::starter_files), "a second look changed something");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_r_starters_run_with_autoreload() {
+        for id in ["r-blank-shiny", "r-blank-shiny-box", "r-map-ambulance"] {
+            let run = crate::host::starter_files(id).into_iter().find(|(n, _)| *n == "run.sh").map(|(_, b)| b).unwrap_or_default();
+            assert!(run.contains(R_RUN_AUTORELOAD), "{id}'s run.sh is not the one refresh_verbs writes");
+        }
     }
 
     #[test]

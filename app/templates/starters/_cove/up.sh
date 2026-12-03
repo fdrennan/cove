@@ -13,6 +13,13 @@ if [ "${APP_KIND:-}" != port ]; then
   echo "up: a ${APP_KIND:-module} app - the platform serves it, nothing to start"
   exit 0
 fi
+# One start at a time (2026-12-01: every Start or wake while the app was still
+# loading launched another copy; ten fought for the CPU and none came up). The
+# app itself never holds the lock (9>&- below): fire-indicators' R process held
+# it from 12-01 to 12-03 and every later Up waited on it forever.
+mkdir -p .cove/run
+exec 9>.cove/run/up.lock
+flock 9
 # Kept up by a systemd user unit (scripts/new-rust-app.sh installs one): start
 # the unit rather than a second copy. Two copies fight over the port, and
 # without this Up reads "already serving" while the unit keeps old code (#992).
@@ -38,6 +45,20 @@ if healthy; then
   echo "up: already serving on 127.0.0.1:$APP_PORT"
   exit 0
 fi
+# A copy still starting is held for, not raced.
+if [ -f .cove/run/app.pid ] && kill -0 "$(cat .cove/run/app.pid)" 2>/dev/null; then
+  echo "up: pid $(cat .cove/run/app.pid) is still starting - holding for it"
+  for ((i = 0; i < ${WAIT:-600}; i++)); do
+    if healthy; then echo "up: serving on 127.0.0.1:$APP_PORT"; exit 0; fi
+    kill -0 "$(cat .cove/run/app.pid)" 2>/dev/null || break
+    sleep 1
+  done
+  if healthy; then exit 0; fi
+  if kill -0 "$(cat .cove/run/app.pid)" 2>/dev/null; then
+    echo "up: still starting; follow .cove/run/app.log" >&2; exit 1
+  fi
+  echo "up: the starting copy exited; starting again"
+fi
 if ss -ltn "sport = :$APP_PORT" | grep -q LISTEN; then
   echo "up: port $APP_PORT is held by a process that does not answer $APP_HEALTH" >&2
   exit 1
@@ -56,7 +77,7 @@ fi
 mark INFO "up · ${APP_LANGUAGE:-app} · port $APP_PORT"
 # The app's own exit is said too: a crash leaves "exited 1" as the log's last
 # line. down.sh stops the whole group, this shell with it, so a stop is not.
-setsid nohup bash -c '.cove/run.sh; rc=$?; printf "%s %-7s [cove] exited %s\n" "$(date -u "+%Y-%m-%d %H:%M:%S")" "$([ "$rc" = 0 ] && echo INFO || echo ERROR)" "$rc"' >>"$log" 2>&1 </dev/null &
+setsid nohup bash -c '.cove/run.sh; rc=$?; printf "%s %-7s [cove] exited %s\n" "$(date -u "+%Y-%m-%d %H:%M:%S")" "$([ "$rc" = 0 ] && echo INFO || echo ERROR)" "$rc"' >>"$log" 2>&1 </dev/null 9>&- &
 echo $! >.cove/run/app.pid
 echo "up: started pid $(cat .cove/run/app.pid), log .cove/run/app.log"
 
