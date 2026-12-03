@@ -1030,6 +1030,20 @@ fn clean_prompt(raw: &str) -> String {
     }
 }
 
+/// The first and last line (1-based) of what Ctrl+Enter runs from char
+/// `at` (statement_at); None on a blank line.
+fn run_span(text: &str, at: usize, lang: Lang) -> Option<(usize, usize)> {
+    let (code, next) = statement_at(text, at, lang);
+    if code.trim().is_empty() {
+        return None;
+    }
+    let lines = code.split('\n').count();
+    // `next` is the char after the statement's last line (and its newline).
+    let total = text.chars().count();
+    let last = if next >= total && !text.ends_with('\n') { line_of(text, total) } else { line_of(text, next.saturating_sub(1)) };
+    Some((last + 2 - lines, last + 1))
+}
+
 /// Opened minus closed brackets on a line, outside strings and comments.
 fn bracket_depth(line: &str) -> i32 {
     let mut depth = 0;
@@ -1822,6 +1836,9 @@ pub struct Ide {
     intel: Arc<Mutex<HashMap<String, (f64, Option<Option<api::Intel>>)>>>,
     /// Go to definition waiting on that answer: the file, the name, when.
     intel_goto: Option<(String, String, f64)>,
+    /// The lines Ctrl+Enter would run (1-based, first and last), for the
+    /// editor's shading, and what they were worked out for (file, length, caret).
+    run_span: (Option<(egui::Id, usize, usize)>, Option<(usize, usize)>),
     launch: Option<Launch>,
     /// A new domain waiting for what it starts as (kind_chooser, starters.rs).
     choosing: Option<Choosing>,
@@ -2351,6 +2368,7 @@ impl Ide {
             def_search: Default::default(),
             intel: Default::default(),
             intel_goto: None,
+            run_span: (None, None),
             launch: None,
             choosing: None,
             naming: None,
@@ -4267,6 +4285,25 @@ impl Ide {
         // the char under a resting or Ctrl+clicked pointer, and the caret.
         let mut look: Option<(usize, egui::Pos2, bool)> = None;
         let mut caret: Option<(usize, egui::Pos2)> = None;
+        // What Ctrl+Enter would run from here: every line of it shaded, not
+        // only the caret's (operator, 2026-12-03: "the highlighted part should
+        // be the whole section that is going to run"). Worked out again only
+        // when the text or the caret moves.
+        let span = {
+            let d = &self.docs[self.cur];
+            let st = egui::text_edit::TextEditState::load(ctx, d.id).and_then(|st| st.cursor.char_range());
+            match (d.lang, st) {
+                (Some(lang), Some(r)) if !d.document && d.table.is_none() && r.primary.index == r.secondary.index && ctx.memory(|m| m.has_focus(d.id)) => {
+                    let at: usize = r.primary.index.into();
+                    let key = (d.id, d.text.len(), at);
+                    if self.run_span.0 != Some(key) {
+                        self.run_span = (Some(key), run_span(&d.text, at, lang));
+                    }
+                    self.run_span.1
+                }
+                _ => None,
+            }
+        };
         let Ide { docs, cur, memo, edc, backend, .. } = self;
         let doc = &mut docs[*cur];
         let doc_lang = doc.lang;
@@ -4402,18 +4439,32 @@ impl Ide {
                     if let Some(line) = scroll_line {
                         ui.scroll_to_rect(reach(row_rect(line)), None);
                     }
+                    if let (Some((a, b)), None) = (span, mark) {
+                        let (top, bottom) = (row_rect(a), row_rect(b));
+                        let band = egui::Rect::from_min_max(egui::pos2(te.rect.left(), top.top()), egui::pos2(te.rect.right(), bottom.bottom()));
+                        ui.painter().rect_filled(band, 0.0, theme::primary().gamma_multiply(0.07));
+                        // A bar down its left edge: its extent by shape, not by tint alone.
+                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(te.rect.left() - 3.0, band.top()), egui::vec2(3.0, band.height())), 0.0, theme::primary().gamma_multiply(0.8));
+                    }
                     // The line R's debugger is stopped on: RStudio's yellow
                     // band and arrow, scrolled into view once per stop.
                     if let Some(line) = mark {
                         let row = row_rect(line);
                         let (y, row_h) = (row.top(), row.height());
-                        let band = egui::Rect::from_min_size(egui::pos2(te.rect.left() - 40.0, y), egui::vec2(te.rect.width() + 40.0, row_h));
+                        // The whole statement Next will run, not only its first
+                        // line (operator, 2026-12-03: "the highlighted part
+                        // should be the whole section that is going to run").
+                        let from = starts.get(line.saturating_sub(1)).copied().unwrap_or(0);
+                        let (_, next) = statement_at(&doc.text, from, doc.lang.unwrap_or(Lang::R));
+                        let last = line_of(&doc.text, next.saturating_sub(1).max(from)) + 1;
+                        let bottom = row_rect(last.max(line)).bottom();
+                        let band = egui::Rect::from_min_max(egui::pos2(te.rect.left() - 40.0, y), egui::pos2(te.rect.right(), bottom.max(y + row_h)));
                         // Strong enough to find at a glance, by shape as well
                         // as colour (the operator is colour blind): a filled
                         // band, an outline, a bar at its left and the arrow.
                         ui.painter().rect_filled(band, 0.0, theme::amber().gamma_multiply(0.38));
                         ui.painter().rect_stroke(band, 0.0, egui::Stroke::new(1.5, theme::text_strong()), egui::StrokeKind::Inside);
-                        ui.painter().rect_filled(egui::Rect::from_min_size(band.min, egui::vec2(4.0, row_h)), 0.0, theme::text_strong());
+                        ui.painter().rect_filled(egui::Rect::from_min_size(band.min, egui::vec2(4.0, band.height())), 0.0, theme::text_strong());
                         ui.painter().text(egui::pos2(te.rect.left() - 4.0, y + row_h / 2.0), egui::Align2::RIGHT_CENTER, "▶", FontId::monospace(EDITOR_FONT * 0.95), theme::text_strong());
                         if scroll_to_mark {
                             ui.scroll_to_rect(reach(row), None);
@@ -12246,6 +12297,14 @@ mod tests {
         assert_eq!(clean_prompt("DuckDB progress:   0% DuckDB progress:   0% Browse[1]> "), "Browse[1]>");
         assert_eq!(clean_prompt("50%\r(Pdb) "), "(Pdb)");
         assert_eq!(clean_prompt("Your name: "), "Your name:");
+    }
+
+    #[test]
+    fn the_shading_covers_what_runs() {
+        let src = "x <- 1\nf <- function(a) {\n  a\n}\ny <- 2";
+        assert_eq!(run_span(src, src.find('}').unwrap(), Lang::R), Some((2, 4)));
+        assert_eq!(run_span(src, 0, Lang::R), Some((1, 1)));
+        assert_eq!(run_span(src, src.find("y <-").unwrap(), Lang::R), Some((5, 5)));
     }
 
     #[test]

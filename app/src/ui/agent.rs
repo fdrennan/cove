@@ -1714,10 +1714,11 @@ impl AgentPane {
                 self.queue_rows(ui);
                 self.attachment_chips(ui);
                 self.carry_chip(ui);
+                // No key instructions in the box (operator, 2026-12-03: "we
+                // dont need agent runs shift + enter new line stuff").
                 let hint = match (narrow, going > 0) {
-                    (true, _) => "Message the agent…",
-                    (false, true) => "Enter queues it for after the run going · Ctrl+Enter runs it now · Shift+Enter for a new line",
-                    (false, false) => "Tell the agent what to build · Enter sends · Shift+Enter for a new line",
+                    (false, true) => "Message the agent - it goes after the run going",
+                    (true, _) | (false, false) => "Message the agent…",
                 };
                 // Long text scrolls inside the box, which stops growing at
                 // about 40% of the pane: a pasted recipe grew it past the
