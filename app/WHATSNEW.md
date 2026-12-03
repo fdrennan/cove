@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-03T20:30Z · R that knows box::use: Ctrl+click, F2 or F12 on app$ui_app or log_info opens the module file at its definition; resting the pointer on a name shows its signature, roxygen title and @params; inside a call its arguments show over the line with the one you are typing in bold, and completion offers its argument names; alias$ completion shows each function's signature; Alt+- types <- and Ctrl+Shift+M a pipe (|>, or %>% where the file uses it), as in RStudio
 - 2026-12-03T18:50Z · The console's input is a framed box right under the output, with its prompt at its left; stopped in the debugger it shows Browse[1]> in amber, the cursor goes there, and Enter on an empty line steps to the next line; a click anywhere on the console output puts the cursor in it
 - 2026-12-03T18:50Z · Ctrl+Enter on a closing brace or bracket runs the whole function or call it ends, as in RStudio; inside a multi-line call or a %>% / |> / + pipeline it runs all of it
 - 2026-12-03T12:10Z · Ctrl+Enter runs the whole statement, as RStudio does: on a function's closing brace or its first line it runs the whole function, inside a multi-line call or a pipe it runs all of it; a line inside a function body still runs on its own

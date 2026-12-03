@@ -548,16 +548,3 @@ mod tests {
         assert_eq!(namespace_exports(ns), vec!["conditionStackTrace<-", "NS", "shinyApp"]);
     }
 }
-
-#[cfg(test)]
-mod probe_tmp {
-    #[test]
-    fn probe_real_project() {
-        let f = "/home/ubuntu/ndexr/src/domains/drennanfreddy/box.biomarker.ndexr.io/run.r";
-        let text = std::fs::read_to_string(f).unwrap();
-        for w in ["app$ui_app", "app$server_app", "log_info", "app"] {
-            eprintln!("PROBE {w} => {:?}", super::resolve(f, &text, w));
-        }
-        eprintln!("PROBE complete => {:?}", super::complete(f, &text, "app$ui", 6, 0, ""));
-    }
-}
