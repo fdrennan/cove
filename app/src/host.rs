@@ -99,7 +99,6 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::RenderJob => serde_json::to_value(stack::jobs::view("render")),
         Query::ListDomains => serde_json::to_value(list_domains()),
         Query::Inbox { all, chat, find } => serde_json::to_value(crate::host::messages::inbox(&session_owner(), *all, chat, find)?),
-        Query::Referrals { all } => serde_json::to_value(crate::host::messages::referrals(&session_owner(), *all)?),
         Query::Messenger { ask } => serde_json::to_value(crate::host::messenger::answer(&session_owner(), ask)?),
         Query::InboxAct { act } => Ok(crate::host::messages::act(&session_owner(), act)?),
         Query::ProjectNames { names } => serde_json::to_value(crate::host::messages::project_names(&session_owner(), names)?),

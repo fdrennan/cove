@@ -266,12 +266,9 @@ pub enum Query {
         #[serde(default)]
         names: Vec<String>,
     },
-    /// Referrals to and from the sites the person holds (an admin's `all`:
-    /// every site's). Messages › Referrals.
     /// Messages, as messenger.ndexr.io built it (api/messenger.rs): every
     /// question its screens ask, answered by Cove's server (host/messenger).
     Messenger { ask: messenger::Query },
-    Referrals { all: bool },
     Inbox {
         #[serde(default)]
         all: bool,
@@ -587,7 +584,6 @@ impl Query {
                 | Query::ClaudeForget
                 | Query::SendRequest { .. }
                 | Query::Inbox { .. }
-                | Query::Referrals { .. }
                 | Query::Messenger { .. }
                 | Query::InboxAct { .. }
                 | Query::ProjectNames { .. }
@@ -2068,9 +2064,6 @@ pub enum InboxAct {
     /// One privacy answer: `question` find_by | online_to | message_by |
     /// projects_to, `audience` only_me | connections | org | everyone.
     Privacy { question: String, audience: String },
-    /// Move a referral (Referrals): its target site's holders, or an admin.
-    /// `status`: open | accepted | done | declined; `resolution`: what was done.
-    ReferralResolve { id: i64, status: String, resolution: String },
     /// A direct message to `to` (a username, or "#<id>" for a group's chat): `kind` "text" (or ""), "file"
     /// (`file` carries it; body is its name) or "site" (body is a host).
     Dm {
@@ -2638,31 +2631,6 @@ pub struct GrepHit {
 
 /// What a file sent in Chat may weigh.
 pub const DM_FILE_MAX: usize = 10 << 20;
-
-/// One referral (`ndexr refer`, the domain_referrals table), as Messages ›
-/// Referrals shows it (absorbed from messenger.ndexr.io, operator 2026-12-02:
-/// "what we built at messenger.ndexr.io gets fully incorporated into
-/// cove.ndexr.io").
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReferralView {
-    pub id: i64,
-    pub from_domain: String,
-    pub to_domain: String,
-    pub ask: String,
-    pub why: String,
-    pub evidence: String,
-    pub severity: String,
-    pub status: String,
-    pub resolution: String,
-    pub created_by: String,
-    pub created_at: String,
-    /// The viewer may change its status: a holder of its target, or an admin.
-    pub mine: bool,
-}
-
-/// A referral's statuses, in the order it moves through them.
-pub const REFERRAL_STATUSES: [&str; 4] = ["open", "accepted", "done", "declined"];
 
 /// Messages, all at once (Query::Inbox).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
