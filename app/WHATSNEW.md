@@ -4,6 +4,9 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-03T18:50Z · The console's input is a framed box right under the output, with its prompt at its left; stopped in the debugger it shows Browse[1]> in amber, the cursor goes there, and Enter on an empty line steps to the next line; a click anywhere on the console output puts the cursor in it
+- 2026-12-03T18:50Z · Ctrl+Enter on a closing brace or bracket runs the whole function or call it ends, as in RStudio; inside a multi-line call or a %>% / |> / + pipeline it runs all of it
+- 2026-12-03T11:50Z · Home in Files opens the open project's folder, not your own home site
 - 2026-12-03T11:26Z · Switching projects loads each site once, at the right address, and a project opened before comes back as it was; Agents asks for a thread again if it has not loaded in 15 s; notices sit above the status bar, and the "restarting in its new interpreter" notice on every switch is gone; the debugger bar shows only in its own language's console; in Files a ring marks a file open in the editor and a filled dot marks unsaved edits; "is this Cove" offers Logs and Build; the runtime chip says "R starting…" and turns ready as soon as R answers; the agent bar's folded or full row stays the same across projects
 - 2026-12-03T02:55Z · The Install tab is gone; a saved layout that had it opens without it
 - 2026-12-02T23:49Z · On a phone the Console tab is back, and Viewer, Plots and Install are left out of the tab row; View › Tabs on a phone shows or hides any tab

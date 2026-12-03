@@ -846,9 +846,16 @@ fn line_start(text: &str, n: usize) -> usize {
     text.chars().count()
 }
 
-/// From the cursor's line, the code Ctrl+Enter runs: the line, extended while
-/// brackets stay open (R and Python), and over an indented block after a
-/// line ending in ':' (Python). Returns (code, char index of the next line).
+/// From the cursor's line, the code Ctrl+Enter runs, as RStudio picks it:
+/// the whole statement the line belongs to. A line that closes a bracket
+/// opened above (`}`, `})`, the `)` ending a call) runs from where that
+/// bracket opened - Ctrl+Enter on a function's last brace ran only "}"
+/// (operator, 2026-12-03). A line inside an unfinished call `( … )` or
+/// `[ … ]` runs the whole call; a line inside a `{ }` body runs alone, as a
+/// statement of its own. Then the line is extended while brackets stay open,
+/// over a pipe or operator left hanging at a line's end (R), and over an
+/// indented block after a line ending in ':' (Python). Returns (code, char
+/// index of the next line).
 pub fn statement_at(text: &str, cursor: usize, lang: Lang) -> (String, usize) {
     let lines: Vec<&str> = text.split('\n').collect();
     // Which line holds the cursor (char indices).
@@ -864,11 +871,19 @@ pub fn statement_at(text: &str, cursor: usize, lang: Lang) -> (String, usize) {
         first = n + 1;
     }
     let first = first.min(lines.len().saturating_sub(1));
+    let first = if lines[first].trim().is_empty() { first } else { statement_start(&lines, first, lang) };
     let mut last = first;
-    let mut depth = bracket_depth(lines[first]);
-    while depth > 0 && last + 1 < lines.len() {
-        last += 1;
-        depth += bracket_depth(lines[last]);
+    loop {
+        let mut depth: i32 = lines[first..=last].iter().map(|l| bracket_depth(l)).sum();
+        while depth > 0 && last + 1 < lines.len() {
+            last += 1;
+            depth += bracket_depth(lines[last]);
+        }
+        if lang == Lang::R && hangs(lines[last]) && last + 1 < lines.len() {
+            last += 1;
+            continue;
+        }
+        break;
     }
     if lang == Lang::Python && lines[last].trim_end().ends_with(':') {
         while last + 1 < lines.len() {
@@ -883,6 +898,136 @@ pub fn statement_at(text: &str, cursor: usize, lang: Lang) -> (String, usize) {
     let code = lines[first..=last].join("\n");
     let next: usize = lines[..=last].iter().map(|l| l.chars().count() + 1).sum();
     (code, next.min(text.chars().count()))
+}
+
+/// The line the statement holding line `n` starts on (statement_at).
+fn statement_start(lines: &[&str], n: usize, lang: Lang) -> usize {
+    // The brackets open at the start of each line, as (bracket, line).
+    let open_before = |n: usize| {
+        let mut stack: Vec<(char, usize)> = Vec::new();
+        for (i, l) in lines[..n].iter().enumerate() {
+            for c in code_brackets(l) {
+                match c {
+                    '(' | '[' | '{' => stack.push((c, i)),
+                    _ => {
+                        stack.pop();
+                    }
+                }
+            }
+        }
+        stack
+    };
+    let mut first = n;
+    let mut stack = open_before(first);
+    // The line closes brackets opened above it: back to the outermost.
+    let mut held = stack.len();
+    let mut low = held;
+    for c in code_brackets(lines[first]) {
+        if matches!(c, '(' | '[' | '{') {
+            held += 1;
+        } else {
+            held = held.saturating_sub(1);
+            low = low.min(held);
+        }
+    }
+    if low < stack.len() {
+        first = stack[low].1;
+        stack.truncate(low);
+    }
+    loop {
+        // Inside a call or an index: back to the line that opened it.
+        while let Some(&(c, line)) = stack.last() {
+            if c == '{' {
+                break;
+            }
+            first = line;
+            stack.pop();
+        }
+        // A line left hanging on an operator (`%>%`, `|>`, `+`, `<-`) above
+        // carries on into this one.
+        let prev = (0..first).rev().find(|&i| !lines[i].trim().is_empty());
+        match prev {
+            Some(p) if lang == Lang::R && hangs(lines[p]) && open_before(p).len() == stack.len() => {
+                first = p;
+                stack = open_before(first);
+            }
+            _ => break,
+        }
+    }
+    first
+}
+
+/// The brackets on a line, in order, outside strings and comments.
+fn code_brackets(line: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in line.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '#' => break,
+            '"' | '\'' | '`' => quote = Some(c),
+            '(' | '[' | '{' | ')' | ']' | '}' => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// An R line that ends on an infix operator, so the statement goes on below:
+/// `x %>%`, `|>`, `+` (ggplot2), `<-`, `=`, `&`, `|`, `~`, `,`.
+fn hangs(line: &str) -> bool {
+    let code = match line.find('#') {
+        // A # inside a string is not a comment; only cut when brackets and
+        // quotes say it is one.
+        Some(_) => {
+            let mut quote: Option<char> = None;
+            let mut cut = line.len();
+            for (i, c) in line.char_indices() {
+                match quote {
+                    Some(q) if c == q => quote = None,
+                    Some(_) => {}
+                    None if c == '"' || c == '\'' || c == '`' => quote = Some(c),
+                    None if c == '#' => {
+                        cut = i;
+                        break;
+                    }
+                    None => {}
+                }
+            }
+            &line[..cut]
+        }
+        None => line,
+    };
+    let t = code.trim_end();
+    !t.is_empty() && t.ends_with(['%', '+', '-', '*', '/', '^', '|', '&', '~', '=', '<', '>', ','])
+}
+
+/// A prompt as a person reads it: `Browse[1]>`, `(Pdb)`, not the progress
+/// text printed on the same line before it ("DuckDB progress: 0% … Browse[1]>"
+/// filled the debugger bar, operator's screenshot 2026-12-03).
+fn clean_prompt(raw: &str) -> String {
+    let t = raw.rsplit('\r').next().unwrap_or(raw).trim();
+    for mark in ["Browse[", "(Pdb)", "ipdb>", "debug>", "1|debug>"] {
+        if let Some(i) = t.rfind(mark) {
+            return t[i..].trim().to_owned();
+        }
+    }
+    let n = t.chars().count();
+    if n > 32 {
+        format!("…{}", t.chars().skip(n - 31).collect::<String>().trim_start())
+    } else {
+        t.to_owned()
+    }
 }
 
 /// Opened minus closed brackets on a line, outside strings and comments.
@@ -1864,6 +2009,9 @@ pub struct Ide {
     /// again. Stuck to the bottom through a smooth scroll, it snapped back
     /// each repaint and the text shook (operator, 2026-11-17).
     console_follow: bool,
+    /// The console in front was stopped at a prompt last frame: a new stop
+    /// puts the cursor in the input.
+    console_was_waiting: bool,
     console_rect: Option<egui::Rect>,
     /// Code from the editor waiting for the console's last run to stop
     /// (operator, 2026-11-17: "running a command in files always takes
@@ -2250,6 +2398,7 @@ impl Ide {
             view_term: false,
             term_waiting: Vec::new(),
             console_follow: true,
+            console_was_waiting: false,
             console_rect: None,
             after_stop: None,
             focus: Vec::new(),
@@ -5533,7 +5682,9 @@ impl Ide {
         self.missing_package_bar(ui, ctx);
 
         // ── the page ──
-        let input_h = row_h * (self.consoles[ix(Lang::R)].input.lines().count().clamp(1, 8) as f32) + 12.0;
+        // The input box, then the row of channel and agent controls under it.
+        let ctl_h = if crate::ui::kit::device::coarse() { 34.0 } else { (row_h + 10.0).max(24.0) } + 6.0;
+        let input_h = row_h * (self.consoles[ix(Lang::R)].input.lines().count().clamp(1, 8) as f32) + 20.0 + ctl_h;
         let pop_h = if listing { row_h * self.completing.items.len().min(8) as f32 + 10.0 } else { 0.0 };
         let out_h = (ui.available_height() - input_h - pop_h - ui.spacing().item_spacing.y * 2.0).max(row_h * 3.0);
         // A "runs in the Terminal" line clicked: the Terminal, in front.
@@ -5604,6 +5755,13 @@ impl Ide {
                 }
             });
             self.console_rect = Some(out.inner_rect);
+            // A click on the page (not a drag to select) puts the cursor in
+            // the input, as RStudio's console does: it was hard to know where
+            // to click to type (operator's screenshot, 2026-12-03).
+            let clicked_here = ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| out.inner_rect.contains(p)));
+            if clicked_here && !open_term {
+                ui.memory_mut(|m| m.request_focus(input_id));
+            }
             // Back at the bottom (by wheel or by dragging the bar): follow again.
             let bottom = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - line_h;
             if bottom && !wheel_up {
@@ -5732,6 +5890,78 @@ impl Ide {
         if matches!(chan, Channel::Code(_)) {
             self.assist_stuck_strip(ui, ctx, input_id);
         }
+        // Stopped at a prompt in the language in front (the debugger,
+        // readline()): the input says so, with that prompt, in amber.
+        let waiting = match chan {
+            Channel::Code(l) => {
+                let v = self.consoles[ix(l.session())].view.lock().unwrap();
+                (!v.prompt.is_empty()).then(|| (clean_prompt(&v.prompt), !v.debug.is_empty()))
+            }
+            Channel::Agent => None,
+        };
+        // A stop that has just come: the cursor goes to the input.
+        if waiting.is_some() && !self.console_was_waiting {
+            ui.memory_mut(|m| m.request_focus(input_id));
+        }
+        self.console_was_waiting = waiting.is_some();
+        // ── the input box: framed, right under the page, its prompt at its
+        // left. It had been one line among the controls, with no edge, so it
+        // was hard to see where to type (operator's screenshot, 2026-12-03).
+        let focused_now = ui.memory(|m| m.has_focus(input_id));
+        let edge = match (&waiting, focused_now) {
+            (Some(_), _) => theme::amber(),
+            (None, true) => chan.color(),
+            (None, false) => theme::pane_brd(),
+        };
+        let boxed = egui::Frame::new().fill(ace::bg()).inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 2 }).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            egui::Frame::new().fill(ace::bg()).stroke(egui::Stroke::new(if focused_now || waiting.is_some() { 1.5 } else { 1.0 }, edge)).corner_radius(6.0).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if busy && waiting.is_none() {
+                        // the prompt's height: the default spinner is taller and
+                        // nudged the row (and the pane) on every busy/idle switch
+                        ui.add(egui::Spinner::new().size(row_h));
+                    } else {
+                        let (word, color) = match &waiting {
+                            Some((p, _)) => (p.clone(), theme::amber()),
+                            None => (chan.prompt().to_owned(), chan.color()),
+                        };
+                        ui.label(RichText::new(word).monospace().size(12.5).strong().color(color));
+                    }
+                    let hint = match (&waiting, chan) {
+                        (Some((_, true)), _) => "type code here, or Enter on an empty line for Next".to_owned(),
+                        (Some((_, false)), _) => "type the answer and press Enter".to_owned(),
+                        (None, Channel::Agent) if self.domain.is_none() => "open a domain first".to_owned(),
+                        (None, Channel::Agent) => "ask this domain's agent".to_owned(),
+                        (None, Channel::Code(_)) if self.assisting.is_some() => "the agent is writing it…".to_owned(),
+                        (None, Channel::Code(l)) => match &self.assist_note {
+                            Some(n) => n.clone(),
+                            None if self.assist_on => format!("say what you want in {}", l.word()),
+                            None => format!("type {} here · Enter runs", l.word()),
+                        },
+                    };
+                    let c = &mut self.consoles[ix(Lang::R)];
+                    ui.add(
+                        egui::TextEdit::multiline(&mut c.input)
+                            .id(input_id)
+                            .code_editor()
+                            .frame(egui::Frame::NONE)
+                            .background_color(ace::bg())
+                            .return_key(Some(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)))
+                            // Tab completes here: without the lock egui moves focus
+                            // off the input on Tab and the completion never lands
+                            // (operator, 2026-10-25: "autocomple in the Consoles
+                            // seems to have stopped").
+                            .lock_focus(true)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(RichText::new(hint).color(theme::text().gamma_multiply(0.6))),
+                    );
+                });
+            });
+        });
         let row = egui::Frame::new().fill(ace::bg()).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 4 }).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -5802,47 +6032,13 @@ impl Ide {
                 // Listen / Act as I talk, one icon right of the mic (as in Go).
                 self.listen_button(ui, seg_h);
                 ui.add_space(8.0);
-                if busy {
-                    // the prompt's height: the default spinner is taller and
-                    // nudged the row (and the pane) on every busy/idle switch
-                    ui.add(egui::Spinner::new().size(row_h));
-                } else {
-                    ui.label(RichText::new(chan.prompt()).monospace().size(12.5).strong().color(chan.color())).on_hover_text(keys);
-                }
-                // One short line; the keys are in the switcher's and the
-                // prompt's hover.
-                let hint = match chan {
-                    Channel::Agent if self.domain.is_none() => "open a domain first".to_owned(),
-                    Channel::Agent => "ask this domain's agent".to_owned(),
-                    Channel::Code(_) if self.assisting.is_some() => "the agent is writing it…".to_owned(),
-                    Channel::Code(l) => match &self.assist_note {
-                        Some(n) => n.clone(),
-                        None if self.assist_on => format!("say what you want in {}", l.word()),
-                        None => l.word().to_owned(),
-                    },
-                };
-                let c = &mut self.consoles[ix(Lang::R)];
-                ui.add(
-                    egui::TextEdit::multiline(&mut c.input)
-                        .id(input_id)
-                        .code_editor()
-                        .frame(egui::Frame::NONE)
-                        .background_color(ace::bg())
-                        .return_key(Some(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)))
-                        // Tab completes here: without the lock egui moves focus
-                        // off the input on Tab and the completion never lands
-                        // (operator, 2026-10-25: "autocomple in the Consoles
-                        // seems to have stopped").
-                        .lock_focus(true)
-                        .desired_rows(1)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(RichText::new(hint).color(theme::hush())),
-                );
+                ui.add(egui::Label::new(RichText::new("Enter runs · Shift+Enter new line · Tab completes · Esc stops").size(11.0).color(theme::text())).truncate()).on_hover_text(keys);
             });
         });
+        let row_rect = row.response.rect.union(boxed.response.rect);
         // A sideways push over the input (a trackpad's two fingers, a
         // horizontal wheel): content pushed left brings the next channel.
-        if ui.rect_contains_pointer(row.response.rect) {
+        if ui.rect_contains_pointer(row_rect) {
             self.swipe += ctx.input(|i| i.smooth_scroll_delta.x) * -1.0;
         }
         if step == 0 && self.swipe.abs() > 48.0 && now - self.swiped_at > 0.35 {
@@ -5875,7 +6071,13 @@ impl Ide {
         }
         if submit {
             let code = std::mem::take(&mut self.consoles[ix(Lang::R)].input);
-            if !code.trim().is_empty() {
+            // In a debugger, Enter on an empty line is Next, as at R's
+            // Browse[1]> (n in pdb and Julia's debugger too).
+            if code.trim().is_empty() && waiting.as_ref().is_some_and(|w| w.1) {
+                if let Channel::Code(l) = self.chan {
+                    self.send(l, "n".to_owned(), ctx);
+                }
+            } else if !code.trim().is_empty() {
                 match self.chan {
                     Channel::Code(l) if self.assist_on => {
                         let ask = code.trim().to_owned();
@@ -6053,10 +6255,10 @@ impl Ide {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (what, steps): (String, &[(&str, &str, &str)]) = match debug.as_str() {
-                    "R" => (format!("R debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "f", "run to the end of this function or loop"), ("Continue", "c", "run on to the next stop"), ("Stop", "Q", "leave the debugger")]),
-                    "Python" => (format!("Python debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "r", "run until this function returns"), ("Continue", "c", "run on to the next stop"), ("Stop", "q", "leave the debugger")]),
-                    "Julia" => (format!("Julia debugger · {}", prompt.trim_end()), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "so", "run until this function returns"), ("Continue", "c", "run on to the next @bp"), ("Stop", "q", "leave the debugger")]),
-                    _ => (format!("waiting for input · {}", prompt.trim_end()), &[]),
+                    "R" => (format!("R debugger · {}", clean_prompt(&prompt)), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "f", "run to the end of this function or loop"), ("Continue", "c", "run on to the next stop"), ("Stop", "Q", "leave the debugger")]),
+                    "Python" => (format!("Python debugger · {}", clean_prompt(&prompt)), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "r", "run until this function returns"), ("Continue", "c", "run on to the next stop"), ("Stop", "q", "leave the debugger")]),
+                    "Julia" => (format!("Julia debugger · {}", clean_prompt(&prompt)), &[("Next", "n", "run this line"), ("Step Into", "s", "into the function this line calls"), ("Finish", "so", "run until this function returns"), ("Continue", "c", "run on to the next @bp"), ("Stop", "q", "leave the debugger")]),
+                    _ => (format!("waiting for input · {}", clean_prompt(&prompt)), &[]),
                 };
                 ui.label(RichText::new(what).monospace().size(11.5).color(theme::amber()));
                 for (label, c, tip) in steps {
@@ -6065,7 +6267,9 @@ impl Ide {
                     }
                 }
                 if steps.is_empty() {
-                    ui.label(RichText::new("type the answer below and press Enter").size(11.0).color(theme::muted()));
+                    ui.label(RichText::new("type the answer below and press Enter").size(11.0).color(theme::text()));
+                } else {
+                    ui.label(RichText::new("or type below · Enter on an empty line is Next").size(11.0).color(theme::text()));
                 }
             });
         });
@@ -6515,8 +6719,11 @@ impl Ide {
         theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(4.0);
             use crate::ui::kit::icons::{tool, Glyph};
-            if tool(ui, Glyph::Home, None, "the project folder").clicked() {
-                go = Some(String::new());
+            // The open project's folder, not the person's own home site: an
+            // empty path listed the session's home project, drennanfreddy.ndexr.io
+            // whatever was open (operator, 2026-12-03).
+            if tool(ui, Glyph::Home, None, "the open project's folder").clicked() {
+                go = Some(self.domain.as_ref().map(|d| d.path.clone()).unwrap_or_default());
             }
             if tool(ui, Glyph::Up, None, "up a folder").clicked() {
                 go = Some(path.rsplit_once('/').map(|(p, _)| if p.is_empty() { "/".to_owned() } else { p.to_owned() }).unwrap_or_default());
@@ -11786,6 +11993,38 @@ mod tests {
         let (code, next) = statement_at(src, at, Lang::R);
         assert_eq!(code, "fit <- lm(y ~ x,\n  data = d)");
         assert_eq!(src.chars().skip(next).take(7).collect::<String>(), "summary");
+    }
+
+    #[test]
+    fn ctrl_enter_on_a_closing_brace_runs_the_whole_function() {
+        let src = "x <- 1\nf <- function(a) {\n  b <- a + 1\n  b * 2\n}\nf(3)\n";
+        let whole = "f <- function(a) {\n  b <- a + 1\n  b * 2\n}";
+        let (code, next) = statement_at(src, src.find("}").unwrap(), Lang::R);
+        assert_eq!(code, whole);
+        assert_eq!(src.chars().skip(next).take(4).collect::<String>(), "f(3)");
+        // On its first line too, and a body line runs alone.
+        assert_eq!(statement_at(src, src.find("f <-").unwrap(), Lang::R).0, whole);
+        assert_eq!(statement_at(src, src.find("b * 2").unwrap(), Lang::R).0, "  b * 2");
+    }
+
+    #[test]
+    fn ctrl_enter_inside_a_call_or_a_pipe_runs_all_of_it() {
+        let src = "fit <- lm(y ~ x,\n  data = d)\nd %>%\n  filter(x > 1) %>%\n  summarise(n = n())\n";
+        assert_eq!(statement_at(src, src.find("data").unwrap(), Lang::R).0, "fit <- lm(y ~ x,\n  data = d)");
+        let pipe = "d %>%\n  filter(x > 1) %>%\n  summarise(n = n())";
+        assert_eq!(statement_at(src, src.find("filter").unwrap(), Lang::R).0, pipe);
+        assert_eq!(statement_at(src, src.find("summarise").unwrap(), Lang::R).0, pipe);
+        assert_eq!(statement_at(src, src.find("d %>%").unwrap(), Lang::R).0, pipe);
+        // shiny's server: the closing "})" runs the observer it ends.
+        let src = "server <- function(input, output) {\n  observe({\n    x()\n  })\n}\n";
+        assert_eq!(statement_at(src, src.find("})").unwrap(), Lang::R).0, "  observe({\n    x()\n  })");
+    }
+
+    #[test]
+    fn a_prompt_is_shown_without_the_progress_before_it() {
+        assert_eq!(clean_prompt("DuckDB progress:   0% DuckDB progress:   0% Browse[1]> "), "Browse[1]>");
+        assert_eq!(clean_prompt("50%\r(Pdb) "), "(Pdb)");
+        assert_eq!(clean_prompt("Your name: "), "Your name:");
     }
 
     #[test]
