@@ -1129,6 +1129,61 @@ fn symbol_at(text: &str, at: usize) -> Option<String> {
     (!w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit())).then(|| w.to_owned())
 }
 
+/// An R file, or a document whose chunks are R: where box::use and its
+/// intelligence apply.
+fn doc_is_r(doc: &Doc) -> bool {
+    doc.lang == Some(Lang::R) || (doc.lang.is_none() && Lang::of_path(&doc.path) == Some(Lang::R))
+}
+
+/// A name's card: its signature (the argument being typed in bold, when
+/// `arg`), its roxygen title, its arguments' @params, where it is from.
+fn intel_card(ui: &mut egui::Ui, i: &api::Intel, arg: Option<usize>) {
+    egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+        ui.set_max_width(520.0);
+        let mono = |t: &str, strong: bool| RichText::new(t).font(FontId::monospace(12.5)).color(if strong { theme::text_strong() } else { theme::text() });
+        match (arg, i.signature.split_once('(')) {
+            (Some(n), Some((head, _))) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(mono(&format!("{head}("), false));
+                    for (k, (p, _)) in i.params.iter().enumerate() {
+                        if k > 0 {
+                            ui.label(mono(", ", false));
+                        }
+                        // The one being typed: bold and underlined, not by hue alone.
+                        let t = if k == n { mono(p, true).strong().underline() } else { mono(p, false) };
+                        ui.label(t);
+                    }
+                    ui.label(mono(")", false));
+                });
+            }
+            _ => {
+                ui.label(mono(&i.signature, true).strong());
+            }
+        }
+        if !i.title.is_empty() {
+            ui.label(RichText::new(&i.title).size(12.5).color(theme::text()));
+        }
+        let shown: Vec<&(String, String)> = match arg {
+            Some(n) => i.params.get(n).into_iter().filter(|(_, d)| !d.is_empty()).collect(),
+            None => i.params.iter().filter(|(_, d)| !d.is_empty()).collect(),
+        };
+        for (p, d) in shown {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(p, true).strong());
+                ui.label(RichText::new(d).size(12.0).color(theme::text()));
+            });
+        }
+        if arg.is_none() {
+            let place = match (i.path.is_empty(), i.from.as_str()) {
+                (true, from) => format!("from {from} · F1 for its help"),
+                (false, from) => format!("{from} · line {} · Ctrl+click or F2 to open", i.line),
+            };
+            ui.label(RichText::new(place).size(11.5).color(theme::text()));
+        }
+    });
+}
+
 /// What a console runs for help on `word` (F1): R's page in the Viewer
 /// (kernel.rs help_page), Python's help() in the console. The shell has none.
 fn help_code(lang: Lang, word: &str) -> Option<String> {
@@ -1761,6 +1816,12 @@ pub struct Ide {
     /// Go to definition (F12): the name asked for and the project search
     /// for where it is defined.
     def_search: Slot<(String, Result<api::GrepView, String>)>,
+    /// What the host knows of R names (Query::RIntel), by file and name:
+    /// when it was asked, and its answer once it came (None while out).
+    /// Hover cards, argument hints and Go to definition all read it.
+    intel: Arc<Mutex<HashMap<String, (f64, Option<Option<api::Intel>>)>>>,
+    /// Go to definition waiting on that answer: the file, the name, when.
+    intel_goto: Option<(String, String, f64)>,
     launch: Option<Launch>,
     /// A new domain waiting for what it starts as (kind_chooser, starters.rs).
     choosing: Option<Choosing>,
@@ -2288,6 +2349,8 @@ impl Ide {
             grep: FindInFiles::default(),
             symbols: None,
             def_search: Default::default(),
+            intel: Default::default(),
+            intel_goto: None,
             launch: None,
             choosing: None,
             naming: None,
@@ -2830,6 +2893,7 @@ impl Ide {
         self.symbol_picker(ctx);
         self.history_picker(ctx);
         self.take_definition(ctx);
+        self.follow_intel_goto(ctx);
         // A domain named in a reply and clicked (md.rs): step into it. The
         // links are the person's own domains, kept current from the list -
         // asked for at start (once) so a fresh session has them too.
@@ -3557,6 +3621,23 @@ impl Ide {
     /// project, any language (project/find.rs definition_pattern). One place
     /// opens it; several fill Find in files to pick from.
     fn go_definition(&mut self, word: &str, ctx: &egui::Context) {
+        // R knows box::use: `app$ui_app` is ui_app in r/app.r, `log_info`
+        // the one r/log attaches (operator, 2026-12-03: "click on a fn like
+        // the ui_app and click into open it"). Asked of the host; the search
+        // below if it does not know.
+        if doc_is_r(&self.docs[self.cur]) {
+            let d = &self.docs[self.cur];
+            let (path, text) = (d.path.clone(), d.text.clone());
+            self.intel_of(ctx, &path, &text, word);
+            self.intel_goto = Some((path, word.to_owned(), ctx.input(|i| i.time)));
+            return;
+        }
+        self.go_definition_text(word, ctx);
+    }
+
+    /// Go to definition by search: this file, then the project.
+    fn go_definition_text(&mut self, word: &str, ctx: &egui::Context) {
+        let word = word.rsplit('$').next().unwrap_or(word);
         let doc = &self.docs[self.cur];
         let m = match crate::project::find::Matcher::new(&crate::project::find::definition_pattern(word), true, true) {
             Ok(m) => m,
@@ -3576,6 +3657,110 @@ impl Ide {
         self.backend.query(q, ctx, move |r: Result<api::GrepView, String>| {
             *slot.lock().unwrap() = Some((w, r));
         });
+    }
+
+    /// What the host knows of `word` in the R file `path` (Query::RIntel),
+    /// asked once and kept 15 s; None until it answers.
+    fn intel_of(&self, ctx: &egui::Context, path: &str, text: &str, word: &str) -> Option<api::Intel> {
+        let key = format!("{path}\u{1f}{word}");
+        let now = ctx.input(|i| i.time);
+        {
+            let mut m = self.intel.lock().unwrap();
+            if let Some((t, ans)) = m.get(&key) {
+                if now - t < 15.0 || ans.is_none() {
+                    return ans.clone().flatten();
+                }
+            }
+            m.insert(key.clone(), (now, None));
+        }
+        let slot = self.intel.clone();
+        let q = Query::RIntel { path: path.to_owned(), text: text.to_owned(), word: word.to_owned() };
+        self.backend.query(q, ctx, move |r: Result<Option<api::Intel>, String>| {
+            slot.lock().unwrap().insert(key, (now, Some(r.ok().flatten())));
+        });
+        None
+    }
+
+    /// Go to definition, once the host has said where (go_definition): its
+    /// file at its line; a package's name is its help page; nothing known,
+    /// the search.
+    fn follow_intel_goto(&mut self, ctx: &egui::Context) {
+        let Some((path, word, asked)) = self.intel_goto.clone() else { return };
+        let key = format!("{path}\u{1f}{word}");
+        let ans = self.intel.lock().unwrap().get(&key).and_then(|(_, a)| a.clone());
+        let now = ctx.input(|i| i.time);
+        let Some(ans) = ans else {
+            if now - asked > 5.0 {
+                self.intel_goto = None;
+                self.go_definition_text(&word, ctx);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            return;
+        };
+        self.intel_goto = None;
+        match ans {
+            Some(i) if !i.path.is_empty() => {
+                if self.docs[self.cur].path != i.path {
+                    self.open(i.path.clone(), ctx);
+                }
+                self.goto = Some((i.path, i.line.max(1)));
+            }
+            Some(i) => {
+                if let Some(code) = help_code(Lang::R, &i.signature) {
+                    self.send(Lang::R, code, ctx);
+                }
+            }
+            None => self.go_definition_text(&word, ctx),
+        }
+    }
+
+    /// The editor's R intelligence, drawn over it: a card for the name the
+    /// pointer rests on, Ctrl+click to its definition, and while typing in a
+    /// call, its arguments over the line, the one being typed in bold
+    /// (RStudio's and VS Code's hints; operator, 2026-12-03: "if it popped up,
+    /// showed us what is needed to complete").
+    fn editor_intel(&mut self, ctx: &egui::Context, look: Option<(usize, egui::Pos2, bool)>, caret: Option<(usize, egui::Pos2)>) {
+        let doc = &self.docs[self.cur];
+        if !doc_is_r(doc) || (look.is_none() && caret.is_none()) {
+            return;
+        }
+        let path = doc.path.clone();
+        if let Some((c, p, click)) = look {
+            let name = crate::project::rcall::name_at(&doc.text, c);
+            if let Some(name) = name {
+                if click {
+                    self.go_definition(&name, ctx);
+                    return;
+                }
+                let text = doc.text.clone();
+                if let Some(i) = self.intel_of(ctx, &path, &text, &name) {
+                    egui::Area::new(egui::Id::new("ed-intel-hover")).order(egui::Order::Tooltip).fixed_pos(p + egui::vec2(12.0, 16.0)).interactable(false).show(ctx, |ui| {
+                        intel_card(ui, &i, None);
+                    });
+                }
+            }
+        }
+        if self.edc.open() {
+            return;
+        }
+        if let Some((c, pos)) = caret {
+            let doc = &self.docs[self.cur];
+            let upto: String = doc.text.chars().take(c).collect();
+            // Only within the statement the caret is in: a call opened many
+            // lines up and never closed is not this one.
+            let from = upto.len().saturating_sub(4000);
+            let upto = &upto[upto.char_indices().map(|(i, _)| i).find(|i| *i >= from).unwrap_or(0)..];
+            if let Some(callee) = crate::project::rcall::callee_before(upto) {
+                let text = doc.text.clone();
+                if let Some(i) = self.intel_of(ctx, &path, &text, &callee).filter(|i| !i.params.is_empty()) {
+                    let n = crate::project::rcall::arg_index(upto);
+                    egui::Area::new(egui::Id::new("ed-intel-hint")).order(egui::Order::Tooltip).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(pos - egui::vec2(0.0, 4.0)).interactable(false).show(ctx, |ui| {
+                        intel_card(ui, &i, Some(n));
+                    });
+                }
+            }
+        }
     }
 
     /// The project search Go to definition started, when it answers.
@@ -3957,7 +4142,8 @@ impl Ide {
             // RStudio, PyCharm: F1 is help on what the cursor is on.
             help_key = take_key(ui, Key::F1, |m| m.is_none());
             // F12: its definition. Ctrl+.: go to a symbol (RStudio's jumper).
-            def_key = take_key(ui, Key::F12, |m| m.is_none());
+            // F2 is RStudio's, F12 VS Code's and PyCharm's.
+            def_key = take_key(ui, Key::F12, |m| m.is_none()) || take_key(ui, Key::F2, |m| m.is_none());
             outline_key = take_key(ui, Key::Period, |m| m.command && !m.shift);
         }
 
@@ -4077,6 +4263,10 @@ impl Ide {
 
         // The editor: line numbers, then the text, in ndexr Dark. No soft
         // wrap (RStudio's default), so the gutter stays in step with the rows.
+        // Read off the editor as it draws, for its R intelligence after:
+        // the char under a resting or Ctrl+clicked pointer, and the caret.
+        let mut look: Option<(usize, egui::Pos2, bool)> = None;
+        let mut caret: Option<(usize, egui::Pos2)> = None;
         let Ide { docs, cur, memo, edc, backend, .. } = self;
         let doc = &mut docs[*cur];
         let doc_lang = doc.lang;
@@ -4154,6 +4344,23 @@ impl Ide {
                         row_h,
                     };
                     edc.after(ui, backend, here, ask_complete);
+                    if let Some(p) = ui.ctx().pointer_hover_pos().filter(|p| te.rect.contains(*p)) {
+                        let c = galley.cursor_from_pos(p - gpos).index;
+                        let click = te.clicked() && ui.input(|i| i.modifiers.command);
+                        let still = ui.input(|i| i.pointer.time_since_last_movement()) > 0.45;
+                        if click || still {
+                            look = Some((c.into(), p, click));
+                        } else {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                        }
+                    }
+                    if te.has_focus() {
+                        if let Some(r) = egui::text_edit::TextEditState::load(ui.ctx(), doc.id).and_then(|st| st.cursor.char_range()) {
+                            let c = r.primary.index;
+                            let pos = galley.pos_from_cursor(egui::text::CCursor::new(c)).translate(gpos.to_vec2());
+                            caret = Some((c.into(), pos.left_top()));
+                        }
+                    }
                     let row_rect = |line: usize| {
                         let r = at(line, 0);
                         egui::Rect::from_min_max(egui::pos2(te.rect.left(), r.top()), egui::pos2(te.rect.right(), r.bottom()))
@@ -4216,6 +4423,7 @@ impl Ide {
             });
         });
 
+        self.editor_intel(ctx, look, caret);
         if save {
             self.save(ctx);
         }
@@ -4236,7 +4444,8 @@ impl Ide {
         if def_key {
             let doc = &self.docs[self.cur];
             let at = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|st| st.cursor.char_range()).map(|r| usize::from(r.primary.index));
-            if let Some(w) = at.and_then(|at| symbol_at(&doc.text, at)) {
+            let r = doc_is_r(doc);
+            if let Some(w) = at.and_then(|at| if r { crate::project::rcall::name_at(&doc.text, at) } else { symbol_at(&doc.text, at) }) {
                 self.go_definition(&w, ctx);
             }
         }
@@ -4318,6 +4527,9 @@ impl Ide {
             }
         }
         let mark = ek::comment_mark(doc.lang, kind);
+        // RStudio's Alt+- and Ctrl+Shift+M, in R files and documents' chunks.
+        let r_like = doc_is_r(doc) || doc.document;
+        let mut dash_eaten = false;
         let text = doc.text.clone();
         let snippet = &mut self.snippet;
         let mut out: Option<ek::Edit> = None;
@@ -4361,6 +4573,17 @@ impl Ide {
                             None => true,
                         }
                     }
+                    egui::Event::Key { key: Key::Minus, pressed: true, modifiers, .. } if r_like && modifiers.alt && !modifiers.command && !modifiers.shift => {
+                        out = Some(ek::operator(&text, anchor, cursor, "<-"));
+                        dash_eaten = true;
+                        false
+                    }
+                    egui::Event::Key { key: Key::M, pressed: true, modifiers, .. } if r_like && modifiers.command && modifiers.shift => {
+                        out = Some(ek::operator(&text, anchor, cursor, ek::pipe_for(&text)));
+                        false
+                    }
+                    // What a Mac's Option+- types besides the key.
+                    egui::Event::Text(t) if dash_eaten && (t == "–" || t == "-") => false,
                     egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !list && modifiers.is_none() => {
                         out = Some(ek::enter(&text, anchor, cursor, &unit, kind));
                         false

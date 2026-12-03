@@ -488,6 +488,32 @@ impl Snippet {
 /// The line-comment mark of a file: `lang` for a console language's script
 /// (R, Python, shell, Julia: `#`), else by its kind. None where only block
 /// comments exist (Markdown, HTML, CSS).
+/// RStudio's operator keys: Alt+- puts ` <- `, Ctrl+Shift+M the pipe, in
+/// place of the selection, spaced as RStudio spaces them - one space before
+/// unless one is there, one after.
+pub fn operator(text: &str, anchor: usize, cursor: usize, op: &str) -> Edit {
+    let c = chars(text);
+    let (lo, hi) = (anchor.min(cursor).min(c.len()), anchor.max(cursor).min(c.len()));
+    let before = if lo == 0 || c[lo - 1].is_whitespace() { "" } else { " " };
+    let after = if c.get(hi).is_some_and(|x| *x == ' ') { "" } else { " " };
+    let put = format!("{before}{op}{after}");
+    let mut out: String = c[..lo].iter().collect();
+    out.push_str(&put);
+    out.extend(c[hi..].iter());
+    let at = lo + put.chars().count() + if after.is_empty() { 1 } else { 0 };
+    Edit { text: out, anchor: at, cursor: at, marks: Vec::new() }
+}
+
+/// The pipe Ctrl+Shift+M puts: the file's own - `%>%` where it already
+/// pipes with magrittr's more than the native one - else R's native `|>`.
+pub fn pipe_for(text: &str) -> &'static str {
+    if text.matches("%>%").count() > text.matches("|>").count() {
+        "%>%"
+    } else {
+        "|>"
+    }
+}
+
 pub fn comment_mark(lang: Option<crate::api::Lang>, kind: Option<Kind>) -> Option<&'static str> {
     if lang.is_some() {
         return Some("#");
@@ -549,6 +575,20 @@ pub fn toggle_comment(text: &str, anchor: usize, cursor: usize, mark: &str) -> E
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rstudio_operator_keys() {
+        use super::{operator, pipe_for};
+        let e = operator("x", 1, 1, "<-");
+        assert_eq!((e.text.as_str(), e.cursor), ("x <- ", 5));
+        let e = operator("x ", 2, 2, "<-");
+        assert_eq!(e.text, "x <- ");
+        let e = operator("d y", 1, 1, "|>");
+        assert_eq!((e.text.as_str(), e.cursor), ("d |> y", 5));
+        assert_eq!(pipe_for("a %>% b"), "%>%");
+        assert_eq!(pipe_for("a |> b"), "|>");
+        assert_eq!(pipe_for(""), "|>");
+    }
+
     #[test]
     fn comments_toggle_on_lines_at_their_indent() {
         let t = "f <- function(x) {\n  y <- x + 1\n\n  y * 2\n}";
