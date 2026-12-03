@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-03T02:55Z · The Install tab is gone; a saved layout that had it opens without it
 - 2026-12-02T23:49Z · On a phone the Console tab is back, and Viewer, Plots and Install are left out of the tab row; View › Tabs on a phone shows or hides any tab
 - 2026-12-02T20:44Z · Pressing Run on code in an agent's thread brings the Console forward (the Terminal for shell code), so you see it run; code the agent runs on its own still leaves you where you are
 - 2026-12-02T17:30Z · Messages is messenger now, inside Cove: Chats, People, Requests and Referrals with avatars and bubbles, in your Cove theme, answered by Cove itself; More, at the foot of its rail, opens the earlier window for privacy, files, shares and handing a request to Exec until they move over
