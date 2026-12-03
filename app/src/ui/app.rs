@@ -1881,7 +1881,7 @@ impl App {
             (Some(r), None, _) => format!("R {r} ▾"),
             (None, _, Some(Ok(()))) => "R ready ▾".to_owned(),
             (None, _, Some(Err(_))) => "R stopped ▾".to_owned(),
-            (None, _, None) => "starting… ▾".to_owned(),
+            (None, _, None) => "R starting… ▾".to_owned(),
         };
         let quota = self.ide.app_quota();
         let env_r = ui.menu_button(RichText::new(chip).monospace().size(11.0).color(theme::text()), |ui| {
@@ -3362,8 +3362,13 @@ impl App {
             if ctx.input(|i| i.time) > *until {
                 self.toast = None;
             } else {
-                // Foreground: the App pane's page leaves room for it (ide.rs notice_cut).
-                egui::Area::new("toast".into()).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0]).show(ctx, |ui| {
+                // Foreground: the App pane's page leaves room for it (ide.rs
+                // notice_cut). Above the status bar, never on it: it sat over
+                // Versions, Save + thread and New project (operator's video,
+                // 2026-12-03).
+                let screen = ctx.content_rect();
+                let lift = crate::ui::tour::marked(ctx, "status-bar").map_or(0.0, |r| (screen.bottom() - r.top()).max(0.0));
+                egui::Area::new("toast".into()).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -12.0 - lift]).show(ctx, |ui| {
                     egui::Frame::new().fill(theme::surface_hi()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                         ui.set_max_width(420.0);
                         ui.label(msg.as_str())
@@ -5123,8 +5128,10 @@ impl eframe::App for App {
         // host's own /usr/bin/R.
         for lang in restart {
             if self.ide.has_console(lang) {
+                // No toast: it came on every project switch and covered the
+                // status bar (operator's video, 2026-12-03); the console
+                // itself says it is starting.
                 self.ide.restart(lang, ctx);
-                self.toast(format!("{} restarting in its new interpreter", lang.word()), ctx);
             } else {
                 self.ide.stop_console(lang, ctx);
             }

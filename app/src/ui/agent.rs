@@ -103,11 +103,18 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
 /// exec.ndexr.io does so we can add in thoughts instead of being blocked"):
 /// each Send starts its own run, as exec's composer does, and each streams
 /// into its own turn.
+/// Seconds a thread's history may go unanswered before it is asked again.
+const LOAD_AGAIN: f64 = 15.0;
+
 #[derive(Default)]
 struct State {
     /// The domain whose thread is loaded.
     loaded_for: String,
     loading: bool,
+    /// When the history was asked (ui time): unanswered after LOAD_AGAIN it
+    /// is asked again, so the pane never sits on "loading the thread…" (the
+    /// operator's lesson video, 2026-12-03).
+    asked_at: f64,
     turns: Vec<AgentTurn>,
     /// Runs being followed, and how far into each one's stream.
     live: HashMap<String, u64>,
@@ -704,7 +711,7 @@ impl AgentPane {
                 return;
             }
             let (turns, resend) = if again { (std::mem::take(&mut s.turns), std::mem::take(&mut s.resend)) } else { Default::default() };
-            *s = State { loaded_for: domain.to_owned(), loading: true, ..Default::default() };
+            *s = State { loaded_for: domain.to_owned(), loading: true, asked_at: now, ..Default::default() };
             if again {
                 s.turns = turns;
                 s.resend = resend;
@@ -1147,6 +1154,19 @@ impl AgentPane {
             self.load(backend, ctx, &d.host);
             load_know(&self.know, backend, ctx, d);
             self.show_know = None;
+        }
+        {
+            // Unanswered too long: asked again, keeping what is on screen.
+            let now = ctx.input(|i| i.time);
+            let mut s = self.st.lock().unwrap();
+            if s.loading && s.loaded_for == d.host && now - s.asked_at > LOAD_AGAIN {
+                s.retry_for = d.host.clone();
+                s.retry_at = now;
+                s.loaded_for.clear();
+                ctx.request_repaint();
+            } else if s.loading {
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
         }
         self.poll(backend, ctx);
         let (live, starting, loading, spent) = {
@@ -1892,6 +1912,11 @@ impl AgentPane {
         // a fixed row, and a height clip cut the bottom of the Exec | site
         // toggle off (IMG_8992, 2026-11-27).
         let w = ui.available_width();
+        // Folded or not is one choice for every thread, not one per project's
+        // agent: switching projects swapped the bar between "Opus 5.5 · Auto"
+        // and the full row (operator's video, 2026-12-03).
+        let fold_id = egui::Id::new("agent-exec-folded");
+        self.exec_folded = ui.ctx().data(|d| d.get_temp(fold_id)).unwrap_or(self.exec_folded);
         ui.horizontal(|ui| {
             ui.set_max_width(w);
             let mut clip = ui.clip_rect();
@@ -2047,6 +2072,8 @@ impl AgentPane {
                 self.thread_folded = !self.thread_folded;
             }
         });
+        let folded = self.exec_folded;
+        ui.ctx().data_mut(|d| d.insert_temp(fold_id, folded));
     }
 
     /// Attach a picture (a data URL: the App panel's screenshot, a paste): a

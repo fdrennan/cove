@@ -4,6 +4,7 @@ One line per change a person would notice, newest first, each stamped with
 when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
+- 2026-12-03T11:26Z · Switching projects loads each site once, at the right address, and a project opened before comes back as it was; Agents asks for a thread again if it has not loaded in 15 s; notices sit above the status bar, and the "restarting in its new interpreter" notice on every switch is gone; the debugger bar shows only in its own language's console; in Files a ring marks a file open in the editor and a filled dot marks unsaved edits; "is this Cove" offers Logs and Build; the runtime chip says "R starting…" and turns ready as soon as R answers; the agent bar's folded or full row stays the same across projects
 - 2026-12-03T02:55Z · The Install tab is gone; a saved layout that had it opens without it
 - 2026-12-02T23:49Z · On a phone the Console tab is back, and Viewer, Plots and Install are left out of the tab row; View › Tabs on a phone shows or hides any tab
 - 2026-12-02T20:44Z · Pressing Run on code in an agent's thread brings the Console forward (the Terminal for shell code), so you see it run; code the agent runs on its own still leaves you where you are

@@ -1625,6 +1625,11 @@ pub struct Ide {
     /// what it is and whether it runs, asked every 10 s and after each job;
     /// the job in its domain's slot; and whether its log is open.
     app_status: Arc<Mutex<Option<Result<crate::api::AppStatus, String>>>>,
+    /// Each project's last status, by host: a project opened again starts
+    /// from it, so App loads its page once, at the right address. With none,
+    /// App loaded the public address, then the app's /port/ when the status
+    /// came - every switch loaded twice (operator's video, 2026-12-03).
+    app_status_kept: Arc<Mutex<HashMap<String, crate::api::AppStatus>>>,
     /// The Logs tab: the project folder it was asked for, the answer, when.
     run_log: Arc<Mutex<Option<(String, Result<FileText, String>)>>>,
     run_log_asked: f64,
@@ -2139,6 +2144,7 @@ impl Ide {
             choosing: None,
             naming: None,
             app_status: Default::default(),
+            app_status_kept: Default::default(),
             run_log: Default::default(),
             run_log_asked: 0.0,
             run_log_kind: 0,
@@ -2332,7 +2338,10 @@ impl Ide {
     /// chip said "starting…" forever when R's banner had no version in it).
     pub fn session_state(&self, lang: Lang) -> Option<Result<(), String>> {
         let v = self.consoles[ix(lang)].view.lock().unwrap();
-        if v.alive && !v.banner.is_empty() {
+        // Alive and answering is ready, banner or not: a session whose
+        // banner never named a version sat on "starting…" while it ran
+        // (operator's video, 2026-12-03).
+        if v.alive && (!v.banner.is_empty() || v.lines.iter().any(|l| !matches!(l.kind, crate::api::LineKind::System))) {
             return Some(Ok(()));
         }
         if v.alive || v.lines.is_empty() {
@@ -3903,7 +3912,7 @@ impl Ide {
 
         // Stopped in R's debugger: its buttons over the file too, so stepping
         // and the marked line are side by side.
-        self.debug_bar(ui, ctx);
+        self.debug_bar(ui, ctx, lang);
         self.disk_bar(ui);
         let found = if self.find.open { self.find_bar(ui, ctx) } else { Vec::new() };
         let current = self.find.at;
@@ -5519,7 +5528,8 @@ impl Ide {
 
         // ── a debugger or readline() waiting: on top, as RStudio's console
         // toolbar - under the page it pushed the input off the pane ──
-        self.debug_bar(ui, ctx);
+        let front = match self.chan { Channel::Code(l) => Some(l), Channel::Agent => None };
+        self.debug_bar(ui, ctx, front);
         self.missing_package_bar(ui, ctx);
 
         // ── the page ──
@@ -6022,9 +6032,17 @@ impl Ide {
     /// stepping buttons are RStudio's (Next, Step Into, Finish, Continue,
     /// Stop), sent as the debugger's own commands - n s f c Q in R, n s r c q
     /// in pdb - so what happens is what the console would do.
-    fn debug_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // The R console (R, and Python through reticulate), else Julia's.
-        let Some((lang, prompt, debug)) = [Lang::R, Lang::Julia].into_iter().find_map(|l| {
+    /// `front`: the language in front (the console's channel, the file's) -
+    /// only its own session's stop is shown. Without it R's bar sat in the
+    /// Julia console (operator's video, 2026-12-03).
+    fn debug_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, front: Option<Lang>) {
+        // The R console (R, and Python through reticulate), or Julia's.
+        let own = match front {
+            Some(Lang::Julia) => vec![Lang::Julia],
+            Some(Lang::R | Lang::Python) => vec![Lang::R],
+            _ => vec![Lang::R, Lang::Julia],
+        };
+        let Some((lang, prompt, debug)) = own.into_iter().find_map(|l| {
             let v = self.consoles[ix(l)].view.lock().unwrap();
             (!v.prompt.is_empty()).then(|| (l, v.prompt.clone(), v.debug.clone()))
         }) else {
@@ -6645,11 +6663,18 @@ impl Ide {
                     let (r, resp) = table_row(ui, i, ROW_H);
                     crate::ui::tour::mark(ui, &format!("file:{full}"), r);
                     glyph_cell(ui, r, icon, color);
-                    // Open in the editor: a light after the name, amber with unsaved edits.
-                    let lit = if dirty_paths.contains(full.as_str()) { Some(theme::amber()) } else if open_paths.contains(full.as_str()) { Some(theme::primary()) } else { None };
-                    if let Some(c) = lit {
-                        let tw = ui.painter().layout_no_wrap(shown.clone(), egui::FontId::monospace(12.0), c).size().x.min(name_w - 10.0);
-                        ui.painter().circle_filled(egui::pos2(r.left() + icon_w + tw + 7.0, r.center().y), 3.0, c);
+                    // After the name: a filled dot is unsaved edits, a ring is
+                    // open in the editor. Shape, not hue: open files' dots read
+                    // as unsaved changes (operator's video, 2026-12-03).
+                    let dirty = dirty_paths.contains(full.as_str());
+                    if dirty || open_paths.contains(full.as_str()) {
+                        let tw = ui.painter().layout_no_wrap(shown.clone(), egui::FontId::monospace(12.0), theme::text()).size().x.min(name_w - 10.0);
+                        let at = egui::pos2(r.left() + icon_w + tw + 7.0, r.center().y);
+                        if dirty {
+                            ui.painter().circle_filled(at, 3.0, theme::amber());
+                        } else {
+                            ui.painter().circle_stroke(at, 2.6, egui::Stroke::new(1.2, theme::muted()));
+                        }
                     }
                     // A bar at the row's edge: the agent is changing this file,
                     // or a file somewhere inside this folder (request #165).
@@ -7790,7 +7815,7 @@ impl Ide {
         let now = ctx.input(|i| i.time);
         if self.app_host != d.host {
             self.app_host = d.host.clone();
-            *self.app_status.lock().unwrap() = None;
+            *self.app_status.lock().unwrap() = self.app_status_kept.lock().unwrap().get(&d.host).cloned().map(Ok);
             *self.app_job.lock().unwrap() = None;
             self.app_status_at = f64::NEG_INFINITY;
             self.app_log = false;
@@ -7818,8 +7843,11 @@ impl Ide {
         let compiling = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.compiling.is_some());
         if now - self.app_status_at > if compiling { 2.0 } else { 10.0 } || ended {
             self.app_status_at = now;
-            let slot = self.app_status.clone();
+            let (slot, kept, host) = (self.app_status.clone(), self.app_status_kept.clone(), d.host.clone());
             self.backend.query(Query::AppStatus { host: d.host.clone() }, ctx, move |r: Result<crate::api::AppStatus, String>| {
+                if let Ok(s) = &r {
+                    kept.lock().unwrap().insert(host, s.clone());
+                }
                 *slot.lock().unwrap() = Some(r);
             });
         }
@@ -10219,6 +10247,19 @@ impl Ide {
         // No strip of its own: the domain is already named in the line above,
         // and the site reloads itself on every save in the domain (operator,
         // 2026-10-15: "hide that line which has open and the domain").
+        // Until this project's status is known its address is not: a port app
+        // is seen at its /port/, anything else at its domain. Loading a guess
+        // loaded the page twice on every switch (operator's video, 2026-12-03).
+        if self.app_host != d.host || self.app_status.lock().unwrap().is_none() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Spinner::new().size(22.0));
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("Opening {}", d.host)).size(15.0).color(theme::text_strong()));
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
         let url = self.site_url(&d);
         // Shown where it runs (seen_at), not at the domain's public address:
         // no gate of that address applies.
@@ -10343,11 +10384,26 @@ impl Ide {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(format!("{} is this Cove", d.host)).size(16.0).strong().color(theme::text_strong()));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Its app is the page you are in, so it is not shown inside itself.").size(13.0).color(theme::text()));
+                ui.label(RichText::new("Its app is the page you are in. Shown here it would draw Cove inside Cove, so App shows this instead.").size(13.0).color(theme::text()));
+                ui.label(RichText::new("Its build and run output are in Logs.").size(13.0).color(theme::text()));
                 ui.add_space(8.0);
-                if ui.add(theme::primary_button("Open in a new tab ↗")).clicked() {
-                    crate::ui::kit::links::new_tab(ctx, url.clone());
-                }
+                // What there is to do with it from here (operator's video,
+                // 2026-12-03: the pane was empty but for its name).
+                let build = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.verbs.iter().any(|v| v == "build"));
+                ui.horizontal(|ui| {
+                    let w = 96.0 * if build { 3.0 } else { 2.0 } + 16.0;
+                    ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                    if ui.add(theme::primary_button("Logs").min_size(egui::vec2(96.0, 30.0))).clicked() {
+                        self.bring(Tab::Logs);
+                    }
+                    if build && ui.add(egui::Button::new("Build").min_size(egui::vec2(96.0, 30.0))).clicked() {
+                        self.app_then = None;
+                        self.app_action("build", ctx);
+                    }
+                    if ui.add(egui::Button::new("New tab ↗").min_size(egui::vec2(96.0, 30.0))).clicked() {
+                        crate::ui::kit::links::new_tab(ctx, url.clone());
+                    }
+                });
             });
             return;
         }
