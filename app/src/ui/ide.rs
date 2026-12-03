@@ -6254,8 +6254,6 @@ impl Ide {
                 }
                 // Listen / Act as I talk, one icon right of the mic (as in Go).
                 self.listen_button(ui, seg_h);
-                ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new("Enter runs · Shift+Enter new line · Tab completes · Esc stops").size(11.0).color(theme::text())).truncate()).on_hover_text(keys);
             });
         });
         let row_rect = row.response.rect.union(boxed.response.rect);
