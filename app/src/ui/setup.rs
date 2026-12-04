@@ -921,7 +921,7 @@ impl Setup {
         // a fold away.
         let gap = 12.0;
         let card_w = ((ui.available_width() - gap * 2.0) / 3.0).floor();
-        card_rows(ui, &[ThemePref::Light, ThemePref::Dark, ThemePref::System], 3, gap, |ui, p| {
+        card_rows(ui, &[ThemePref::Light, ThemePref::Dark, ThemePref::System], 3, gap, |_, _| 0.0, |ui, p, _| {
             if theme_card(ui, card_w, p, *env.theme == p, ctx) {
                 *env.theme = p;
                 follow_theme(p, ctx);
@@ -931,7 +931,7 @@ impl Setup {
             let n = if ui.available_width() >= 520.0 { 3.0 } else { 2.0 };
             let card_w = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
             let more: Vec<ThemePref> = ThemePref::ALL.into_iter().filter(|p| !matches!(p, ThemePref::Light | ThemePref::Dark | ThemePref::System)).collect();
-            card_rows(ui, &more, n as usize, gap, |ui, p| {
+            card_rows(ui, &more, n as usize, gap, |_, _| 0.0, |ui, p, _| {
                 if theme_card(ui, card_w, p, *env.theme == p, ctx) {
                     *env.theme = p;
                     follow_theme(p, ctx);
@@ -944,16 +944,17 @@ impl Setup {
         let n = if w >= 520.0 { 3.0 } else { 1.0 };
         let card_w = ((w - gap * (n - 1.0)) / n).floor();
         section(ui, "Colour vision");
-        card_rows(ui, &theme::Vision::ALL, n as usize, gap, |ui, v| {
-            if vision_card(ui, card_w, v, *env.vision == v) {
+        let marks = 22.0;
+        card_rows(ui, &theme::Vision::ALL, n as usize, gap, |ui, v| pick_card_h(ui, card_w, vision_words(v), marks), |ui, v, tall| {
+            if vision_card(ui, card_w, tall, v, *env.vision == v) {
                 *env.vision = v;
                 theme::set_vision(ctx, v);
             }
         });
         ui.add_space(8.0);
         section(ui, "Layout");
-        card_rows(ui, &LAYOUTS, n as usize, gap, |ui, (k, head, what)| {
-            if pick_card(ui, card_w, layout_of(env.nav) == k, head, what) {
+        card_rows(ui, &LAYOUTS, n as usize, gap, |ui, (_, _, what)| pick_card_h(ui, card_w, what, 0.0), |ui, (k, head, what), tall| {
+            if pick_card_sized(ui, card_w, tall, layout_of(env.nav) == k, head, what).0 {
                 set_layout(env.nav, k);
             }
         });
@@ -2009,53 +2010,43 @@ fn set_layout(nav: &mut crate::ui::ide::sidebar::NavPrefs, k: &str) {
 /// A colour vision to pick: its name, whose eyes it is for, and the three
 /// state marks as Cove draws them, each with its word, so the choice never
 /// rests on colour (the picked one recolours them as soon as it is chosen).
-fn vision_card(ui: &mut egui::Ui, w: f32, v: theme::Vision, picked: bool) -> bool {
-    let what = match v {
+fn vision_words(v: theme::Vision) -> &'static str {
+    match v {
         theme::Vision::Standard => "Green, amber and red.",
         theme::Vision::RedGreen => "For red and green that look alike: blue, yellow and vermillion.",
         theme::Vision::BlueYellow => "For blue and yellow that look alike: teal, purple and red.",
-    };
-    let line = if picked { theme::primary() } else { theme::pane_brd() };
-    let frame = egui::Frame::new()
-        .fill(if picked { theme::primary().gamma_multiply(0.10) } else { theme::surface() })
-        .stroke(Stroke::new(if picked { 1.5 } else { 1.0 }, line))
-        .corner_radius(10)
-        .inner_margin(12);
-    // Stacked inside, whatever row it sits in: in a wrapping row its name and
-    // its words had run side by side, past the card's edge (IMG_9131).
-    let r = frame.show(ui, |ui| ui.vertical(|ui| {
-        ui.set_width(w - 24.0);
-        ui.horizontal(|ui| {
-            if picked {
-                ui.label(RichText::new("✓").strong().color(theme::primary()));
-            }
-            ui.label(RichText::new(v.label()).font(theme::display(14.5)).color(theme::text_strong()));
-        });
-        ui.add(egui::Label::new(RichText::new(what).size(12.5).color(theme::text())).wrap());
-        if picked {
-            ui.horizontal_wrapped(|ui| {
-                theme::state_mark(ui, theme::State::Good, "done");
-                theme::state_mark(ui, theme::State::Attention, "building");
-                theme::state_mark(ui, theme::State::Failed, "failed");
-            });
-        }
-    }));
-    let resp = ui.interact(r.response.rect, ui.id().with(("vision-card", v as u8)), Sense::click());
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked()
+}
+
+fn vision_card(ui: &mut egui::Ui, w: f32, tall: f32, v: theme::Vision, picked: bool) -> bool {
+    let (clicked, rect) = pick_card_sized(ui, w, tall, picked, v.label(), vision_words(v));
+    if picked {
+        // The marks in the colours just picked, each with its word, along the
+        // card's foot.
+        let foot = egui::Rect::from_min_max(egui::pos2(rect.left() + 40.0, rect.bottom() - 30.0), egui::pos2(rect.right() - 8.0, rect.bottom() - 8.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(foot).layout(Layout::left_to_right(Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            theme::state_mark(ui, theme::State::Good, "done");
+            theme::state_mark(ui, theme::State::Attention, "building");
+            theme::state_mark(ui, theme::State::Failed, "failed");
+        });
+    }
+    clicked
 }
 
 /// Cards in rows of `n`, laid out row by row. A wrapping row did not wrap in
 /// setup's dialog on a phone: three full-width cards ran side by side and
 /// pushed the whole dialog past the screen's left edge (IMG_9131, 2026-12-04).
-fn card_rows<T: Copy>(ui: &mut egui::Ui, items: &[T], n: usize, gap: f32, mut card: impl FnMut(&mut egui::Ui, T)) {
+/// Every card in a row is as tall as its tallest (`height`), so a row's
+/// edges line up (2026-12-04: Red-green safe stood taller than Standard, and
+/// the layouts' middle card sat lower than the others).
+fn card_rows<T: Copy>(ui: &mut egui::Ui, items: &[T], n: usize, gap: f32, height: impl Fn(&mut egui::Ui, T) -> f32, mut card: impl FnMut(&mut egui::Ui, T, f32)) {
     for row in items.chunks(n.max(1)) {
+        let tall = row.iter().map(|&it| height(ui, it)).fold(0.0, f32::max);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &it in row {
-                card(ui, it);
+                card(ui, it, tall);
             }
         });
         ui.add_space(gap - ui.spacing().item_spacing.y);
@@ -2063,10 +2054,24 @@ fn card_rows<T: Copy>(ui: &mut egui::Ui, items: &[T], n: usize, gap: f32, mut ca
 }
 
 fn pick_card(ui: &mut egui::Ui, w: f32, picked: bool, head: &str, what: &str) -> bool {
-    // As tall as its words: a fixed height cut a second line off.
+    let tall = pick_card_h(ui, w, what, 0.0);
+    pick_card_sized(ui, w, tall, picked, head, what).0
+}
+
+/// A pick card's height for `what` at width `w`, plus `extra` below the
+/// words. As tall as its words: a fixed height cut a second line off.
+fn pick_card_h(ui: &mut egui::Ui, w: f32, what: &str, extra: f32) -> f32 {
     let job = egui::text::LayoutJob::simple(what.to_owned(), egui::FontId::proportional(12.5), theme::text(), w - 52.0);
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let tall = (34.0 + g.size().y + 14.0).max(if crate::ui::kit::device::coarse() { 78.0 } else { 62.0 });
+    (34.0 + g.size().y + 14.0 + extra).max(if crate::ui::kit::device::coarse() { 78.0 } else { 62.0 })
+}
+
+/// A card to pick, drawn at `w` × `tall`: a ring (filled when picked), its
+/// name, its words below. Drawn, not laid out, so a row it sits in cannot
+/// reflow it. Its rect comes back for anything drawn on top.
+fn pick_card_sized(ui: &mut egui::Ui, w: f32, tall: f32, picked: bool, head: &str, what: &str) -> (bool, egui::Rect) {
+    let job = egui::text::LayoutJob::simple(what.to_owned(), egui::FontId::proportional(12.5), theme::text(), w - 52.0);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, tall), Sense::click());
     let p = ui.painter();
     let line = if picked { theme::primary() } else if resp.hovered() { theme::hush() } else { theme::pane_brd() };
@@ -2082,7 +2087,7 @@ fn pick_card(ui: &mut egui::Ui, w: f32, picked: bool, head: &str, what: &str) ->
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked()
+    (resp.clicked(), rect)
 }
 
 /// A provider's row: its name and what it does, where it stands, and
