@@ -97,6 +97,27 @@ the CernVM-FS repository `stack.ndexr.io` at `/opt/ndexr/stack` and every
 starter has what it needs, nothing compiled on your machine. What still assumes
 ndexr's own servers is listed under [Limitations](#6-limitations).
 
+### Leaving Cove
+
+A project needs neither Cove nor ndexr to run. It is a folder, and its
+`.cove/` holds the scripts Cove's buttons call:
+
+```bash
+cd my-project
+.cove/build.sh        # check or compile it
+.cove/up.sh           # start it on 127.0.0.1:$APP_PORT (from .cove/app.env), wait for APP_HEALTH
+.cove/down.sh         # stop it
+```
+
+The software comes from whichever Lmod stack is mounted: the ndexr stack,
+[EESSI](https://www.eessi.io) or Compute Canada's (`.cove/stack.sh`; set
+`COVE_STACK=eessi` to choose). Without a stack the app does not start on
+whatever the machine happens to have. It says which stack is missing and stops.
+
+Checked 2026-12-04: a copy of a Node project, started from a shell with an
+empty environment and no Cove running, answered `/health` with 200 and served
+its page, and `down.sh` freed the port.
+
 ## What is in this repository
 
 | path | what it is |

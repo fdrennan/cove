@@ -36,7 +36,8 @@ The three it says to watch: **Replit** (application ownership), **Antigravity**
 (agent orchestration), **Ona** (persistent computing infrastructure).
 
 Posit is the one already in Cove's plan: beat what it offers, depend on it for
-nothing (`customers-and-plan.md`). The Regeneron path competes with Posit
+nothing (`customers-and-plan.md`). The criticism of Posit, graded and turned on Cove itself, with
+what to build from it: `posit-brief.md` (2026-12-03). The Regeneron path competes with Posit
 Workbench and Connect head-on.
 
 ## The eight differentiators it recommends, measured (2026-12-01)
