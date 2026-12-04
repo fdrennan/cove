@@ -507,6 +507,8 @@ struct Removing {
     /// The app's Down answered (or there was none to stop).
     stopped: Slot<bool>,
     release: Slot<Result<String, String>>,
+    /// The copy asked for before it goes (.zip or .tar.gz), if one was.
+    exported: Option<&'static str>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -10473,11 +10475,30 @@ impl Ide {
         self.removing.is_none()
     }
 
+    /// The whole of project `host` - every file, its .git history included -
+    /// to this computer as one .zip or .tar.gz (operator, 2026-12-04: "users
+    /// should always be able to export their entire project from cove for
+    /// any domain easily, near delete, archive"). The Files pane's folder
+    /// download, aimed at the project's own folder.
+    pub fn export_project(&mut self, host: &str, format: &'static str, ctx: &egui::Context) {
+        let path = self.domains.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v.iter().find(|d| d.host == host).map(|d| d.path.clone()));
+        match path {
+            Some(p) => {
+                Ide::fail(&self.errors, format!("exporting {host} as .{format} - every file and its history"));
+                self.download(p, format, ctx);
+            }
+            None => {
+                self.refresh_domains(ctx);
+                Ide::fail(&self.errors, format!("export {host}: the project list is still loading - try Export again in a moment"));
+            }
+        }
+    }
+
     pub fn ask_remove(&mut self, host: &str, delete: bool) {
         if self.removing.as_ref().is_some_and(|r| !matches!(r.stage, RemoveStage::Confirm | RemoveStage::Done(_))) {
             return;
         }
-        self.removing = Some(Removing { host: host.to_owned(), delete, typed: String::new(), stage: RemoveStage::Confirm, stopped: Default::default(), release: Default::default() });
+        self.removing = Some(Removing { host: host.to_owned(), delete, typed: String::new(), stage: RemoveStage::Confirm, stopped: Default::default(), release: Default::default(), exported: None });
     }
 
     /// Archive or Delete, from confirmation to done, in one dialog: stop the
@@ -10523,6 +10544,7 @@ impl Ide {
         ctx.request_repaint_after(std::time::Duration::from_millis(400));
         let w = (ctx.content_rect().width() - 32.0).clamp(280.0, 520.0);
         let (mut go, mut close) = (false, false);
+        let mut export: Option<&'static str> = None;
         let verb = if r.delete { "Delete" } else { "Archive" };
         egui::Modal::new(egui::Id::new("remove-project")).show(ctx, |ui| {
             ui.set_width(w);
@@ -10536,6 +10558,20 @@ impl Ide {
                         "Its app stops, its whole history is proven in S3, and its folder is removed. The name stays yours; Restore brings it back."
                     };
                     ui.add(egui::Label::new(RichText::new(what).size(14.0).color(theme::text())).wrap());
+                    ui.add_space(10.0);
+                    // A copy of one's own first: every file and its history,
+                    // to this computer, before the folder goes.
+                    ui.label(RichText::new("Keep a copy first").size(14.0).strong().color(theme::text_strong()));
+                    ui.horizontal_wrapped(|ui| {
+                        for f in ["zip", "tar.gz"] {
+                            if ui.button(format!("Export as .{f}")).on_hover_text("every file and its .git history, to this computer").clicked() {
+                                export = Some(f);
+                            }
+                        }
+                    });
+                    if let Some(f) = r.exported {
+                        ui.add(egui::Label::new(RichText::new(format!("Exporting {}.{f}. Let the download finish before you {}.", r.host, verb.to_lowercase())).size(13.0).color(theme::text_strong())).wrap());
+                    }
                     ui.add_space(8.0);
                     let ready = if r.delete {
                         ui.label(RichText::new(format!("Type {} to delete it", r.host)).size(13.0).color(theme::text()));
@@ -10575,6 +10611,11 @@ impl Ide {
                 }
             }
         });
+        if let Some(f) = export {
+            r.exported = Some(f);
+            let host = r.host.clone();
+            self.export_project(&host, f, ctx);
+        }
         if go {
             // Stop its app first when it has its own port: Archive removes the
             // folder it runs from.

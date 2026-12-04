@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T17:29Z · Export any project, whole, as .zip or .tar.gz: every file and its history, from ☰ › Project › Export or a site's menu in Sites. Archive and Delete offer the same export first, before the folder goes
 - 2026-12-04T17:18Z · Files can wrap long lines: Wrap: on / off in the file's bar, or Alt+Z. Each line number stays beside the start of its line, and the choice is remembered for every file
 - 2026-12-04T16:08Z · Setup's AI providers list Amazon Bedrock as a provider you can connect: sign in to your AWS there, then pick a "your Bedrock" model in the agent's menu. The old question that said Cove did not use Bedrock is gone
 - 2026-12-04T16:35Z · Everyone's Cove credit to start is $10, down from $20. Any model can spend it; Haiku makes it last longest.

@@ -33,6 +33,8 @@ pub enum Act {
     Publish(String),
     /// Archive (false) or Delete (true), through the IDE's confirm dialog.
     Remove(String, bool),
+    /// The whole project to this computer, as .zip or .tar.gz.
+    Export(String, &'static str),
 }
 
 /// The levels, as the Share window words them.
@@ -324,6 +326,14 @@ impl Manage {
                     ui.close();
                 }
                 theme::menu_sep(ui);
+                ui.menu_button("Export", |ui| {
+                    for f in ["zip", "tar.gz"] {
+                        if ui.button(format!("as .{f}")).on_hover_text("every file and its .git history, to this computer").clicked() {
+                            act = Some(Act::Export(host.clone(), f));
+                            ui.close();
+                        }
+                    }
+                });
                 if ui.button("Archive…").on_hover_text("save its history and remove its folder; Restore brings it back").clicked() {
                     act = Some(Act::Remove(host.clone(), false));
                     ui.close();

@@ -1506,8 +1506,18 @@ impl App {
                             self.ide.close_current();
                             ui.close();
                         }
-                        // Archive and Delete last, apart, in the colour of what destroys.
+                        // Export beside Archive and Delete: the whole project,
+                        // any time, and before either.
                         crate::ui::kit::theme::menu_sep(ui);
+                        ui.menu_button(format!("Export {short}"), |ui| {
+                            for f in ["zip", "tar.gz"] {
+                                if ui.button(format!("as .{f}")).on_hover_text("every file and its .git history, to this computer").clicked() {
+                                    self.ide.export_project(&host, f, ctx);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        // Archive and Delete last, apart, in the colour of what destroys.
                         if ui.add(egui::Button::new(RichText::new(format!("Archive {short}…")).color(theme::State::Failed.color()))).clicked() {
                             self.ide.ask_remove(&host, false);
                             ui.close();
@@ -5016,6 +5026,7 @@ impl App {
                 Act::Share(h) => self.access.open_for(&h, &backend, ctx),
                 Act::Publish(h) => self.ide.publish_domain(h, ctx),
                 Act::Remove(h, delete) => self.ide.ask_remove(&h, delete),
+                Act::Export(h, f) => self.ide.export_project(&h, f, ctx),
             }
         }
         if let Some(d) = open_ide {
