@@ -368,6 +368,20 @@ pub enum Query {
     AppStatus { host: String },
     /// That project's Build / Up / Down job as far as it got.
     AppJob { host: String },
+    /// Publishing to Posit Connect Cloud, Posit's hosting outside ndexr
+    /// (host/posit.rs): what the project is to Posit, the files a publish
+    /// sends, the account kept, and where it was published before.
+    PositStatus { host: String },
+    /// Keep the person's Connect Cloud account and client credentials
+    /// (login.posit.cloud/identity/credentials), 0600 in their home.
+    PositAccount { account: String, client_id: String, client_secret: String },
+    /// Forget them.
+    PositForget,
+    /// Publish the project to Connect Cloud: these files, under this title,
+    /// with Posit's own rsconnect (R) or rsconnect-python, as a job.
+    PositPublish { host: String, title: String, files: Vec<String> },
+    /// That publish as far as it got.
+    PositJob { host: String },
     /// What `cove multiuser`'s supervisor (server/supervisor.rs) holds for the
     /// project: wanted up or down, its state and its last failed start. None
     /// when it is not supervised; an error anywhere else.
