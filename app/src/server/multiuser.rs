@@ -130,6 +130,12 @@ pub struct Conf {
     /// Sign-in through an OpenID Connect provider beside PAM (`oidc-*`,
     /// auth/oidc.rs); None when not configured.
     pub oidc: Option<crate::server::auth::oidc::Config>,
+    /// How many people use Cove at once (seats.rs); the rest wait in line.
+    /// 0 = no limit.
+    pub seats: usize,
+    /// Where the `ndx_seat` cookie is valid (`.ndexr.io`), so the console
+    /// sites route a seated person to their own replica; unset = no cookie.
+    pub seat_cookie_domain: Option<String>,
 }
 
 impl Default for Conf {
@@ -151,6 +157,8 @@ impl Default for Conf {
             person: crate::host::limits::Limits::NONE,
             supervise: true,
             oidc: None,
+            seats: 0,
+            seat_cookie_domain: None,
         }
     }
 }
@@ -196,6 +204,13 @@ pub fn parse_conf(text: &str) -> Result<Conf, String> {
             "max-sessions-per-user" => c.max_per_user = num(v)?.max(1) as usize,
             "max-sessions" => c.max_total = num(v)?.max(1) as usize,
             "audit-log" => c.audit_log = PathBuf::from(v),
+            "seats" => c.seats = num(v)? as usize,
+            "seat-cookie-domain" => {
+                if !v.starts_with('.') || v.len() < 3 || !v[1..].chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.') {
+                    return Err(at("seat-cookie-domain is a parent domain such as .example.org"));
+                }
+                c.seat_cookie_domain = Some(v.to_owned());
+            }
             "person-memory" => c.person.memory = crate::host::limits::parse_size(v).ok_or_else(|| at("person-memory is a size: 6G, 512M"))?,
             "person-cpus" => c.person.cpus = num(v)? as u32,
             "person-tasks" => c.person.tasks = num(v)? as u32,
@@ -2448,10 +2463,20 @@ fn admin_page(ctx: &Ctx, me: &str, note: &str) -> Resp {
         page(
             "admin",
             format!(
-                "<main><p class=mute><a href=/>← back</a> · admin · {me}</p><h2>Sessions</h2>{note}<div class=card><table><tr><th>Person</th><th>Session</th><th>Environment</th><th class=hide-sm>Port</th><th class=hide-sm>Time</th><th></th></tr>{t}</table><p>{stop_user}</p><p class=mute>{n} sessions, {p} people. Stop ends a session's R, Python and shell; the person can start another.</p></div><h2>Act as a person</h2><div class=card><table>{act}</table><p class=mute>Opens a new Cove session of theirs, as their account and on their own domain: what they see, and anything you do is done as them. An orange tag sits on the page while you act; <a href=/admin/as/stop>stop</a> ends it. Both are in the audit log.</p></div><h2>Policy</h2><div class=card><table><tr><td>Sign-in</td><td>{auth}</td></tr><tr><td>May sign in</td><td>{allow}</td></tr><tr><td>Administer</td><td>{admins}</td></tr><tr><td>Run as</td><td>{run_as}</td></tr><tr><td>Sessions</td><td>{per} per person, {total} in all</td></tr><tr><td>Idle sessions end after</td><td>{idle} min</td></tr><tr><td>Session ports</td><td>{lo}-{hi}</td></tr><tr><td>Audit log</td><td><code>{log_path}</code></td></tr></table><p class=mute>Edit the server's multiuser.conf and restart it to change these.</p></div><h2>Audit log</h2><div class=card><pre>{log}</pre></div></main>",
+                "<main><p class=mute><a href=/>← back</a> · admin · {me}</p><h2>Sessions</h2>{note}<div class=card><table><tr><th>Person</th><th>Session</th><th>Environment</th><th class=hide-sm>Port</th><th class=hide-sm>Time</th><th></th></tr>{t}</table><p>{stop_user}</p><p class=mute>{n} sessions, {p} people. Stop ends a session's R, Python and shell; the person can start another.</p></div><h2>Act as a person</h2><div class=card><table>{act}</table><p class=mute>Opens a new Cove session of theirs, as their account and on their own domain: what they see, and anything you do is done as them. An orange tag sits on the page while you act; <a href=/admin/as/stop>stop</a> ends it. Both are in the audit log.</p></div><h2>Policy</h2><div class=card><table><tr><td>Sign-in</td><td>{auth}</td></tr><tr><td>May sign in</td><td>{allow}</td></tr><tr><td>Administer</td><td>{admins}</td></tr><tr><td>Run as</td><td>{run_as}</td></tr><tr><td>Sessions</td><td>{per} per person, {total} in all</td></tr><tr><td>Seats</td><td>{seats}</td></tr><tr><td>Idle sessions end after</td><td>{idle} min</td></tr><tr><td>Session ports</td><td>{lo}-{hi}</td></tr><tr><td>Audit log</td><td><code>{log_path}</code></td></tr></table><p class=mute>Edit the server's multiuser.conf and restart it to change these.</p></div><h2>Audit log</h2><div class=card><pre>{log}</pre></div></main>",
                 me = esc(me),
                 n = all.len(),
                 p = people.len(),
+                seats = if c.seats == 0 {
+                    "no limit".to_owned()
+                } else {
+                    let (held, line) = crate::server::seats::live(c.seats).lock().unwrap().view(std::time::Instant::now());
+                    let sat = held.iter().enumerate().map(|(i, h)| match h {
+                        Some((u, ago)) => format!("{} {} ({}s ago)", i + 1, esc(u), ago),
+                        None => format!("{} free", i + 1),
+                    }).collect::<Vec<_>>().join(" · ");
+                    format!("{} at once, admins take none: {sat}. Waiting: {}", c.seats, if line.is_empty() { "nobody".to_owned() } else { esc(&line.join(", ")) })
+                },
                 allow = if c.allow_groups.is_empty() { format!("any account at or above uid {}", c.min_uid) } else { format!("members of {}", esc(&c.allow_groups.join(", "))) },
                 admins = esc(&admins),
                 run_as = esc(&run_as),
@@ -3280,10 +3305,62 @@ fn handle(ctx: &Ctx, req: Request) {
     let acting = real.as_deref().filter(|r| is_admin(ctx, r)).and_then(|r| cookie_named(&req, ACT_AS).filter(|u| valid_user(u) && u != r));
     let banner = acting.as_deref().zip(real.as_deref()).map(|(a, r)| acting_banner(a, r));
     let who = if path == "/admin" || path.starts_with("/admin/") { real.clone() } else { acting.clone().or_else(|| real.clone()) };
+    // Seats (seats.rs): with `seats` set, a signed-in person who is not an
+    // admin takes one, or waits in line on a page that lets them in. Signing
+    // in and out are never held up.
+    let mut seat_cookie: Option<Header> = None;
+    if let Some(user) = who.as_deref() {
+        let staff = real.as_deref().is_some_and(|r| is_admin(ctx, r) || ndexr_admin_cached(r));
+        let free_path = matches!(path.as_str(), "/login" | "/logout") || path.starts_with("/__cove/oidc/");
+        let got = if ctx.conf.seats > 0 && !staff && !free_path {
+            Some(crate::server::seats::live(ctx.conf.seats).lock().unwrap().admit(user, std::time::Instant::now()))
+        } else {
+            None
+        };
+        let json = |seated: bool, position: usize| {
+            Response::from_data(format!("{{\"seated\":{seated},\"position\":{position}}}").into_bytes())
+                .with_header(header("Content-Type", "application/json"))
+                .with_header(header("Cache-Control", "no-store"))
+        };
+        match got {
+            Some(crate::server::seats::Admit::Wait { position, seats }) => {
+                let resp = if path == "/__seat" {
+                    json(false, position)
+                } else if method == Method::Get && !path.contains("/api/") {
+                    html(200, page("Waiting for a seat", crate::server::seats::waiting_body(position, seats))).with_header(header("Cache-Control", "no-store"))
+                } else {
+                    Response::from_data(format!("Cove is full: number {position} in line for one of {seats} seats").into_bytes())
+                        .with_status_code(503)
+                        .with_header(header("Retry-After", "5"))
+                };
+                let _ = req.respond(resp);
+                return;
+            }
+            Some(crate::server::seats::Admit::Seat(i)) => {
+                if let Some(d) = ctx.conf.seat_cookie_domain.as_deref() {
+                    if cookie_named(&req, crate::server::seats::COOKIE).as_deref() != Some(i.to_string().as_str()) {
+                        seat_cookie = Some(header("Set-Cookie", &format!("{}={i}; Path=/; Domain={d}; SameSite=Lax{}", crate::server::seats::COOKIE, secure(&req))));
+                    }
+                }
+            }
+            None => {}
+        }
+        if path == "/__seat" {
+            let mut resp = json(true, 0);
+            if let Some(h) = seat_cookie.take() {
+                resp = resp.with_header(h);
+            }
+            let _ = req.respond(resp);
+            return;
+        }
+    }
     let resp = match (method, path.as_str(), who) {
         (Method::Get, "/login", _) if pam => login_page_to("", query(&url).get("next").map_or("", String::as_str)),
         (Method::Post, "/login", _) if pam && same_origin(&req) => sign_in(ctx, &mut req),
         (Method::Get, "/logout", _) if pam => {
+            if let Some(u) = real.as_deref().filter(|_| ctx.conf.seats > 0) {
+                crate::server::seats::live(ctx.conf.seats).lock().unwrap().release(u);
+            }
             if let (Some(sid), Some(st)) = (cookie(&req), crate::server::auth::store::live()) {
                 st.delete(&sid);
             }
@@ -3558,6 +3635,10 @@ fn handle(ctx: &Ctx, req: Request) {
             }
             None => html(404, page("not found", "<main><p>Nothing here. <a href=/>Back</a></p></main>".into())),
         },
+    };
+    let resp = match seat_cookie {
+        Some(h) => resp.with_header(h),
+        None => resp,
     };
     let _ = req.respond(resp);
 }
