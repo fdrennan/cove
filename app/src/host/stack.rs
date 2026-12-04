@@ -72,7 +72,7 @@ pub mod jobs {
             if v.running {
                 return Err(format!("{} is still running", v.what));
             }
-            *v = JobView { what: what.clone(), running: true, ..Default::default() };
+            *v = JobView { what: what.clone(), kind: kind.to_owned(), started: crate::host::secrets::now(), running: true, ..Default::default() };
         }
         let dir = std::path::PathBuf::from(crate::host::home()).join(".cache/cove/jobs");
         let log = dir.join(format!("{kind}-{}.log", std::process::id()));
@@ -152,6 +152,7 @@ pub mod jobs {
             }
             v.ok = Some(ok);
             v.running = false;
+            v.ended = crate::host::secrets::now();
         });
         Ok(view(kind))
     }
@@ -171,6 +172,28 @@ pub mod jobs {
             v.lock().unwrap().lines.push("[stopped]".into());
         }
         true
+    }
+
+    /// Every job this process has run, running first, then newest: `open`'s
+    /// with its whole log, the others with their last line (the Background
+    /// jobs window asks every second).
+    pub fn all(open: &str) -> Vec<JobView> {
+        let mut v: Vec<JobView> = slots()
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| {
+                let j = s.lock().unwrap();
+                if j.kind == open {
+                    j.clone()
+                } else {
+                    JobView { lines: j.lines.iter().rev().find(|l| !l.trim().is_empty()).cloned().into_iter().collect(), output: String::new(), ..j.clone() }
+                }
+            })
+            .filter(|j| !j.what.is_empty())
+            .collect();
+        v.sort_by(|a, b| b.running.cmp(&a.running).then(b.started.cmp(&a.started)));
+        v
     }
 
     pub fn view(kind: &str) -> JobView {

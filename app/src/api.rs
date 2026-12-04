@@ -368,6 +368,13 @@ pub enum Query {
     AppStatus { host: String },
     /// That project's Build / Up / Down job as far as it got.
     AppJob { host: String },
+    /// Every background job this session has run (Build, Start, Publish,
+    /// Render, Push, Install…), running first, then newest (the Background
+    /// jobs window). Only `open`'s carries its whole log; the rest their
+    /// last line.
+    Jobs { open: String },
+    /// Stop that job and all it started.
+    JobStop { kind: String },
     /// Publishing to Posit Connect Cloud, Posit's hosting outside ndexr
     /// (host/posit.rs): what the project is to Posit, the files a publish
     /// sends, the account kept, and where it was published before.
@@ -2105,6 +2112,14 @@ pub struct Quota {
 pub struct JobView {
     /// What it is: "setup", "apply", "render <file>".
     pub what: String,
+    /// Its slot (host::stack::jobs): what Query::Jobs opens and stops it by.
+    #[serde(default)]
+    pub kind: String,
+    /// When it started and ended, unix seconds; 0 = not yet.
+    #[serde(default)]
+    pub started: u64,
+    #[serde(default)]
+    pub ended: u64,
     pub running: bool,
     /// None while running; then whether it worked.
     pub ok: Option<bool>,

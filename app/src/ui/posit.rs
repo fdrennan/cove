@@ -41,6 +41,9 @@ pub struct PublishPosit {
     job_at: f64,
     /// The publish this window started ended, and the view was asked again.
     settled: bool,
+    /// Closed on Publish, the job followed in Background jobs: opened again
+    /// only if Posit's tool could not even start.
+    handed_off: bool,
 }
 
 impl PublishPosit {
@@ -71,6 +74,10 @@ impl PublishPosit {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, backend: &Backend) {
+        if self.handed_off && matches!(&*self.job.lock().unwrap(), Some(Err(_))) {
+            self.handed_off = false;
+            self.open = true;
+        }
         if !self.open {
             return;
         }
@@ -256,6 +263,12 @@ impl PublishPosit {
             backend.query(Query::PositPublish { host: self.host.clone(), title: self.title.trim().to_owned(), files }, ctx, move |r: Result<JobView, String>| {
                 *slot.lock().unwrap() = Some(r);
             });
+            // The dialog's work is done: it closes, and the publish is
+            // followed in Background jobs with its whole log (operator,
+            // 2026-12-04: "when we hit publish close out the modal").
+            self.open = false;
+            self.handed_off = true;
+            crate::ui::background::show_job(ctx, &format!("posit {}", self.host));
         }
         // The log as it goes, and the address once it lands.
         match job {
@@ -277,9 +290,9 @@ impl PublishPosit {
                         _ => note(ui, false, "Not published", "Posit's tool stopped; the log below says why."),
                     }
                 }
-                theme::log_scroll(egui::ScrollArea::vertical().id_salt("posit-log").max_height(200.0).stick_to_bottom(true), ui, |ui| {
-                    theme::selectable_lines(ui, &j.lines, egui::FontId::monospace(11.5), theme::text(), true);
-                });
+                if ui.button(if j.running { "Follow it in Background jobs" } else { "Its log, in Background jobs" }).clicked() {
+                    crate::ui::background::show_job(ctx, &format!("posit {}", self.host));
+                }
             }
             _ => {}
         }

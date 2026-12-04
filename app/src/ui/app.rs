@@ -349,6 +349,8 @@ pub struct App {
     /// made on the first frame, its window open or not.
     messenger: Option<crate::ui::messenger::Messenger>,
     messages_open: bool,
+    /// Background jobs (ui/background.rs): every job the session runs.
+    background: crate::ui::background::Background,
     /// Project › Access (access.rs): who may open the open project's app.
     access: crate::ui::ide::access::Access,
     /// Connections' management of the person's own projects (manage.rs).
@@ -645,6 +647,7 @@ impl App {
             inbox: Default::default(),
             messenger: None,
             messages_open: false,
+            background: Default::default(),
             access: Default::default(),
             manage: Default::default(),
             request_drops: Default::default(),
@@ -1773,6 +1776,16 @@ impl App {
                 let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click());
                 if r.on_hover_text("chats, people, requests and referrals - click to open").clicked() {
                     self.messages_open = !self.messages_open;
+                }
+                // Background jobs, once anything has run: how many go now.
+                if self.background.any() {
+                    ui.separator();
+                    let n = self.background.running();
+                    let (st, word) = if n > 0 { (theme::State::Active, format!("Jobs · {n} running")) } else { (theme::State::Idle, "Jobs".to_owned()) };
+                    let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click());
+                    if r.on_hover_text("background jobs: Publish, Build, Start, Render, Push - each with its whole log").clicked() {
+                        self.background.open = !self.background.open;
+                    }
                 }
                 ui.separator();
                 if crate::ui::setup::chip(ui, self.setup.status()) {
@@ -5435,6 +5448,9 @@ impl eframe::App for App {
         }
         self.inbox.ui(ctx, &self.backend);
         self.messages_window(ctx);
+        let b = self.backend.clone();
+        self.background.tick(ctx, &b);
+        self.background.show(ctx, &b);
         if let Some(h) = self.ide.want_access.take() {
             self.access.open_for(&h, &self.backend, ctx);
         }

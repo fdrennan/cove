@@ -4,6 +4,7 @@
 
 pub(crate) mod kit;
 pub(crate) mod app;
+pub(crate) mod background;
 pub(crate) mod connect;
 pub(crate) mod claude_link;
 pub(crate) mod credentials;

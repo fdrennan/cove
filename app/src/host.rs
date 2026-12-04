@@ -120,6 +120,8 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::PositForget => serde_json::to_value(secrets::forget_posit()?),
         Query::PositPublish { host, title, files } => serde_json::to_value(crate::host::posit::publish(host, Path::new(&app_dir(host)?), title, files)?),
         Query::PositJob { host } => serde_json::to_value(crate::host::posit::job(host)),
+        Query::Jobs { open } => serde_json::to_value(stack::jobs::all(open)),
+        Query::JobStop { kind } => serde_json::to_value(stack::jobs::stop(kind)),
         Query::Versions { host } => serde_json::to_value(versions_at(Path::new(&app_dir(host)?))?),
         Query::VersionRestore { host, sha } => serde_json::to_value(version_restore_at(Path::new(&app_dir(host)?), sha, &session_owner())?),
         // Versions side by side need names of their own: a server routing
