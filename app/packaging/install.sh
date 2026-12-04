@@ -34,6 +34,8 @@
 #                                (defaults to $https_proxy); --cert FILE
 #                                --key FILE  your certificate for the name and
 #                                *.name, PEM (no Let's Encrypt for internal names)
+#   --install-cvmfs              install the CernVM-FS client from CERN's packages
+#                                (apt-get or dnf) without asking; asked otherwise
 #                              A stack update is a Cove update. People connect
 #                              to it from the desktop app (Connect to a server)
 #                              or a browser (operator, 2026-11-24: "no install
@@ -59,6 +61,7 @@ flag_single=""
 flag_name=""
 flag_proxy="${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}"
 flag_cert=""
+flag_client="${COVE_INSTALL_CVMFS:-}"
 flag_key=""
 prev=""
 for a in "$@"; do
@@ -66,7 +69,7 @@ for a in "$@"; do
   [ "$prev" = --proxy ] && flag_proxy="$a"
   [ "$prev" = --cert ] && flag_cert="$a"
   [ "$prev" = --key ] && flag_key="$a"
-  case "$a" in --stack|--yes|-y) flag_stack=yes ;; --no-stack) flag_stack=no ;; --front) flag_front=yes ;; --server) flag_server=yes ;; --single) flag_single=yes ;; esac
+  case "$a" in --install-cvmfs) flag_client=yes ;; --stack|--yes|-y) flag_stack=yes ;; --no-stack) flag_stack=no ;; --front) flag_front=yes ;; --server) flag_server=yes ;; --single) flag_single=yes ;; esac
   prev="$a"
 done
 
@@ -85,6 +88,37 @@ checked() { # checked <url> <dest>: download it and its .sha256, and compare
   fetch "$1.sha256" "$2.sha256"
   [ "$(sha "$2")" = "$(cut -d' ' -f1 "$2.sha256")" ] || fail "checksum mismatch for $1 - nothing was installed"
 }
+
+# The ndexr stack at /opt/ndexr/stack, by the ndexr CLI (fetched into $tmp,
+# checksum-checked): the CernVM-FS client from CERN's packages when it is
+# missing, then the mount. Installing a package is said first, and asked
+# (operator, 2026-12-04: "we can allow ourselves to install for a linux
+# package manager if we are forcing soemone else to do it (worse) but the
+# user should clearly be aware"); --install-cvmfs answers without a terminal.
+# Before this the person had to find CERN's steps themselves.
+mount_stack() {
+  checked "https://repo.ndexr.io/ndexr/$(uname -m)/latest/ndexr" "$tmp/ndexr"
+  chmod +x "$tmp/ndexr"
+  set --
+  if ! command -v cvmfs2 >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then pm=apt-get; elif command -v dnf >/dev/null 2>&1; then pm=dnf; elif command -v yum >/dev/null 2>&1; then pm=yum; else pm=""; fi
+    [ -n "$pm" ] || { printf '    the CernVM-FS client is not installed and there is no apt-get or dnf here:\n    install it (https://cvmfs.readthedocs.io), then run this again\n' >&2; return 1; }
+    printf '\n  %sThe CernVM-FS client is not installed.%s It mounts the software stack. This installs it\n' "$b" "$n" >&2
+    printf '  from CERN'"'"'s own packages with %s (adds CERN'"'"'s package repository, then the cvmfs package).\n' "$pm" >&2
+    want="$flag_client"
+    if [ -z "$want" ] && ( : > /dev/tty ) 2>/dev/null; then
+      printf '  Install it now? It needs sudo.  [Y/n] ' > /dev/tty
+      read -r want < /dev/tty || want=n
+      [ -n "$want" ] || want=y
+    fi
+    case "$want" in
+      y|Y|yes|YES|Yes) set -- --install-client ;;
+      *) printf '    not installed - run this again with --install-cvmfs, or install the client yourself\n' >&2; return 1 ;;
+    esac
+  fi
+  as_root env NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" HTTPS_PROXY="$flag_proxy" http_proxy="$flag_proxy" "$tmp/ndexr" install cvmfs --yes "$@"
+}
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-*)                  platform=darwin ;;
@@ -106,12 +140,9 @@ trap 'rm -rf "$tmp"' EXIT
 if [ "$flag_server" = yes ]; then
   [ "$platform" = darwin ] && fail "--server is for a Linux server; on a Mac install the app and connect to the server"
   user="${SUDO_USER:-$(id -un)}"
-  as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
   if [ ! -r /opt/ndexr/stack/use.sh ]; then
     step "mounting the ndexr stack at /opt/ndexr/stack (CernVM-FS, root once)"
-    checked "https://repo.ndexr.io/ndexr/$(uname -m)/latest/ndexr" "$tmp/ndexr"
-    chmod +x "$tmp/ndexr"
-    as_root env NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" HTTPS_PROXY="$flag_proxy" "$tmp/ndexr" install cvmfs --yes || fail "the stack was not mounted (above)"
+    mount_stack || fail "the stack was not mounted (above)"
   fi
   [ -r /opt/ndexr/stack/use.sh ] || fail "/opt/ndexr/stack has no use.sh after the mount"
   # The newest Cove sets the server up: the stack's, or the feed's while the
@@ -231,13 +262,9 @@ if [ "$platform" != darwin ]; then
     case "$answer" in
       y|Y|yes|YES|Yes)
         step "mounting the ndexr stack at $stack (sudo)"
-        checked "https://repo.ndexr.io/ndexr/install/cvmfs.sh" "$tmp/cvmfs.sh"
-        # The CernVM-FS client is a prerequisite, like the kernel: neither this
-        # installer nor the configurator installs it (operator, 2026-12-04:
-        # "ndexr shouldnt be calling apt or any other package manager"). The
-        # configurator stops and says so when cvmfs2 is missing.
-        # ndexr.io/agents.md lists it under "What this computer needs".
-        sudo env NDEXR_CVMFS_REPO=stack.ndexr.io NDEXR_CVMFS_HOST=cvmfs.ndexr.io NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" bash "$tmp/cvmfs.sh" > "$tmp/stack.log" 2>&1 || true
+        # The same as a server's: the client from CERN's packages if it is
+        # missing (asked), then the mount, by the ndexr CLI.
+        mount_stack > "$tmp/stack.log" || true
         if [ -r "$stack/use.sh" ]; then
           stack_said="mounted at $stack"
         else

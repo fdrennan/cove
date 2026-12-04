@@ -707,12 +707,14 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
     let org = Command::new("systemctl").args(["is-enabled", "cove-multiuser"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     let caddyfile = if org { CADDYFILE.replace("127.0.0.1:8788", "127.0.0.1:8787") } else { CADDYFILE.to_owned() };
     let caddyfile = if own.is_some() { own_cert_caddyfile(&caddyfile) } else { caddyfile };
-    // The certificate's files go to /etc/cove/tls, root's alone; the unit hands
-    // them to Caddy (a DynamicUser that cannot read root's files) as systemd
-    // credentials.
+    // The certificate's files go to /etc/cove/tls, root's alone. Caddy runs as
+    // a DynamicUser that cannot read them, so a root step before each start
+    // copies them into its runtime directory, owned by it. Not systemd's
+    // LoadCredential: in a container (a fresh Ubuntu 24.04 under podman,
+    // 2026-12-04) its directory never appeared and Caddy found no certificate.
     let (unit, copy) = match &own {
         Some((c, k)) => (
-            CADDY_UNIT.replace("[Service]\n", "[Service]\nLoadCredential=cert.pem:/etc/cove/tls/cert.pem\nLoadCredential=key.pem:/etc/cove/tls/key.pem\n"),
+            CADDY_UNIT.replace("[Service]\n", "[Service]\nRuntimeDirectory=cove-caddy\nExecStartPre=+/bin/sh -c 'u=$(stat -c %u /run/cove-caddy); install -m 600 -o $u /etc/cove/tls/cert.pem /etc/cove/tls/key.pem /run/cove-caddy/'\n"),
             format!("install -d -m 700 /etc/cove/tls\ninstall -m 600 '{c}' /etc/cove/tls/cert.pem\ninstall -m 600 '{k}' /etc/cove/tls/key.pem\n"),
         ),
         None => (CADDY_UNIT.to_owned(), String::new()),
@@ -794,7 +796,7 @@ fn own_cert_caddyfile(shipped: &str) -> String {
             continue;
         }
         if t == "tls {" {
-            out.push_str("\ttls {$CREDENTIALS_DIRECTORY}/cert.pem {$CREDENTIALS_DIRECTORY}/key.pem\n");
+            out.push_str("\ttls /run/cove-caddy/cert.pem /run/cove-caddy/key.pem\n");
             skip = 1;
             i += 1;
             continue;
@@ -1443,7 +1445,7 @@ mod front_tests {
     fn own_certificate_replaces_on_demand() {
         let f = own_cert_caddyfile(CADDYFILE);
         assert!(!f.contains("on_demand"), "{f}");
-        assert!(f.contains("tls {$CREDENTIALS_DIRECTORY}/cert.pem {$CREDENTIALS_DIRECTORY}/key.pem"), "{f}");
+        assert!(f.contains("tls /run/cove-caddy/cert.pem /run/cove-caddy/key.pem"), "{f}");
         assert!(f.contains("reverse_proxy 127.0.0.1:8788") && f.contains("redir https://{host}{uri}"), "{f}");
         // Caddy itself accepts it: own_certificate_caddy_adapts (ignored test, needs the stack).
     }
@@ -1458,13 +1460,12 @@ mod front_tests {
         let out = std::process::Command::new("bash")
             .arg("-c")
             .arg("set +u; . /opt/ndexr/stack/use.sh >/dev/null 2>&1 && ml Caddy >/dev/null 2>&1 && caddy adapt --config Caddyfile --adapter caddyfile")
-            .env("CREDENTIALS_DIRECTORY", "/run/credentials/cove-caddy.service")
             .current_dir(&dir)
             .output()
             .unwrap();
         let json = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(json.contains("/run/credentials/cove-caddy.service/cert.pem") && !json.contains("on_demand"), "{json}");
+        assert!(json.contains("/run/cove-caddy/cert.pem") && !json.contains("on_demand"), "{json}");
     }
 
     #[test]

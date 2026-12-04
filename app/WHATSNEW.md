@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T20:55Z · Running Cove on your own server inside a company network: the installer takes your own certificate (--cert, --key) for names Let's Encrypt cannot issue for, and your proxy (--proxy) for the stack, Cove and every person's session. It installs the CernVM-FS client from CERN's packages after asking, waits until HTTPS answers, and ends with the address to open and what to do next. The whole install is at ndexr.io/server-guide.md.
 - 2026-12-04T20:04Z · A new Rust app goes live again: Bringing it live refused it as "not a Rust app" because its build-web.sh is in .cove/rust/, where Cove lays it. The deploy reads it there or at the project's root.
 - 2026-12-04T20:10Z · cove.ndexr.io seats five people at a time. When all five are in use, Cove shows your place in line and opens by itself when a seat frees, 3 minutes after someone closes Cove.
 - 2026-12-04T19:20Z · Credentials and connections (Claude, OpenAI, Posit Connect Cloud, AWS, Bedrock) are out of Help: the key in the top bar opens them, and so do the Cove menu and Project. The window is redrawn: numbered steps, a card per key with kept or not kept in words, fields lined up at one width, and it keeps its size while it loads.
