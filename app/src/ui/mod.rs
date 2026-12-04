@@ -8,6 +8,7 @@ pub(crate) mod connect;
 pub(crate) mod claude_link;
 pub(crate) mod credentials;
 pub(crate) mod openai;
+pub(crate) mod posit;
 pub(crate) mod sites;
 pub(crate) mod ide;
 pub(crate) mod editor;

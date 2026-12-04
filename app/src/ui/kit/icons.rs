@@ -451,6 +451,7 @@ pub mod ctl {
     pub const LIVE: Ctl = Ctl::new(Glyph::Live, "Live reload", "on: the site reloads when its files change; off: only when you ask");
     pub const RELOAD_SITE: Ctl = Ctl::new(Glyph::Refresh, "Reload", "reload the site");
     pub const OPEN_OUT: Ctl = Ctl::new(Glyph::Open, "Open", "open in a new browser tab");
+    pub const PUBLISH: Ctl = Ctl::new(Glyph::Upload, "Publish", "publish to Posit Connect Cloud, Posit's hosting outside ndexr");
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");

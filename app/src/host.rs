@@ -19,6 +19,7 @@ pub(crate) mod messages;
 pub(crate) mod messenger;
 pub(crate) mod patches;
 pub(crate) mod pkgflow;
+pub(crate) mod posit;
 pub(crate) mod recap;
 #[cfg(unix)]
 pub(crate) mod record;
@@ -112,6 +113,13 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::AppAction { host, verb } => serde_json::to_value(crate::host::apps::action(host, Path::new(&app_dir(host)?), verb)?),
         Query::AppType { host, language } => serde_json::to_value(app_type(Path::new(&app_dir(host)?), language)?),
         Query::AppJob { host } => serde_json::to_value(crate::host::apps::job(host)),
+        // Publishing to Posit Connect Cloud (posit.rs): Posit's own tools, run
+        // here as the person, with their own Connect Cloud credentials.
+        Query::PositStatus { host } => serde_json::to_value(crate::host::posit::status(Path::new(&app_dir(host)?))),
+        Query::PositAccount { account, client_id, client_secret } => serde_json::to_value(secrets::keep_posit(account, client_id, client_secret)?),
+        Query::PositForget => serde_json::to_value(secrets::forget_posit()?),
+        Query::PositPublish { host, title, files } => serde_json::to_value(crate::host::posit::publish(host, Path::new(&app_dir(host)?), title, files)?),
+        Query::PositJob { host } => serde_json::to_value(crate::host::posit::job(host)),
         Query::Versions { host } => serde_json::to_value(versions_at(Path::new(&app_dir(host)?))?),
         Query::VersionRestore { host, sha } => serde_json::to_value(version_restore_at(Path::new(&app_dir(host)?), sha, &session_owner())?),
         // Versions side by side need names of their own: a server routing

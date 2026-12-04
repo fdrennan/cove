@@ -37,8 +37,10 @@ pub struct Credentials {
     ic: [String; 4],
     okta: [String; 4],
     profile: String,
-    /// A key being pasted, per kind (KINDS order).
-    paste: [String; 2],
+    /// A key being pasted, per kind (KINDS order); Posit's is its secret.
+    paste: [String; 3],
+    /// Posit Connect Cloud's account name and client ID, beside its secret.
+    posit: [String; 2],
     polled: f64,
 }
 
@@ -292,7 +294,11 @@ impl Credentials {
             ui.label(RichText::new("Sign in to AWS first.").size(12.5).color(theme::text()));
         }
         for (i, row) in v.secrets.iter().enumerate() {
-            let (name, hint) = if row.kind == "claude" { ("Claude", "sk-ant-oat… or sk-ant-api…") } else { ("OpenAI", "sk-…") };
+            let (name, hint) = match row.kind.as_str() {
+                "claude" => ("Claude", "sk-ant-oat… or sk-ant-api…"),
+                "posit" => ("Posit Connect Cloud", "client secret"),
+                _ => ("OpenAI", "sk-…"),
+            };
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(name).font(theme::display(13.0)).color(theme::text_strong()));
@@ -303,11 +309,26 @@ impl Credentials {
                 }
             });
             ui.add_enabled_ui(v.signed_in && busy.is_none(), |ui| {
+                // Posit is three values (login.posit.cloud/identity/credentials,
+                // and the account connect.posit.cloud/whoami names).
+                let posit = row.kind == "posit";
+                if posit {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.posit[0]).hint_text("account name").desired_width(140.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.posit[1]).hint_text("client ID").desired_width(200.0));
+                    });
+                }
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.paste[i]).password(true).hint_text(hint).desired_width(300.0));
-                    let ok = !self.paste[i].trim().is_empty();
+                    let ok = !self.paste[i].trim().is_empty() && (!posit || self.posit.iter().all(|f| !f.trim().is_empty()));
                     if ui.add_enabled(ok, egui::Button::new(if busy == Some("store") { "Checking…" } else if row.stored { "Replace" } else { "Check and keep" })).clicked() {
-                        act = Some((Query::SecretPut { kind: row.kind.clone(), value: std::mem::take(&mut self.paste[i]) }, "store", None));
+                        let value = if posit {
+                            let [a, b] = std::mem::take(&mut self.posit);
+                            serde_json::json!({ "account": a, "client_id": b, "client_secret": std::mem::take(&mut self.paste[i]) }).to_string()
+                        } else {
+                            std::mem::take(&mut self.paste[i])
+                        };
+                        act = Some((Query::SecretPut { kind: row.kind.clone(), value }, "store", None));
                     }
                     if row.stored && ui.button(RichText::new("Remove").color(theme::alt())).clicked() {
                         act = Some((Query::SecretRemove { kind: row.kind.clone() }, "remove", None));

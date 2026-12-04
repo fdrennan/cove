@@ -1927,6 +1927,8 @@ pub struct Ide {
     app_job: Arc<Mutex<Option<Result<JobView, String>>>>,
     app_job_at: f64,
     app_log: bool,
+    /// Publish to Posit Connect Cloud (ui/posit.rs), opened from the App pane.
+    posit: crate::ui::posit::PublishPosit,
     /// The open project's saved versions (Query::Versions), the window's
     /// state, the version waiting on "restore?", and the last restore's word.
     versions: Arc<Mutex<Option<Result<Vec<crate::api::Version>, String>>>>,
@@ -2445,6 +2447,7 @@ impl Ide {
             app_job: Default::default(),
             app_job_at: f64::NEG_INFINITY,
             app_log: false,
+            posit: Default::default(),
             versions: Default::default(),
             versions_open: false,
             carry_got: Default::default(),
@@ -8517,6 +8520,7 @@ impl Ide {
         }
         let route = self.app_route.lock().unwrap().clone();
         self.versions_window(ctx);
+        self.posit.show(ctx, &self.backend);
         if self.app_log {
             if let Some(Ok(j)) = &job {
                 let mut open = true;
@@ -10397,7 +10401,7 @@ impl Ide {
         let port = status.as_ref().is_some_and(|s| s.kind == "port");
         let host = self.domain.as_ref().map(|d| d.host.clone());
         let site = self.domain.clone().map(|d| self.site_url(&d));
-        let (mut reload, mut copy, mut build, mut logs) = (false, false, false, false);
+        let (mut reload, mut copy, mut build, mut logs, mut publish) = (false, false, false, false, false);
         let mut tb = bar::Toolbar::new(ui, theme::bg());
         if let (Some(h), Some(site)) = (&host, &site) {
             let ui = tb.right();
@@ -10406,7 +10410,13 @@ impl Ide {
                 logs |= port && bar::menu_item(ui, &ctl::LOGS, true);
                 reload |= bar::menu_item(ui, &ctl::RELOAD_SITE, true);
                 copy |= bar::menu_item(ui, &ctl::COPY_ADDRESS, true);
+                publish |= m.narrow && bar::menu_item(ui, &ctl::PUBLISH, true);
             });
+            // Publish to Posit Connect Cloud, as RStudio's Publish (ui/posit.rs);
+            // the window says first that it is Posit's hosting, outside ndexr.
+            if !m.narrow {
+                publish |= bar::button(ui, &ctl::PUBLISH, Weight::Secondary).clicked();
+            }
             // The live site in its own tab, outside Cove (operator, 2026-10-18).
             let out = bar::button(ui, &ctl::OPEN_OUT, Weight::Icon);
             crate::ui::tour::mark(ui, "app.open", out.rect);
@@ -10459,6 +10469,9 @@ impl Ide {
         if build {
             self.app_then = None;
             self.app_action("build", ctx);
+        }
+        if let (true, Some(h)) = (publish, &host) {
+            self.posit.open_for(h);
         }
         if self.domain.is_some() {
             self.site_view(ui, ctx);

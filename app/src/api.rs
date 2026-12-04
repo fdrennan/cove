@@ -3423,7 +3423,7 @@ pub struct DeviceCode {
 /// One key Cove keeps in Secrets Manager.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SecretRow {
-    /// "claude" | "openai".
+    /// "claude" | "openai" | "posit" (Posit Connect Cloud).
     pub kind: String,
     /// Its name in Secrets Manager.
     pub name: String,
@@ -3466,6 +3466,41 @@ pub struct AwsView {
     /// What the last action did, in words.
     #[serde(default)]
     pub note: String,
+}
+
+/// A project as Posit Connect Cloud would take it (Query::PositStatus).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PositView {
+    /// What it is to Posit: "shiny", "rmarkdown", "quarto", "streamlit",
+    /// "dash", "shiny-python", "notebook", "html"; "" when it cannot go.
+    #[serde(default)]
+    pub kind: String,
+    /// The same in words: "R · Shiny".
+    #[serde(default)]
+    pub label: String,
+    /// Why it cannot be published, when kind is "".
+    #[serde(default)]
+    pub why_not: String,
+    /// The Connect Cloud account kept for this person, "" when none.
+    #[serde(default)]
+    pub account: String,
+    /// The project's files, relative, and whether a publish sends each by default.
+    #[serde(default)]
+    pub files: Vec<(String, bool)>,
+    /// Where it was published before, from rsconnect's own records in the project.
+    #[serde(default)]
+    pub before: Vec<PositDeployment>,
+}
+
+/// One earlier publish: rsconnect/…/*.dcf or rsconnect-python/*.json.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PositDeployment {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub account: String,
 }
 
 /// Where the person's OpenAI stands for the agent (Query::OpenAiStatus).

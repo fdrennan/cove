@@ -32,8 +32,21 @@ use serde_json::{json, Value};
 
 use crate::api::{AwsLogin, AwsSetup, AwsView, DeviceCode, SecretRow};
 
-/// The keys Cove keeps: Claude (a token or an API key) and OpenAI.
-pub const KINDS: [&str; 2] = ["claude", "openai"];
+/// The keys Cove keeps: Claude (a token or an API key), OpenAI, and Posit
+/// Connect Cloud (an account and its client credentials, for Publish; operator
+/// 2026-12-04: "connect cloud credentials should be managed same way as
+/// anthropic, bedrock, etc").
+pub const KINDS: [&str; 3] = ["claude", "openai", "posit"];
+
+/// The kinds every run and terminal is given. Posit's credentials go only to
+/// a publish (posit_env): an agent has no business holding them.
+const RUN_KINDS: [&str; 2] = ["claude", "openai"];
+
+/// Where Publish kept Posit Connect Cloud credentials before Secrets
+/// Manager, 0600 (host/posit.rs): moved in from here on request.
+pub(crate) fn posit_file() -> PathBuf {
+    PathBuf::from(crate::host::home()).join(".config/ndexr/posit-connect-cloud.env")
+}
 
 /// The profile name Cove's own config file gives an Identity Center sign-in.
 const PROFILE: &str = "cove";
@@ -453,12 +466,35 @@ pub(crate) fn value_for(kind: &str, raw: &str) -> Result<Value, String> {
         "claude" => Err("that is neither an Anthropic API key (sk-ant-api…) nor a Claude token (sk-ant-oat…)".into()),
         "openai" if t.starts_with("sk-") && t.len() <= 400 && t.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) => Ok(json!({ "OPENAI_API_KEY": t })),
         "openai" => Err("that is not an OpenAI API key (sk-…)".into()),
+        // {"account", "client_id", "client_secret"}, as the Credentials row
+        // and Publish's form send them.
+        "posit" => {
+            let o: Value = serde_json::from_str(t).map_err(|_| "Posit Connect Cloud needs the account, the client ID and the secret".to_owned())?;
+            let f = |k: &str| o.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_owned();
+            let (account, id, secret) = (f("account"), f("client_id"), f("client_secret"));
+            if account.is_empty() || !account.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+                return Err("the account name is the one connect.posit.cloud/whoami shows: letters, digits, - _ and . only".into());
+            }
+            if id.is_empty() || secret.is_empty() || [&id, &secret].iter().any(|v| v.chars().any(|c| c.is_whitespace() || c == '\'')) {
+                return Err("paste the client ID and the secret as Posit shows them (login.posit.cloud/identity/credentials), one in each box".into());
+            }
+            Ok(json!({ "CONNECT_CLOUD_ACCOUNT": account, "CONNECT_CLOUD_CLIENT_ID": id, "CONNECT_CLOUD_CLIENT_SECRET": secret }))
+        }
         k => Err(format!("Cove keeps no {k} key")),
     }
 }
 
 fn the_value(v: &Value) -> Option<&str> {
     v.as_object()?.values().find_map(|x| x.as_str()).filter(|s| !s.is_empty())
+}
+
+/// A kept value as the Credentials row shows it: the key masked, and for
+/// Posit the account by name with its secret masked.
+fn shown(v: &Value) -> String {
+    match (v.get("CONNECT_CLOUD_ACCOUNT").and_then(Value::as_str), v.get("CONNECT_CLOUD_CLIENT_SECRET").and_then(Value::as_str)) {
+        (Some(a), Some(sec)) => format!("{a} · {}", masked(sec)),
+        _ => the_value(v).map(masked).unwrap_or_default(),
+    }
 }
 
 pub(crate) fn masked(v: &str) -> String {
@@ -526,7 +562,9 @@ pub fn store(kind: &str, raw: &str) -> Result<String, String> {
     let v = value_for(kind, raw)?;
     match kind {
         "openai" => crate::host::localagent::codex::check(raw.trim())?,
-        _ => crate::host::localagent::check_claude(raw.trim())?,
+        "claude" => crate::host::localagent::check_claude(raw.trim())?,
+        // Posit has no check that does not publish: its first Publish is it.
+        _ => {}
     }
     put(&s, kind, &v)?;
     Ok(format!("Kept in Secrets Manager as {}.", secret_name(&s, kind)))
@@ -555,8 +593,73 @@ fn on_disk(kind: &str) -> Option<String> {
     match kind {
         "claude" => crate::host::localagent::saved_token().map(|(_, v)| v),
         "openai" => crate::host::localagent::codex::saved_key(),
+        "posit" => {
+            let vars = crate::host::apps::read_env(&std::fs::read_to_string(posit_file()).ok()?);
+            let f = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+            Some(json!({ "account": f("CONNECT_CLOUD_ACCOUNT"), "client_id": f("CONNECT_CLOUD_CLIENT_ID"), "client_secret": f("CONNECT_CLOUD_CLIENT_SECRET") }).to_string())
+        }
         _ => None,
     }
+}
+
+/// Posit Connect Cloud's three variables for a publish, from Secrets Manager
+/// when kept there, else from the file Publish kept them in before. None:
+/// not connected.
+pub fn posit_env() -> Option<Vec<(String, String)>> {
+    let s = setup();
+    let kept = if s.login != AwsLogin::None { get(&s, "posit", false).ok().flatten() } else { None };
+    let v = kept.or_else(|| on_disk("posit").and_then(|raw| value_for("posit", &raw).ok()))?;
+    Some(v.as_object()?.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
+}
+
+/// The Posit Connect Cloud account's name, "" when none is kept. Cheap to
+/// ask every frame: Secrets Manager's answer is held ten minutes (VALUES).
+pub fn posit_account() -> String {
+    posit_env().and_then(|v| v.into_iter().find(|(k, _)| k == "CONNECT_CLOUD_ACCOUNT").map(|(_, a)| a)).unwrap_or_default()
+}
+
+/// Keep Posit Connect Cloud's account and client credentials: in Secrets
+/// Manager when the person is signed in to AWS (and the old file, if any,
+/// deleted once read back), else 0600 in their home as before, so a server
+/// without AWS can still publish.
+pub fn keep_posit(account: &str, client_id: &str, client_secret: &str) -> Result<String, String> {
+    let raw = json!({ "account": account, "client_id": client_id, "client_secret": client_secret }).to_string();
+    let v = value_for("posit", &raw)?;
+    let s = setup();
+    if s.login != AwsLogin::None && keys(&s).is_ok() {
+        put(&s, "posit", &v)?;
+        if matches!(get(&s, "posit", true), Ok(Some(back)) if back == v) {
+            let _ = std::fs::remove_file(posit_file());
+        }
+        return Ok(format!("Kept in Secrets Manager as {}.", secret_name(&s, "posit")));
+    }
+    let o = v.as_object().ok_or("not an object")?;
+    let text = format!(
+        "# Posit Connect Cloud, for Cove's Publish (host/posit.rs). From login.posit.cloud/identity/credentials.\n# Sign in to AWS in Help › Credentials to keep it in Secrets Manager instead.\n{}",
+        o.iter().map(|(k, x)| format!("{k}={}\n", crate::api::shell_quote(x.as_str().unwrap_or("")))).collect::<String>()
+    );
+    let f = posit_file();
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    // Made 0600 before the secret is in it.
+    std::fs::write(&f, b"").map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&f, text).map_err(|e| e.to_string())?;
+    Ok("Kept on this computer (0600); sign in to AWS in Help › Credentials to keep it in Secrets Manager.".into())
+}
+
+/// Forget Posit Connect Cloud: the file, and the secret when one is kept.
+pub fn forget_posit() -> Result<String, String> {
+    let _ = std::fs::remove_file(posit_file());
+    if holds("posit") {
+        return remove("posit");
+    }
+    Ok("Forgotten.".into())
 }
 
 /// Into Secrets Manager, read back, and only then the file deleted.
@@ -571,6 +674,9 @@ pub fn move_in(kind: &str) -> Result<String, String> {
     }
     match kind {
         "claude" => crate::host::localagent::forget_token()?,
+        "posit" => {
+            let _ = std::fs::remove_file(posit_file());
+        }
         _ => crate::host::localagent::codex::forget(),
     }
     Ok(format!("Moved into Secrets Manager as {}; the file on this computer is deleted.", secret_name(&s, kind)))
@@ -588,7 +694,7 @@ pub fn env_for(agent: bool) -> Vec<(String, String)> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for kind in KINDS {
+    for kind in RUN_KINDS {
         if let Ok(Some(v)) = get(&s, kind, false) {
             for (k, x) in v.as_object().into_iter().flatten() {
                 if let Some(x) = x.as_str() {
@@ -720,7 +826,7 @@ pub fn view(note: String) -> AwsView {
                 kind: (*kind).into(),
                 name: secret_name(&s, kind),
                 stored: held.is_some(),
-                masked: held.as_ref().and_then(the_value).map(masked).unwrap_or_default(),
+                masked: held.as_ref().map(shown).unwrap_or_default(),
                 on_disk: on_disk(kind).is_some(),
             }
         })
@@ -758,6 +864,11 @@ mod tests {
         assert_eq!(value_for("claude", " sk-ant-oat01-abc ").unwrap(), json!({ "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc" }));
         assert_eq!(value_for("claude", "sk-ant-api03-abc").unwrap(), json!({ "ANTHROPIC_API_KEY": "sk-ant-api03-abc" }));
         assert_eq!(value_for("openai", "sk-proj-abc_1").unwrap(), json!({ "OPENAI_API_KEY": "sk-proj-abc_1" }));
+        let posit = value_for("posit", r#"{"account":" freddy ","client_id":"abc","client_secret":"s3cr3t-value-xyz"}"#).unwrap();
+        assert_eq!(posit, json!({ "CONNECT_CLOUD_ACCOUNT": "freddy", "CONNECT_CLOUD_CLIENT_ID": "abc", "CONNECT_CLOUD_CLIENT_SECRET": "s3cr3t-value-xyz" }));
+        assert_eq!(shown(&posit), "freddy · s3cr3t-v…-xyz");
+        assert!(value_for("posit", r#"{"account":"a b","client_id":"x","client_secret":"y"}"#).is_err());
+        assert!(!RUN_KINDS.contains(&"posit"));
         assert!(value_for("openai", "sk-has space").is_err());
         assert!(value_for("claude", "sk-proj-abc").is_err());
         assert!(value_for("aws", "AKIA").is_err());
