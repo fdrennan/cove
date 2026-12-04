@@ -93,8 +93,8 @@ pub fn view() -> crate::api::OpenAiView {
 /// What stands between this computer and a GPT turn, in words to act on.
 pub fn why_not() -> String {
     match bin() {
-        None => "The GPT models run on OpenAI's Codex, which is not installed here - Help › Connect OpenAI… installs it, then takes your OpenAI API key.".into(),
-        Some(_) => "Codex is installed but not signed in - Help › Connect OpenAI… takes your OpenAI API key, or sign in with your ChatGPT plan there.".into(),
+        None => "The GPT models run on OpenAI's Codex, which is not installed here - the Cove menu's Connect OpenAI… installs it, then takes your OpenAI API key.".into(),
+        Some(_) => "Codex is installed but not signed in - the Cove menu's Connect OpenAI… takes your OpenAI API key, or sign in with your ChatGPT plan there.".into(),
     }
 }
 

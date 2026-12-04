@@ -635,7 +635,7 @@ pub fn keep_posit(account: &str, client_id: &str, client_secret: &str) -> Result
     }
     let o = v.as_object().ok_or("not an object")?;
     let text = format!(
-        "# Posit Connect Cloud, for Cove's Publish (host/posit.rs). From login.posit.cloud/identity/credentials.\n# Sign in to AWS in Help › Credentials to keep it in Secrets Manager instead.\n{}",
+        "# Posit Connect Cloud, for Cove's Publish (host/posit.rs). From login.posit.cloud/identity/credentials.\n# Sign in to AWS in Credentials and connections to keep it in Secrets Manager instead.\n{}",
         o.iter().map(|(k, x)| format!("{k}={}\n", crate::api::shell_quote(x.as_str().unwrap_or("")))).collect::<String>()
     );
     let f = posit_file();
@@ -650,7 +650,7 @@ pub fn keep_posit(account: &str, client_id: &str, client_secret: &str) -> Result
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     }
     std::fs::write(&f, text).map_err(|e| e.to_string())?;
-    Ok("Kept on this computer (0600); sign in to AWS in Help › Credentials to keep it in Secrets Manager.".into())
+    Ok("Kept on this computer (0600); sign in to AWS in Credentials and connections (the key at the top right) to keep it in Secrets Manager.".into())
 }
 
 /// Forget Posit Connect Cloud: the file, and the secret when one is kept.
@@ -735,7 +735,7 @@ pub fn env_for(agent: bool) -> Vec<(String, String)> {
 pub fn bedrock_env() -> Result<Vec<(String, String)>, String> {
     let s = setup();
     if s.login == AwsLogin::None {
-        return Err("Bedrock runs on your own AWS: sign in first in Help › Credentials and AWS… (an AWS profile on this computer, or Okta)".into());
+        return Err("Bedrock runs on your own AWS: sign in first in Credentials and connections (the key at the top right) (an AWS profile on this computer, or Okta)".into());
     }
     keys(&s).map_err(|e| format!("Bedrock: {}", signin_words(&e)))?;
     let mut out = vec![("AWS_REGION".to_owned(), region(&s)), ("CLAUDE_CODE_USE_BEDROCK".to_owned(), "1".to_owned())];
@@ -757,7 +757,7 @@ pub fn bedrock_env() -> Result<Vec<(String, String)>, String> {
 pub(crate) fn converse(input: &Value, limit: Duration) -> Result<Value, String> {
     let s = setup();
     if s.login == AwsLogin::None {
-        return Err("Bedrock runs on your own AWS: sign in first in Help › Credentials and AWS…".into());
+        return Err("Bedrock runs on your own AWS: sign in first in Credentials and connections (the key at the top right)".into());
     }
     let k = keys(&s).map_err(|e| signin_words(&e))?;
     let f = Private::new(&input.to_string())?;

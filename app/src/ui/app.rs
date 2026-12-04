@@ -1471,6 +1471,11 @@ impl App {
                             self.ask_modules(ctx);
                             ui.close();
                         }
+                        // Publish uses Posit Connect Cloud's keys, kept with the rest.
+                        if item(ui, "Credentials and connections…", "") {
+                            self.credentials.open = true;
+                            ui.close();
+                        }
                         if item(ui, "Versions…", "") {
                             self.ide.open_versions(ctx);
                             ui.close();
@@ -1658,16 +1663,22 @@ impl App {
                     self.open_options(ctx);
                     ui.close();
                 }
-                if item(ui, "Use Cove from Claude…", "") {
-                    self.connect.open = true;
+                // Keys and connections: Claude, OpenAI, Bedrock, AWS and
+                // Posit Connect Cloud are seen and changed in one place.
+                if item(ui, "Credentials and connections…", "") {
+                    self.credentials.open = true;
+                    ui.close();
+                }
+                if item(ui, "Connect Claude…", "") {
+                    self.setup.start_claude(ctx);
                     ui.close();
                 }
                 if item(ui, "Connect OpenAI…", "") {
                     self.openai.open = true;
                     ui.close();
                 }
-                if item(ui, "Credentials and AWS…", "") {
-                    self.credentials.open = true;
+                if item(ui, "Use Cove from Claude…", "") {
+                    self.connect.open = true;
                     ui.close();
                 }
                 if item(ui, "Help…", "F1") {
@@ -1725,17 +1736,10 @@ impl App {
                         self.release.set_auto(auto);
                     }
                 }
+                // Credentials and connections are not help: they are in the
+                // top bar's key and the Cove menu (operator, 2026-12-04).
                 if item(ui, "Set up Cove…") {
                     self.setup.start();
-                }
-                if item(ui, "Connect Claude…") {
-                    self.setup.start_claude(ctx);
-                }
-                if item(ui, "Connect OpenAI…") {
-                    self.openai.open = true;
-                }
-                if item(ui, "Credentials and AWS…") {
-                    self.credentials.open = true;
                 }
                 // The install instructions for every environment set the
                 // Builds view shows the status of (repo.ndexr.io, 2026-10-28).
@@ -3989,6 +3993,12 @@ impl App {
                     if let Err(why) = toggle_fullscreen(ctx) {
                         self.toast(why, ctx);
                     }
+                }
+                // Credentials and connections, one click from anywhere
+                // (operator, 2026-12-04: "shouldnt be under help for setup
+                // they should be in the project or top right settings").
+                if !small && crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::CREDENTIALS, crate::ui::kit::bar::Weight::Icon).clicked() {
+                    self.credentials.open = true;
                 }
                 // The modes, always on screen at the desk (the review: "global
                 // navigation" its own level, not inside a menu). In their own

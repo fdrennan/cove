@@ -838,7 +838,7 @@ impl Setup {
         }
     }
 
-    /// The OpenAI panel, as Help › Connect OpenAI shows it (openai.rs).
+    /// The OpenAI panel, as the Cove menu's Connect OpenAI shows it (openai.rs).
     fn openai_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
         let platform = env.settings.lock().unwrap().as_ref().is_some_and(|v| v.platform);
         let mut line = None;

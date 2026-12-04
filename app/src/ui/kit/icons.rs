@@ -212,6 +212,8 @@ pub enum Glyph {
     ThreadHide,
     /// The thread put away: the same panel, a chevron down to bring it back.
     ThreadShow,
+    /// Credentials and connections: a key, its ring at the left.
+    Key,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -346,6 +348,13 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]);
             line(&[(-3.5, -2.0), (3.5, -2.0)]);
             line(&[(-3.5, 0.5), (1.5, 0.5)]);
+        }
+        Glyph::Key => {
+            let ring: Vec<(f32, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; (-3.4 + 3.0 * a.cos(), 3.0 * a.sin()) }).collect();
+            line(&ring);
+            line(&[(-0.4, 0.0), (6.8, 0.0)]);
+            line(&[(4.2, 0.0), (4.2, 3.0)]);
+            line(&[(6.4, 0.0), (6.4, 2.4)]);
         }
         Glyph::Person => {
             let head: Vec<(f32, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; (2.8 * a.cos(), -3.0 + 2.8 * a.sin()) }).collect();
@@ -597,5 +606,8 @@ pub mod ctl {
     pub const FOLD_MESSAGE: Ctl = Ctl::new(Glyph::ChevronUp, "Fold to one line", "fold the message panel to one line");
     pub const HIDE_THREAD: Ctl = Ctl::new(Glyph::ThreadHide, "Hide thread", "only this panel: who it goes to and your message - the replies put away");
     pub const SHOW_THREAD: Ctl = Ctl::new(Glyph::ThreadShow, "Show thread", "the replies and what it works from, back above");
+    // The top bar: where keys and connections are kept and changed
+    // (operator, 2026-12-04: "need to be able to update them in an obvious place").
+    pub const CREDENTIALS: Ctl = Ctl::new(Glyph::Key, "Credentials", "credentials and connections: Claude, OpenAI, Amazon Bedrock, AWS and Posit Connect Cloud - see, change or remove them");
     pub const VERSIONS: Ctl = Ctl::new(Glyph::Undo, "Versions", "every saved version of this project: see what changed, restore one");
 }

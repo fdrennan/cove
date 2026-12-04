@@ -281,13 +281,13 @@ impl AccountPane {
         };
         let claude_word = match &claude {
             Some(Ok(c)) if c.kind != "none" && c.kind != "unknown" => ("Connected".to_owned(), if c.label.is_empty() { c.title.clone() } else { c.label.clone() }, true),
-            Some(Ok(_)) => ("Not connected".to_owned(), "Help › Connect Claude…".to_owned(), false),
+            Some(Ok(_)) => ("Not connected".to_owned(), "Cove menu › Connect Claude…".to_owned(), false),
             Some(Err(e)) => ("Unknown".to_owned(), e.clone(), false),
             None => ("…".to_owned(), String::new(), false),
         };
         let openai_word = match &openai {
             Some(Ok(o)) if o.ready => ("Connected".to_owned(), o.how.clone(), true),
-            Some(Ok(_)) => ("Not connected".to_owned(), "Help › Connect OpenAI…".to_owned(), false),
+            Some(Ok(_)) => ("Not connected".to_owned(), "Cove menu › Connect OpenAI…".to_owned(), false),
             Some(Err(e)) => ("Unknown".to_owned(), e.clone(), false),
             None => ("…".to_owned(), String::new(), false),
         };

@@ -3522,7 +3522,7 @@ fn handle(ctx: &Ctx, req: Request) {
                             // their home here, as Assist does.
                             let own = if q.contains("via=own") { account(&user).and_then(|a| crate::host::own_openai_key(Path::new(&a.home))) } else { None };
                             let got = if q.contains("via=own") && own.is_none() {
-                                Err("voice-no-key|There is no OpenAI key of yours here. Add one in Help › Connect OpenAI.".to_owned())
+                                Err("voice-no-key|There is no OpenAI key of yours here. Add one in Credentials and connections (the key at the top right).".to_owned())
                             } else {
                                 crate::host::transcribe_with(&user, &body, own)
                             };

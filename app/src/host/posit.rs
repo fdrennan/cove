@@ -40,7 +40,7 @@ const MOST: usize = 2000;
 
 /// The kept account's name, "" when there is none. The credentials
 /// themselves are kept as Claude's and OpenAI's are (host/secrets.rs, kind
-/// "posit"; Help › Credentials shows them): in the person's AWS Secrets
+/// "posit"; Credentials and connections shows them): in the person's AWS Secrets
 /// Manager when they are signed in to AWS, else 0600 in their home.
 pub fn account() -> String {
     crate::host::secrets::posit_account()

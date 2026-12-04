@@ -164,7 +164,7 @@ impl PublishPosit {
         // The account.
         if self.form {
             label(ui, "Your Connect Cloud account");
-            ui.add(egui::Label::new(RichText::new("A client ID and secret let Cove publish for you. Make them at login.posit.cloud, under Credentials; the secret is shown once. Cove keeps them as it keeps your other keys: in your AWS Secrets Manager when you are signed in to AWS, otherwise on this machine, readable only by you. Help › Credentials shows them.").size(12.5).color(theme::text())).wrap());
+            ui.add(egui::Label::new(RichText::new("A client ID and secret let Cove publish for you. Make them at login.posit.cloud, under Credentials; the secret is shown once. Cove keeps them as it keeps your other keys: in your AWS Secrets Manager when you are signed in to AWS, otherwise on this machine, readable only by you. Credentials and connections (the key at the top right) shows them.").size(12.5).color(theme::text())).wrap());
             ui.horizontal(|ui| {
                 if ui.link("Make a credential ↗").clicked() {
                     crate::ui::kit::links::new_tab(ctx, CREDENTIALS_AT);

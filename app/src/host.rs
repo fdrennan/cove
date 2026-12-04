@@ -4669,7 +4669,7 @@ pub(crate) fn voice_error(raw: &str, mine: bool) -> String {
     } else if l.contains("429") || l.contains("rate limit") {
         ("busy", format!("{whose} is being asked too often. Wait a minute and try again."))
     } else if l.contains("401") || l.contains("invalid_api_key") || l.contains("incorrect api key") {
-        ("key", if mine { "OpenAI did not accept your API key. Replace it in Help › Connect OpenAI.".to_owned() } else { "ndexr's OpenAI key was refused.".to_owned() })
+        ("key", if mine { "OpenAI did not accept your API key. Replace it in Credentials and connections (the key at the top right).".to_owned() } else { "ndexr's OpenAI key was refused.".to_owned() })
     } else if l.contains("openai_api_key not set") || l.contains(&localagent::ON_ITS_OWN[..30].to_ascii_lowercase()) {
         ("no-service", "This Cove has no speech-to-text service of its own.".to_owned())
     } else if l.contains("could not reach") || l.contains("timed out") || l.contains("timeout") {
@@ -4725,7 +4725,7 @@ pub fn assist_with(lang: Lang, ask: &str, context: &str, theirs: Option<String>)
     if ask.is_empty() {
         return Err("say what you want - e.g. ggplot of mtcars mpg against wt".into());
     }
-    // The server's key, else the person's own (Help › Connect OpenAI…, the
+    // The server's key, else the person's own (the Cove menu's Connect OpenAI…, the
     // key Codex uses): a self-install has only the second.
     let key = openai_key()
         .or(theirs)
@@ -4787,7 +4787,7 @@ pub fn transcribe_via(data_url: &str, via: &str) -> Result<String, String> {
     let owner = std::env::var("COVE_OWNER").ok().filter(|o| !o.is_empty()).or_else(|| std::env::var("USER").ok()).unwrap_or_default();
     let own = own_openai_key(Path::new(&home()));
     if via == "own" && own.is_none() {
-        return Err("voice-no-key|There is no OpenAI key of yours here. Add one in Help › Connect OpenAI, or in Help › Credentials and AWS.".into());
+        return Err("voice-no-key|There is no OpenAI key of yours here. Add one in Credentials and connections (the key at the top right).".into());
     }
     let no_platform = !Path::new(PLATFORM_DOMAINS).ancestors().nth(2).is_some_and(|r| r.join("src/r/host.r").is_file());
     transcribe_with(&owner, data_url, if via == "own" || no_platform { own } else { None })
