@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T02:00Z · A Jobs tab beside Logs runs a project's script on the machine's Slurm cluster: pick CPUs, memory and time, Submit, and follow its state and output; it runs as you, in the project's folder, with the project's stack loaded. No paid tier
 - 2026-12-04T01:44Z · The debugger's band and Ctrl+Enter end where the statement ends when a string spans several lines (an SQL query in sprintf): they had run on to the end of the function
 - 2026-12-04T01:44Z · The console holds still while it follows new output: a line with a symbol such as ⓘ made it shake and look blurry
 - 2026-12-03T21:00Z · Up and Down are dependable for every port app: a second Up while one is starting waits for it instead of starting another copy, the running app no longer keeps Up waiting forever, and Down stops the app even when its record of what is running is lost; R apps reload on any code change. Projects made before pick these up the next time Cove opens them, keeping the old scripts as .prev

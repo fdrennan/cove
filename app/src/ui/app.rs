@@ -3386,7 +3386,7 @@ const COMPACT_W: f32 = 760.0;
 
 /// A phone's one tab strip (pane): the agent first, then the code, the app
 /// and what it makes, then settings. Tabs not listed follow in window order.
-const PHONE_TAB_ORDER: [Tab; 12] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::App, Tab::Logs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
+const PHONE_TAB_ORDER: [Tab; 13] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
 
 /// This page is a frame inside a page of the same site - Cove shown in
 /// Cove's own App pane. A frame inside another site cannot read that site's

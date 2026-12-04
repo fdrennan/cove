@@ -24,6 +24,7 @@ pub(crate) mod sidebar;
 pub(crate) mod db;
 pub(crate) mod dock;
 pub(crate) mod gitview;
+pub(crate) mod jobs;
 pub(crate) mod localstack;
 pub(crate) mod settings_tab;
 pub(crate) mod tabs;
@@ -1962,6 +1963,8 @@ pub struct Ide {
     /// This computer's installed stack and its build (localstack.rs), shown
     /// in Software and Builds when the stack is installed here.
     pub local: crate::ui::ide::localstack::LocalPane,
+    /// The Jobs tab: this project's Slurm jobs (jobs.rs).
+    jobs: crate::ui::ide::jobs::JobsPane,
     /// The tab being dragged to a new place in the strip.
     tab_drag: Option<String>,
     /// Agent runs going in each open tab's project (Query::AgentBusy), and
@@ -2208,6 +2211,8 @@ pub enum Tab {
     /// The app's own output: run.sh's stdout and stderr as up.sh logs them
     /// (.cove/run/app.log), followed live, after App (operator, 2026-11-08).
     Logs,
+    /// The project's jobs on the machine's Slurm cluster (jobs.rs, 2026-12-04).
+    Jobs,
 }
 
 impl Tab {
@@ -2223,7 +2228,7 @@ impl Tab {
     /// Manifests. Install went too (operator, 2026-12-03: "We can remove the
     /// install tab entirely"); its variant stays so a saved layout still
     /// loads, and Grid::mend drops it.
-    pub const ALL: [Tab; 9] = [Tab::Agents, Tab::Console, Tab::Files, Tab::App, Tab::Logs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
+    pub const ALL: [Tab; 10] = [Tab::Agents, Tab::Console, Tab::Files, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -2244,6 +2249,7 @@ impl Tab {
             Tab::Data => "Data",
             Tab::Account => "Settings",
             Tab::Logs => "Logs",
+            Tab::Jobs => "Jobs",
         }
     }
 
@@ -2433,6 +2439,7 @@ impl Ide {
             fav_only: false,
             new_collection: String::new(),
             local: Default::default(),
+            jobs: Default::default(),
             tabs: Default::default(),
             recent_hosts: Vec::new(),
             project_pick: 0,
@@ -5294,6 +5301,7 @@ impl Ide {
             Tab::Data => self.data_tab(ui, ctx),
             Tab::Account => self.account_tab(ui, ctx),
             Tab::Logs => self.logs_tab(ui, ctx),
+            Tab::Jobs => self.jobs_tab(ui, ctx),
         }
         false
     }
@@ -10174,6 +10182,17 @@ impl Ide {
     /// The Logs tab: the end of the open project's app log, asked every
     /// second while the tab is drawn, kept at the bottom as it grows unless
     /// scrolled up.
+    fn jobs_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(d) = self.domain.clone() else {
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| ui.label(RichText::new("No project open").color(theme::hush())));
+            return;
+        };
+        let root = format!("{}/", d.path.trim_end_matches('/'));
+        let file = self.docs.get(self.cur).and_then(|doc| doc.path.strip_prefix(&root)).map(str::to_owned);
+        self.jobs.ui(ui, ctx, &self.backend, &d.path, file);
+    }
+
     fn logs_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(d) = self.domain.clone() else {
             ui.add_space(12.0);
