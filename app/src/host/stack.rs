@@ -620,6 +620,8 @@ RequiresMountsFor=/opt/ndexr/stack
 DynamicUser=yes
 StateDirectory=caddy
 Environment=HOME=/var/lib/caddy XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
+# The outbound proxy, when `cove setup-server --proxy` set one.
+EnvironmentFile=-/etc/cove/multiuser.env
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ExecStart=/bin/bash -c 'set +u; . /opt/ndexr/stack/use.sh && ml Caddy && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
 ExecReload=/bin/bash -c 'set +u; . /opt/ndexr/stack/use.sh && ml Caddy && exec caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force'
@@ -647,9 +649,39 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
         eprintln!("The stack mounted here has no Caddy module yet (`ml Caddy` found nothing). It comes with the next stack publish.");
         return 1;
     };
-    println!("HTTPS for this Cove: Caddy from the ndexr stack ({caddy}), on ports 80 and 443,");
-    println!("a certificate for each name the first time it is opened, and only for names Cove says it");
-    println!("serves (/__tls/ask). It writes /etc/caddy/Caddyfile and the cove-caddy service; root once.");
+    let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    // A company's own certificate (operator, 2026-12-04: Cove "is going to get
+    // installed inside a company"): an internal name gets no certificate from
+    // Let's Encrypt, so the organisation's own, for the name and *.name.
+    let own = match (arg("--cert"), arg("--key")) {
+        (Some(c), Some(k)) => {
+            for f in [&c, &k] {
+                if !std::path::Path::new(f).is_file() || f.contains('\'') || f.contains('\n') {
+                    eprintln!("{f}: not a file here");
+                    return 2;
+                }
+            }
+            Some((c, k))
+        }
+        (None, None) => None,
+        _ => {
+            eprintln!("--cert and --key go together: the certificate (with its chain) and its private key, both PEM");
+            return 2;
+        }
+    };
+    match &own {
+        Some((c, _)) => {
+            println!("HTTPS for this Cove: Caddy from the ndexr stack ({caddy}), on ports 80 and 443, with your");
+            println!("certificate ({c}), copied to /etc/cove/tls. It must cover the server's name and *.name.");
+        }
+        None => {
+            println!("HTTPS for this Cove: Caddy from the ndexr stack ({caddy}), on ports 80 and 443,");
+            println!("a certificate from Let's Encrypt for each name the first time it is opened, and only for names");
+            println!("Cove says it serves (/__tls/ask). That needs the name in public DNS and ports 80 and 443 open to");
+            println!("the internet; inside a company network, give your own certificate with --cert and --key.");
+        }
+    }
+    println!("It writes /etc/caddy/Caddyfile and the cove-caddy service; root once.");
     let how = root_by();
     if !matches!(how.as_str(), "sudo" | "root" | "pkexec") {
         eprintln!("This needs root once: run `sudo cove setup-front --yes`.");
@@ -674,9 +706,21 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
     // else one person's (cove serve, :8788): the Caddyfile names 8788.
     let org = Command::new("systemctl").args(["is-enabled", "cove-multiuser"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     let caddyfile = if org { CADDYFILE.replace("127.0.0.1:8788", "127.0.0.1:8787") } else { CADDYFILE.to_owned() };
+    let caddyfile = if own.is_some() { own_cert_caddyfile(&caddyfile) } else { caddyfile };
+    // The certificate's files go to /etc/cove/tls, root's alone; the unit hands
+    // them to Caddy (a DynamicUser that cannot read root's files) as systemd
+    // credentials.
+    let (unit, copy) = match &own {
+        Some((c, k)) => (
+            CADDY_UNIT.replace("[Service]\n", "[Service]\nLoadCredential=cert.pem:/etc/cove/tls/cert.pem\nLoadCredential=key.pem:/etc/cove/tls/key.pem\n"),
+            format!("install -d -m 700 /etc/cove/tls\ninstall -m 600 '{c}' /etc/cove/tls/cert.pem\ninstall -m 600 '{k}' /etc/cove/tls/key.pem\n"),
+        ),
+        None => (CADDY_UNIT.to_owned(), String::new()),
+    };
     let script = format!(
         "set -e\n\
          mkdir -p /etc/caddy\n\
+         {copy}\
          if [ -f /etc/caddy/Caddyfile ] && ! printf '%s' {file} | cmp -s - /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak; echo 'kept the old Caddyfile as /etc/caddy/Caddyfile.bak'; fi\n\
          printf '%s' {file} > /etc/caddy/Caddyfile\n\
          printf '%s' {unit} > /etc/systemd/system/cove-caddy.service\n\
@@ -688,13 +732,37 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
          systemctl is-active cove-caddy >/dev/null || {{ journalctl -u cove-caddy -n 20 --no-pager; exit 1; }}\n\
          echo 'cove-caddy is running'",
         file = shell_quote(&caddyfile),
-        unit = shell_quote(CADDY_UNIT),
+        unit = shell_quote(&unit),
     );
     let st = Command::new("sh").args(["-c", &as_root(&how, &script)]).status();
     match st {
         Ok(s) if s.success() => {
-            println!("HTTPS is in front of Cove. Point your DNS (the name and *.name) at this server, and set");
-            println!("COVE_NAME=<your domain> in Cove's environment so the first certificate is allowed.");
+            // systemd says running long before Caddy listens: its first start
+            // reads an 82 MB binary from the stack, minutes on a slow link
+            // (a fresh server, 2026-12-04: 3 minutes at 605 kB/s, while this
+            // had already said it was running). Wait for :443 itself.
+            println!("Waiting for HTTPS to answer (the first start loads Caddy from the stack)...");
+            let t0 = std::time::Instant::now();
+            let up = loop {
+                if std::net::TcpStream::connect_timeout(&"127.0.0.1:443".parse().unwrap(), Duration::from_secs(2)).is_ok() {
+                    break true;
+                }
+                if t0.elapsed() > Duration::from_secs(900) {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            };
+            if !up {
+                eprintln!("Caddy runs but nothing answers on port 443 after 15 minutes: `journalctl -u cove-caddy` says why.");
+                return 1;
+            }
+            println!("HTTPS answers on port 443 ({}s).", t0.elapsed().as_secs());
+            // --name at setup-server already wrote it, for either kind of server.
+            let named = std::fs::read_dir("/etc/cove").into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "env")).any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.lines().any(|l| l.starts_with("COVE_NAME="))));
+            println!("Point your DNS at this server: the name and *.name (each project opens at a name under it).");
+            if !named && own.is_none() {
+                println!("Then set COVE_NAME=<the name> in /etc/cove/multiuser.env, so the first certificate is allowed.");
+            }
             0
         }
         _ => {
@@ -702,6 +770,40 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The shipped Caddyfile with the organisation's certificate in place of
+/// certificates on demand: the global on_demand_tls block and the site's
+/// `tls { on_demand }` give way to the two files systemd hands Caddy.
+fn own_cert_caddyfile(shipped: &str) -> String {
+    let mut out = String::new();
+    let mut skip = 0usize;
+    let lines: Vec<&str> = shipped.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if skip > 0 {
+            skip += t.matches('{').count();
+            skip -= t.matches('}').count();
+            i += 1;
+            continue;
+        }
+        if t == "on_demand_tls {" {
+            skip = 1;
+            i += 1;
+            continue;
+        }
+        if t == "tls {" {
+            out.push_str("\ttls {$CREDENTIALS_DIRECTORY}/cert.pem {$CREDENTIALS_DIRECTORY}/key.pem\n");
+            skip = 1;
+            i += 1;
+            continue;
+        }
+        out.push_str(lines[i]);
+        out.push('\n');
+        i += 1;
+    }
+    out
 }
 
 /// The organisation's server, run from the stack: `cove multiuser` as root,
@@ -763,6 +865,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# The outbound proxy, when `cove setup-server --proxy` set one.
+EnvironmentFile=-/etc/cove/multiuser.env
 ExecStart=/var/lib/cove/bin/cove-feed-update
 ";
 const FEED_TIMER: &str = "[Unit]
@@ -897,6 +1001,11 @@ pub fn setup_server_cli(args: &[String]) -> i32 {
         eprintln!("--name needs a host name, such as cove.example.org");
         return 2;
     }
+    let proxy = arg("--proxy").unwrap_or_default();
+    if !proxy.is_empty() && !proxy_ok(&proxy) {
+        eprintln!("--proxy needs the proxy's address, such as http://proxy.example.org:3128");
+        return 2;
+    }
     let how = root_by();
     if !matches!(how.as_str(), "sudo" | "root" | "pkexec") {
         eprintln!("This needs root once: run it with sudo.");
@@ -922,6 +1031,7 @@ pub fn setup_server_cli(args: &[String]) -> i32 {
         }
     }
     let name_line = if name.is_empty() { String::new() } else { format!("COVE_NAME={name}\n") };
+    let proxy_env = |file: &str| if proxy.is_empty() { String::new() } else { proxy_lines(file, &proxy) };
     let script = match &user {
         Some(u) => format!(
             "set -e\n\
@@ -936,7 +1046,7 @@ pub fn setup_server_cli(args: &[String]) -> i32 {
              echo 'cove-stack@{u} is running'",
             newest = newest_lines(),
             unit = shell_quote(SINGLE_UNIT),
-            env = if name.is_empty() { String::new() } else { format!("grep -q '^COVE_NAME=' /etc/cove/{u}.env 2>/dev/null || printf '%s' {} >> /etc/cove/{u}.env\n", shell_quote(&name_line)) },
+            env = format!("{}{}", if name.is_empty() { String::new() } else { format!("grep -q '^COVE_NAME=' /etc/cove/{u}.env 2>/dev/null || printf '%s' {} >> /etc/cove/{u}.env\n", shell_quote(&name_line)) }, proxy_env(&format!("/etc/cove/{u}.env"))),
         ),
         None => format!(
             "set -e\n\
@@ -955,7 +1065,7 @@ pub fn setup_server_cli(args: &[String]) -> i32 {
             pam = shell_quote(PAM_COVE),
             newest = newest_lines(),
             unit = shell_quote(MULTIUSER_UNIT),
-            env = if name.is_empty() { String::new() } else { format!("grep -q '^COVE_NAME=' /etc/cove/multiuser.env 2>/dev/null || printf '%s' {} >> /etc/cove/multiuser.env\n", shell_quote(&name_line)) },
+            env = format!("{}{}", if name.is_empty() { String::new() } else { format!("grep -q '^COVE_NAME=' /etc/cove/multiuser.env 2>/dev/null || printf '%s' {} >> /etc/cove/multiuser.env\n", shell_quote(&name_line)) }, proxy_env("/etc/cove/multiuser.env")),
         ),
     };
     let ok = Command::new("sh").args(["-c", &as_root(&how, &script)]).status().is_ok_and(|s| s.success());
@@ -969,6 +1079,29 @@ pub fn setup_server_cli(args: &[String]) -> i32 {
     }
     println!("HTTPS in front, from the stack's Caddy: `cove setup-front --yes`.");
     0
+}
+
+/// A proxy address as `--proxy` takes it: http(s)://host[:port], nothing a
+/// shell or an env file would read differently.
+fn proxy_ok(p: &str) -> bool {
+    (p.starts_with("http://") || p.starts_with("https://")) && p.len() < 200 && p.chars().all(|c| c.is_ascii_alphanumeric() || ".-:/_@%".contains(c))
+}
+
+/// Shell lines that set a server's outbound proxy in its env file, in place
+/// of any set before: both spellings (programs read one or the other), and
+/// this machine itself never through it.
+fn proxy_lines(file: &str, proxy: &str) -> String {
+    let mut body = String::new();
+    for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+        body.push_str(&format!("{k}={proxy}\n"));
+    }
+    for k in ["NO_PROXY", "no_proxy"] {
+        body.push_str(&format!("{k}=127.0.0.1,localhost,::1\n"));
+    }
+    format!(
+        "touch {file}\nsed -i -E '/^(HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy)=/d' {file}\nprintf '%s' {} >> {file}\n",
+        shell_quote(&body)
+    )
 }
 
 /// Set the stack up on this machine, in the background.
@@ -1299,5 +1432,46 @@ mod jobs_list_tests {
         let others = super::jobs::all("");
         let k = others.iter().find(|j| j.kind == "test-bg-a").unwrap();
         assert_eq!(k.lines, vec!["two".to_owned()]);
+    }
+}
+
+#[cfg(test)]
+mod front_tests {
+    use super::*;
+
+    #[test]
+    fn own_certificate_replaces_on_demand() {
+        let f = own_cert_caddyfile(CADDYFILE);
+        assert!(!f.contains("on_demand"), "{f}");
+        assert!(f.contains("tls {$CREDENTIALS_DIRECTORY}/cert.pem {$CREDENTIALS_DIRECTORY}/key.pem"), "{f}");
+        assert!(f.contains("reverse_proxy 127.0.0.1:8788") && f.contains("redir https://{host}{uri}"), "{f}");
+        // Caddy itself accepts it: own_certificate_caddy_adapts (ignored test, needs the stack).
+    }
+
+    /// `caddy adapt` from the stack takes the file: needs /opt/ndexr/stack.
+    #[test]
+    #[ignore]
+    fn own_certificate_caddy_adapts() {
+        let dir = std::env::temp_dir().join(format!("cove-caddy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Caddyfile"), own_cert_caddyfile(CADDYFILE)).unwrap();
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg("set +u; . /opt/ndexr/stack/use.sh >/dev/null 2>&1 && ml Caddy >/dev/null 2>&1 && caddy adapt --config Caddyfile --adapter caddyfile")
+            .env("CREDENTIALS_DIRECTORY", "/run/credentials/cove-caddy.service")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let json = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(json.contains("/run/credentials/cove-caddy.service/cert.pem") && !json.contains("on_demand"), "{json}");
+    }
+
+    #[test]
+    fn proxy_settings() {
+        assert!(proxy_ok("http://proxy.example.org:3128") && proxy_ok("https://p.corp:8443"));
+        assert!(!proxy_ok("proxy:3128") && !proxy_ok("http://p; rm -rf /") && !proxy_ok("http://p'x"));
+        let l = proxy_lines("/etc/cove/multiuser.env", "http://p:3128");
+        assert!(l.contains("HTTPS_PROXY=http://p:3128") && l.contains("no_proxy=127.0.0.1,localhost,::1") && l.contains("sed -i -E"), "{l}");
     }
 }

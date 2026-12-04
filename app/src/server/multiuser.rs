@@ -747,6 +747,9 @@ fn port_free(p: u16) -> bool {
     TcpStream::connect_timeout(&([127, 0, 0, 1], p).into(), Duration::from_millis(100)).is_err()
 }
 
+/// The outbound proxy settings a session inherits from the server.
+pub const PROXY_VARS: [&str; 6] = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"];
+
 fn now_utc() -> String {
     let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (d, s) = (t / 86400, t % 86400);
@@ -1944,6 +1947,10 @@ fn start_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str
         .env("COVE_RELEASE", &release)
         .envs(claude.iter().flat_map(|(k, v, l)| [("COVE_CLAUDE_KIND", k.clone()), ("COVE_CLAUDE_VALUE", v.clone()), ("COVE_CLAUDE_LABEL", l.clone())]))
         .envs(crate::host::limits::job_env(limits))
+        // A company's outbound proxy (`cove setup-server --proxy`, in
+        // multiuser.env): the session's agent, git and package installs go
+        // out through it as the server does. Without it they had no way out.
+        .envs(PROXY_VARS.iter().filter_map(|k| std::env::var(k).ok().map(|v| (*k, v))))
         .current_dir(&home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

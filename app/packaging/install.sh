@@ -30,6 +30,10 @@
 #                              organisation's by default - people sign in with
 #                              their own accounts, each gets their own sessions
 #                              (cove setup-server); --single: one person's.
+#     inside a company network:  --proxy http://proxy:3128   the outbound proxy
+#                                (defaults to $https_proxy); --cert FILE
+#                                --key FILE  your certificate for the name and
+#                                *.name, PEM (no Let's Encrypt for internal names)
 #                              A stack update is a Cove update. People connect
 #                              to it from the desktop app (Connect to a server)
 #                              or a browser (operator, 2026-11-24: "no install
@@ -53,9 +57,15 @@ flag_front=""
 flag_server=""
 flag_single=""
 flag_name=""
+flag_proxy="${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}"
+flag_cert=""
+flag_key=""
 prev=""
 for a in "$@"; do
   [ "$prev" = --name ] && flag_name="$a"
+  [ "$prev" = --proxy ] && flag_proxy="$a"
+  [ "$prev" = --cert ] && flag_cert="$a"
+  [ "$prev" = --key ] && flag_key="$a"
   case "$a" in --stack|--yes|-y) flag_stack=yes ;; --no-stack) flag_stack=no ;; --front) flag_front=yes ;; --server) flag_server=yes ;; --single) flag_single=yes ;; esac
   prev="$a"
 done
@@ -101,7 +111,7 @@ if [ "$flag_server" = yes ]; then
     step "mounting the ndexr stack at /opt/ndexr/stack (CernVM-FS, root once)"
     checked "https://repo.ndexr.io/ndexr/$(uname -m)/latest/ndexr" "$tmp/ndexr"
     chmod +x "$tmp/ndexr"
-    as_root "$tmp/ndexr" install cvmfs --yes || fail "the stack was not mounted (above)"
+    as_root env NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" HTTPS_PROXY="$flag_proxy" "$tmp/ndexr" install cvmfs --yes || fail "the stack was not mounted (above)"
   fi
   [ -r /opt/ndexr/stack/use.sh ] || fail "/opt/ndexr/stack has no use.sh after the mount"
   # The newest Cove sets the server up: the stack's, or the feed's while the
@@ -136,13 +146,29 @@ if [ "$flag_server" = yes ]; then
   stack_cove() { as_root env COVE_BIN="$cove_bin" bash -c 'set +u; . /opt/ndexr/stack/use.sh >/dev/null 2>&1; ml cove >/dev/null 2>&1; exec "$COVE_BIN" "$@"' cove "$@"; }
   if [ "$flag_single" = yes ]; then set -- --user "$user"; else set --; fi
   [ -n "$flag_name" ] && set -- "$@" --name "$flag_name"
+  [ -n "$flag_proxy" ] && set -- "$@" --proxy "$flag_proxy"
   stack_cove setup-server --yes "$@" || fail "the server was not set up (above)"
+  front=""
   if [ "$flag_front" = yes ]; then
-    stack_cove setup-front --yes ||
+    if [ -n "$flag_cert$flag_key" ]; then set -- --cert "$flag_cert" --key "$flag_key"; else set --; fi
+    stack_cove setup-front --yes "$@" && front=yes ||
       printf '    %sHTTPS was not set up%s - run: sudo bash -c ". /opt/ndexr/stack/use.sh && ml cove && cove setup-front --yes"\n' "$r" "$n"
   fi
   printf '\n  %s✓ Cove runs on this server%s  %sthe newest of the stack'"'"'s and the feed'"'"'s, checked every hour%s\n\n' "$g$b" "$n" "$d" "$n"
-  printf '    %sFrom a desktop%s the Cove app: account menu, Connect to a server\n\n' "$b" "$n"
+  # What the person who runs it does next, without anyone to ask (operator,
+  # 2026-12-04: installed "inside a company where I will not be and they
+  # cannot use an agent").
+  if [ "$front" = yes ] && [ -n "$flag_name" ]; then addr="https://$flag_name/"; else addr="http://127.0.0.1:8787/ (this machine only, until HTTPS is set up)"; fi
+  if [ -n "$flag_single" ]; then
+    printf '    %sOpen%s           %s  with the token in ~%s/.config/ndexr/cove-token\n' "$b" "$n" "$addr" "$user"
+  else
+    printf '    %sOpen%s           %s\n' "$b" "$n" "$addr"
+    printf '    %sSign in%s        with a Linux account on this server; add a person with: sudo adduser <name>\n' "$b" "$n"
+    printf '    %sAdministrators%s members of sudo, wheel or cove-admin; they see %sadmin\n' "$b" "$n" "${addr%% *}"
+  fi
+  [ "$front" = yes ] && printf '    %sDNS%s            %s and *.%s must point at this server\n' "$b" "$n" "${flag_name:-the name}" "${flag_name:-the name}"
+  printf '    %sSettings%s       /etc/cove/multiuser.conf, then: sudo systemctl restart cove-multiuser\n' "$b" "$n"
+  printf '    %sThe full guide%s https://ndexr.io/server-guide.md\n\n' "$b" "$n"
   exit 0
 fi
 
@@ -211,7 +237,7 @@ if [ "$platform" != darwin ]; then
         # "ndexr shouldnt be calling apt or any other package manager"). The
         # configurator stops and says so when cvmfs2 is missing.
         # ndexr.io/agents.md lists it under "What this computer needs".
-        sudo env NDEXR_CVMFS_REPO=stack.ndexr.io NDEXR_CVMFS_HOST=cvmfs.ndexr.io bash "$tmp/cvmfs.sh" > "$tmp/stack.log" 2>&1 || true
+        sudo env NDEXR_CVMFS_REPO=stack.ndexr.io NDEXR_CVMFS_HOST=cvmfs.ndexr.io NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" bash "$tmp/cvmfs.sh" > "$tmp/stack.log" 2>&1 || true
         if [ -r "$stack/use.sh" ]; then
           stack_said="mounted at $stack"
         else
