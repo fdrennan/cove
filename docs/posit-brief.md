@@ -69,7 +69,7 @@ Each row is the essay's concern turned on us, with what is true today.
 | Licence of the IDE | MIT, with no Posit or RStudio code in it | `app/Cargo.toml:6`; `docs/ideas-and-licences.md` | none for Cove itself |
 | Licence of what we serve | **Inlet** is our modified RStudio Server, so AGPL. Its Help home links "Inlet Source Code (AGPLv3)" (patch 0017): the recipe, all 22 patches, build logs and reproduction inputs per build, on the public stack records | `docs/compliance/latest.md` checks `inlet.source-offer` (HTTP 200, running build listed), `inlet.records-match-install` (24 files byte-for-byte), `inlet.upstream-source` (sha256 pinned) daily; fetched again 2026-12-04: 200 | none; the compliance timer must keep running |
 | Positron | Not hosted anywhere since 2026-10-29, because ELv2 bars hosting it for others | CLAUDE.md, the Positron paragraph | none; keep it that way |
-| HPC launch as a paid tier | No price gate, and also **no Slurm or Kubernetes launcher in Cove**. It is only named as a Workbench feature in a comment | `app/src/server/multiuser.rs:60` | **Biggest gap for Regeneron.** "We don't charge for Slurm" means little until Cove can submit to Slurm |
+| HPC launch as a paid tier | Jobs tab (2026-12-04): a project's script goes to Slurm with `sbatch`, as the person, in the project's folder, with its stack loaded; state, output, cancel, run again. No price gate | `app/src/host/slurm.rs`, `app/src/ui/ide/jobs.rs`; live test on this box's cluster; job 99 submitted through cove.ndexr.io's API as freddy-test ran as freddy-test, exit 0 | Consoles and apps do not run on compute nodes yet, only batch jobs. No Kubernetes |
 | Who builds the binaries | The stack is built from source on our boxes, about 3,900 packages (2026-11-20) on CVMFS. R and Python go to repo.ndexr.io first, then CRAN and PyPI, with no PPM. The atlas marks any binary built elsewhere | `docs/stack-knowledge.md`; memory "repos ndexr first"; `app/src/ui/atlas/provenance.rs` | We are now the single distributor that point 5 worries about. The answer has to be reproducible builds from public recipes, not trust in us |
 | Swapping the vendor out | A project's scripts pick ndexr, EESSI or Compute Canada (`COVE_STACK`, else the first mounted) and map module names across them | `app/templates/starters/_cove/stack.sh`; `app/src/host/stacks.rs` | Cove's own code still names `/opt/ndexr/stack` on 75 lines in 16 files (counted 2026-12-04). No run on EESSI has been shown: neither /cvmfs repository is mounted on this box |
 | Leaving Cove | A project is a folder; `.cove/up.sh`, `down.sh`, `build.sh` run it with no Cove | README "Leaving Cove" (2026-12-04): a copy of amelia.ndexr.io, empty environment, no Cove: `/health` 200, page served, `down.sh` freed the port | none |
@@ -83,9 +83,10 @@ product". That is Cove's own architecture, so the work is to make it true
 everywhere and provable.
 
 1. **A Slurm launcher in Cove, free, for self-hosted Cove.**
-   - Run a console, job or app on a cluster partition through `sbatch` or
-     `srun`, with the stack's modules loaded.
-   - The single largest difference Regeneron would feel against Workbench.
+   - Batch jobs: done 2026-12-04 (the Jobs tab).
+   - Left: a console or an app on a compute node (`srun --pty` behind the
+     console; up.sh under `sbatch` with the port proxied back), the part of
+     Workbench's launcher Regeneron would use interactively.
 2. ~~Close the Inlet AGPL question.~~ Already closed, and checked daily
    (§3). This brief first listed it as open without looking; corrected
    2026-12-04.

@@ -22,6 +22,7 @@ src/
                    kernel runner envs stack apps record storage limits patches
                    pkgflow boxes recap brief messages lsp boxcomplete zippack
                    vitals localagent account shares update git secrets messenger
+                   slurm (a project's jobs on the machine's Slurm cluster)
   server.rs      `cove serve`: the UI and /api over HTTP (Unix)
   server/          what builds on it: multiuser (a serve per person), localserve,
                    mcp (Cove as a remote MCP server for Claude, docs/mcp.md),
@@ -42,7 +43,7 @@ src/
                    device paste links pick shots
     ide.rs         Workspace mode: the windows and their tabs
     ide/             its panes and parts: dock tabs term db gitview
-                     settings_tab account_tab access localstack
+                     settings_tab account_tab access localstack jobs
       gitview/         the Git window's drawing: render (the page), ruler, tree
     editor/        the editor's language knowledge: syntax edcomplete editkeys
     agent.rs       the agent tab and its conversation

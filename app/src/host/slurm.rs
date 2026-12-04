@@ -94,10 +94,30 @@ pub fn submit(dir: &str, spec: &JobSpec) -> Result<Submitted, String> {
         return Err(format!("sbatch answered {:?}, not a job id", String::from_utf8_lossy(&out.stdout)));
     }
     let _ = std::fs::rename(&tmp, jobs.join(format!("{id}.sh")));
-    let rec = JobRecord { id: id.clone(), spec: spec.clone(), submitted: stamp };
+    // What the cluster granted, which a submit policy may have cut without a
+    // word on stderr (2026-12-04: freddy-test asked for 8 CPUs, the job ran on
+    // 4, and sbatch said nothing). The record keeps what was granted.
+    let mut spec = spec.clone();
+    let mut said = said;
+    if let Some(got) = granted_cpus(&id) {
+        if got != spec.cpus.max(1) {
+            let cut = format!("Slurm gave this job {got} CPUs, not the {} asked: the cluster limits each job.", spec.cpus);
+            said = if said.is_empty() { cut } else { format!("{said} {cut}") };
+            spec.cpus = got;
+        }
+    }
+    let rec = JobRecord { id: id.clone(), spec, submitted: stamp };
     let json = serde_json::to_string_pretty(&rec).map_err(|e| e.to_string())?;
     std::fs::write(jobs.join(format!("{id}.json")), json).map_err(|e| e.to_string())?;
     Ok(Submitted { id, note: said })
+}
+
+/// The CPUs a job's script gets, from `scontrol`: CPUs/Task, what the job
+/// sees as SLURM_CPUS_PER_TASK. Not NumCPUs: job 99 asked 8, was cut to 4
+/// per task, and still showed NumCPUs=8 (whole cores, two threads each).
+fn granted_cpus(id: &str) -> Option<u32> {
+    let o = Command::new("scontrol").args(["show", "job", "-o", id]).output().ok().filter(|o| o.status.success())?;
+    String::from_utf8_lossy(&o.stdout).split_whitespace().find_map(|w| w.strip_prefix("CPUs/Task=")).and_then(|n| n.parse().ok())
 }
 
 /// Cancel a job of this project's. `scancel` refuses anyone else's job.
