@@ -40,6 +40,7 @@ src/
   ui/            everything drawn, desktop and browser alike
     mod.rs
     app.rs         the frame: header, modes, menus, dialogs, panes
+    background.rs  Background jobs: every job the session runs (host/stack.rs jobs), its whole log
     kit/           the toolkit: theme icons bar backdrop md ansi frameworks
                    device paste links pick shots
     ide.rs         Workspace mode: the windows and their tabs

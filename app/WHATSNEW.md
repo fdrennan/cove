@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T18:31Z · Background jobs: every job Cove runs for you - Publish, Build, Start, Render, Push, installs - in one window with its whole log, how long it took, Stop and Copy. Jobs in the bottom bar opens it. Publish to Posit Connect Cloud closes its dialog and opens the window on the publish, with Open once it has an address
 - 2026-12-04T18:16Z · Closing a running app's page in the Viewer (✕) stops the app too, in the console or Terminal that started it; Ctrl+C in the console with nothing selected stops what runs, as Esc does
 - 2026-12-04T18:16Z · A Shiny app's file says so: the file's bar names it (Shiny app, Shiny for Python, Streamlit, Dash) and Run App starts it, in place of Source - shiny::runApp for R, shown in the Viewer
 - 2026-12-04T18:16Z · The file's bar and the agent's message bar are icons, each named when you point at it: Save, Find, Find in files, Render, Run, Source, Run chunk, Outline, Wrap lines; Hide and Show thread have their own icon
