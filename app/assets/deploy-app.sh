@@ -24,7 +24,12 @@ set -euo pipefail
 domain="${1:?domain}" user="${2:?user}" dir="${3:?dir}"
 [[ "$domain" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]+$ ]] || { echo "not a domain: $domain"; exit 2; }
 [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "not a user: $user"; exit 2; }
-[[ -f "$dir/Cargo.toml" && -x "$dir/build-web.sh" ]] || { echo "$dir is not a Rust app (no Cargo.toml / build-web.sh)"; exit 2; }
+# build-web.sh at the root (projects before .cove/, 2026-11-01) or in
+# .cove/rust/, where Cove lays it since: a new project was refused as "not a
+# Rust app" while both were there (testb.ndexr.io, 2026-12-04).
+web=""
+for w in "$dir/.cove/rust/build-web.sh" "$dir/build-web.sh"; do [[ -x "$w" ]] && { web="$w"; break; }; done
+[[ -f "$dir/Cargo.toml" && -n "$web" ]] || { echo "$dir is not a Rust app (no Cargo.toml, or no build-web.sh at .cove/rust/ or the root)"; exit 2; }
 ROOT=/home/ubuntu/ndexr
 RUST=/usr/local/lib/cove/rust
 tc="$(ls -1d "$RUST"/rustup/toolchains/*/ 2>/dev/null | head -1)"
@@ -42,7 +47,7 @@ runuser -u "$user" -- mkdir -p "$home/tmp" "$home/.cargo"
 echo "▸ building the server (cargo, as $user)"
 as_user "cd '$dir' && cargo build --release 2>&1 | grep -E '^(error|warning: unused)|Compiling app|Finished' || true; test -x target/release/app"
 echo "▸ building the browser UI (wasm)"
-as_user "cd '$dir' && ./build-web.sh 2>&1 | tail -3"
+as_user "cd '$dir' && '$web' 2>&1 | tail -3"
 
 unit="cove-app-$domain.service"; ufile="/etc/systemd/system/$unit"
 port=""
