@@ -1,6 +1,6 @@
 {
-  "at": "2026-12-03T06:02:50Z",
-  "cove_commit": "c8e1145e",
+  "at": "2026-12-04T06:02:00Z",
+  "cove_commit": "0ba24b11",
   "counts": {
     "pass": 13,
     "fail": 0,
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "88747 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "evidence": "90536 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "88747 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "summary": "90536 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 88747,
+        "cove_lines": 90536,
         "reference_lines": 408860,
         "allow_listed": 27,
         "matches": []

@@ -1739,6 +1739,10 @@ fn next_card(ui: &mut egui::Ui, w: f32, lead: bool, title: &str, what: &str) -> 
 /// The toolbar's chip: which Claude the agent runs on, at a glance; a click
 /// opens setup on the Claude step.
 pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bool {
+    // The thread's model picker colours its Cove credit group from this.
+    if let Some(Ok(v)) = &status {
+        crate::ui::agent::note_credit(v.credit_usd);
+    }
     let (c, text, tip) = match &status {
         None => (theme::hush(), "Claude …".to_owned(), "checking which Claude your agent runs on".to_owned()),
         Some(Err(e)) => (theme::warn(), "Claude ?".to_owned(), e.clone()),
@@ -1747,10 +1751,10 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
         Some(Ok(v)) if !matches!(v.kind.as_str(), "own" | "operator") && v.credit_usd.is_some_and(|c| c > 0.0) => {
             let usd = v.credit_usd.unwrap_or(0.0);
             // On credit, a new thread starts on Haiku unless setup chose a model.
-            crate::ui::agent::suggest_model("haiku");
+            crate::ui::agent::suggest_model("credit:haiku");
             let hours = v.credit_hours.clone().unwrap_or_default();
             let c = if usd < 1.0 { theme::warn() } else { theme::ok() };
-            let r = credit_chip(ui, c, &format!("Cove credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model; any model can spend it - click to add credit"));
+            let r = credit_chip(ui, c, &format!("Cove credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model. Any model can spend it: pick one under Cove credit in a thread's model list. Click to add credit"));
             if r {
                 crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
             }

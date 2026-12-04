@@ -47,7 +47,7 @@ const PRESENTING: &str = "(Presenting: a live talk is going on. Keep what is on 
 /// wrapper strips `sub-` and runs the alias on OAuth (ndexr-claude-run).
 /// The first two stay sub-opus and sub-sonnet: the agent's and file-ask's
 /// defaults are indexes into this list.
-const MODELS: [(&str, &str); 24] = [
+const MODELS: [(&str, &str); 28] = [
     ("sub-opus", "Opus 5.5 · subscription"),
     ("sub-sonnet", "Sonnet 5.5 · subscription"),
     ("sub-fable", "Fable 5.1 · subscription"),
@@ -59,7 +59,7 @@ const MODELS: [(&str, &str); 24] = [
     ("opus", "Opus 5.5 · API"),
     ("sonnet", "Sonnet 5.5 · API"),
     ("fable", "Fable 5.1 · API"),
-    ("haiku", "Haiku 5.5, suggested on Cove credit · API"),
+    ("haiku", "Haiku 5.5 · API"),
     ("opus[1m]", "Opus 5.5, 1M context · API"),
     ("sonnet[1m]", "Sonnet 5.5, 1M context · API"),
     ("fable[1m]", "Fable 5.1, 1M context · API"),
@@ -80,20 +80,68 @@ const MODELS: [(&str, &str); 24] = [
     ("bedrock:global.anthropic.claude-haiku-5-5", "Haiku 5.5 · your Bedrock"),
     // Amazon's open model, through Cove's own gateway (secrets/gateway.rs).
     ("bedrock:us.amazon.ergo-1.0", "Ergo 1.0 (Amazon) · your Bedrock"),
+    // Cove credit, its own choice apart from Bedrock and the API (operator,
+    // 2026-12-04): ndexr's Claude, paid from the dollars an admin gave or the
+    // person bought, with nothing of their own connected. The platform strips
+    // `credit:` and meters every call (src/r/host.r on_credit). Haiku first:
+    // it is the suggested one and makes the credit last longest.
+    ("credit:haiku", "Haiku 5.5, suggested · Cove credit"),
+    ("credit:sonnet", "Sonnet 5.5 · Cove credit"),
+    ("credit:opus", "Opus 5.5 · Cove credit"),
+    ("credit:fable", "Fable 5.1 · Cove credit"),
 ];
+
+/// Cove credit the signed-in person has, in dollars, as the platform last
+/// said (setup.rs `chip`, every frame the toolbar draws): None where no
+/// credit is sold (a server of Cove's own), and the picker then leaves the
+/// Cove credit group out.
+static CREDIT: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+
+pub fn note_credit(usd: Option<f64>) {
+    *CREDIT.lock().unwrap() = usd;
+}
+
+fn credit_left() -> Option<f64> {
+    *CREDIT.lock().unwrap()
+}
+
+/// A Cove credit model, in the funded colour while there is money on it. The
+/// colour is never alone (the operator is colour blind): the heading says how
+/// much is left in words, and the rows are bold.
+fn credit_text(text: &str, funded: bool) -> RichText {
+    let t = RichText::new(text);
+    if funded { t.color(theme::ok()).strong() } else { t }
+}
 
 /// The model picker's list: subscription models, then API ones, a heading
 /// over each.
 fn model_menu(ui: &mut egui::Ui, model: &mut String) {
-    // Anthropic on a subscription, Anthropic on the API, then OpenAI.
-    let group = |m: &str| if m.starts_with("sub-") { 0 } else if m.starts_with("gpt-") { 2 } else if m.starts_with("bedrock:") { 3 } else { 1 };
-    for (g, head) in ["Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"].into_iter().enumerate() {
-        if g > 0 {
+    // Cove credit first, where it is sold, then Anthropic on a subscription,
+    // Anthropic on the API, OpenAI and Bedrock.
+    let group = |m: &str| if m.starts_with("credit:") { 0 } else if m.starts_with("sub-") { 1 } else if m.starts_with("gpt-") { 3 } else if m.starts_with("bedrock:") { 4 } else { 2 };
+    let credit = credit_left();
+    let funded = credit.is_some_and(|c| c >= 0.05);
+    let credit_head = match credit {
+        Some(c) if funded => format!("Cove credit · ${c:.2} left"),
+        _ => "Cove credit · none left".to_owned(),
+    };
+    let heads = [credit_head.as_str(), "Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"];
+    for (g, head) in heads.into_iter().enumerate() {
+        if g == 0 && credit.is_none() {
+            continue;
+        }
+        if g > usize::from(credit.is_none()) {
             ui.separator();
         }
-        ui.label(RichText::new(head).size(10.5).strong().color(theme::hush()));
+        let head = RichText::new(head).size(10.5).strong();
+        ui.label(if g == 0 && funded { head.color(theme::ok()) } else { head.color(theme::hush()) });
         for (m, l) in MODELS.iter().filter(|(m, _)| group(m) == g) {
-            ui.selectable_value(model, (*m).to_owned(), l.split(" · ").next().unwrap_or(l));
+            let name = l.split(" · ").next().unwrap_or(l);
+            let row = if g == 0 { credit_text(name, funded) } else { RichText::new(name) };
+            let r = ui.selectable_value(model, (*m).to_owned(), row);
+            if g == 0 && !funded {
+                r.on_hover_text("no Cove credit left: add some (the credit chip in the toolbar) or ask your admin for more");
+            }
         }
     }
 }
@@ -1990,7 +2038,7 @@ impl AgentPane {
             let picked = egui::ComboBox::from_id_salt(("agent-model", self.ns()))
                 .width(if narrow { 76.0 } else { 200.0 })
                 .height(480.0)
-                .selected_text(RichText::new(model).size(11.5))
+                .selected_text(if self.model.starts_with("credit:") { credit_text(model, credit_left().is_some_and(|c| c >= 0.05)) } else { RichText::new(model) }.size(11.5))
                 .show_ui(ui, |ui| model_menu(ui, &mut self.model))
                 .response;
             // Anthropic's Commercial Terms D.3 (tell people Claude's factual
@@ -1998,7 +2046,7 @@ impl AgentPane {
             // bubble and only while Claude is the agent - not a line under the
             // composer on every turn (operator, 2026-11-22: "maybe in a help
             // bubble and not when other agents are used").
-            let claude = !["gpt-", "ollama-", "opencode"].iter().any(|p| self.model.starts_with(p));
+            let claude = !["gpt-", "opencode"].iter().any(|p| self.model.starts_with(p));
             picked.on_hover_text(if claude {
                 "the model the agent runs on. It is Claude, an AI: check its work before you rely on it"
             } else {

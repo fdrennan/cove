@@ -257,6 +257,20 @@ Measured 2026-12-01 (two surveys of the root repo and of Cove + CLI).
    it goes to a per-box SQLite file (range lookup by `ip_start`), not Parquet.
    Phases B (switch readers) and C (stop Postgres writes, drop tables) are
    operator decisions.
+   **Dual-write live 2026-12-02** (0.0.182: host loop 17:40 UTC, platform-loop
+   17:50 UTC). **Checked 2026-12-04:** `nginx_requests` 26,388,648 rows, every
+   day equal to Postgres. `system_snapshots` holds every Postgres row plus 16
+   whose Postgres insert failed (`capture_snapshot`: "unnamed prepared
+   statement does not exist" through PgBouncer), so Parquet is the fuller
+   record. 2026-12-01 had fallen between the export and dual-write; exported.
+   The start day needed two hand fixes, both boundary effects of `export`
+   cutting part-pg at the first dual-written row: 7 nginx rows in the
+   boundary second 17:40:21 (ingested before dual-write began) added to
+   part-pg, and one snapshot dropped from part-pg that the dual-written part
+   held 1 µs later. That µs is R's: loop.r writes Postgres through POSIXct (a
+   double), the Parquet copy keeps chrono's exact µs, so about half of
+   Postgres's snapshot times are 1 µs early. Only a writer's first day has a
+   boundary; later days are dual-written whole.
 
 A box meets (a) and (b) after steps 1-5 for port apps; step 6 brings the Shiny
 sites along.
