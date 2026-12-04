@@ -1410,10 +1410,9 @@ pub struct Settings {
     /// seconds (refresh rate in settings)"). 0 - never set - is 3.
     #[serde(default)]
     pub refresh_secs: u8,
-    /// How this person's Amazon Bedrock access works on this server, as
-    /// setup's AI providers step asked it (#957): a key of
-    /// credentials.rs `BEDROCK_ACCESS`; "" = not answered. Asked only: Cove
-    /// does not run Claude on Bedrock this way yet.
+    /// The answer to a setup question about Bedrock access (#957), asked
+    /// 2026-11-29 to 2026-12-04 and since replaced by the Bedrock row's AWS
+    /// sign-in. Kept so cove.json files that hold it still read.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bedrock_access: String,
     /// How Cove looks and opens for this person (setup's Personalize), here

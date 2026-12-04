@@ -6,11 +6,13 @@
 Description=Cove container builder (brokered)
 After=network-online.target
 Wants=network-online.target
+# Python is the stack's, by ml (scripts/ml-exec in the ndexr repo), not apt's.
+RequiresMountsFor=/opt/ndexr/stack
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/lib/cove-container/broker.py serve
+ExecStart=/usr/local/bin/ml-exec Python/3.13.15-GCCcore-13.3.0 -- python3 /usr/local/lib/cove-container/broker.py serve
 User=ubuntu
 Group=ubuntu
 RuntimeDirectory=cove-container

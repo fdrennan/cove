@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T16:08Z · Setup's AI providers list Amazon Bedrock as a provider you can connect: sign in to your AWS there, then pick a "your Bedrock" model in the agent's menu. The old question that said Cove did not use Bedrock is gone
 - 2026-12-04T13:30Z · Cove credit is its own choice in a thread's model list, first, apart from the API and Bedrock: Haiku (suggested), Sonnet, Opus and Fable, paid from the credit you were given or bought, even if you have your own Claude connected. While there is credit, its heading says how much is left and its models are bold and coloured; with none, it says so.
 - 2026-12-04T04:30Z · Everyone starts with $20 of Cove credit for the agent. Any model can spend it; a new thread starts on Haiku 5.5, the suggested model, which makes it last longest
 - 2026-12-04T03:55Z · The picked colour vision card keeps its done, building and failed marks inside it, on a second line when the card is narrow, and the card beside it stays in its place

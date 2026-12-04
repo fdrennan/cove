@@ -289,12 +289,15 @@ pub struct Setup {
     /// Opened at one step on its own (Connect Claude from the chip, Help or
     /// an agent's refusal): that step is the whole of it, and Continue closes.
     alone: bool,
-    /// The provider panel open on the AI providers step (1 Claude, 2 OpenAI).
+    /// The provider panel open on the AI providers step (1 Claude, 2 OpenAI, 3 Bedrock).
     provider_open: u8,
     /// Build with AI chosen: setup closes onto the Agents tab.
     close_to_agent: bool,
     /// The OpenAI step: the Connect OpenAI window's content (openai.rs).
     openai: crate::ui::openai::ConnectOpenAi,
+    /// The Amazon Bedrock row: the Credentials window's content
+    /// (credentials.rs), the AWS sign-in Bedrock turns run on.
+    aws: crate::ui::credentials::Credentials,
     pub open: bool,
     step: Step,
     /// Where the person stands (None: still asking). Err: could not be asked.
@@ -354,6 +357,7 @@ impl Default for Setup {
             provider_open: 0,
             close_to_agent: false,
             openai: Default::default(),
+            aws: Default::default(),
             open: false,
             step: Step::Welcome,
             link: Default::default(),
@@ -785,6 +789,7 @@ impl Setup {
         Self::title(ui, "AI providers", "Connect one or more, or continue without AI. Each says who bills you for it.");
         let platform = env.settings.lock().unwrap().as_ref().is_some_and(|v| v.platform);
         self.refresh(env.backend, ctx, 30.0);
+        self.aws.look(env.backend, ctx);
         let claude = match self.status() {
             None => ("Checking…".to_owned(), theme::hush()),
             Some(Ok(v)) if v.own() => (format!("Connected · {}", v.label), theme::ok()),
@@ -798,11 +803,20 @@ impl Setup {
         } else {
             ("Not connected".to_owned(), theme::hush())
         };
-        let rows: [(u8, &str, &str, (String, Color32), bool); 4] = [
+        // Bedrock turns run on the person's own AWS sign-in (host/secrets.rs,
+        // since 2026-12-02). This row replaced a question that said "Cove
+        // does not use Bedrock yet" after it did (2026-12-04).
+        let bedrock = match self.aws.signed_in() {
+            None => ("Checking…".to_owned(), theme::hush()),
+            Some(Some(how)) => (format!("Signed in to AWS · {how} · billed by AWS to your account"), theme::ok()),
+            Some(None) => ("Not signed in to AWS".to_owned(), theme::hush()),
+        };
+        let rows: [(u8, &str, &str, (String, Color32), bool); 5] = [
             (1, "Claude", "Development, reasoning and agents - Cove's agent is Claude Code", claude, true),
             (2, "OpenAI", "Development, reasoning and multimodal models, through OpenAI's Codex", openai, true),
-            (3, "Gemini", "Google's models", ("Not in Cove yet".to_owned(), theme::hush()), false),
-            (4, "Custom provider", "Compatible endpoints and self-hosted models", ("Not in Cove yet".to_owned(), theme::hush()), false),
+            (3, "Amazon Bedrock", "Claude and Amazon's models on your company's own AWS account", bedrock, true),
+            (4, "Gemini", "Google's models", ("Not in Cove yet".to_owned(), theme::hush()), false),
+            (5, "Custom provider", "Compatible endpoints and self-hosted models", ("Not in Cove yet".to_owned(), theme::hush()), false),
         ];
         for (id, name, what, (state, c), can) in rows {
             let open = self.provider_open == id;
@@ -813,47 +827,14 @@ impl Setup {
             if open {
                 egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 4, top: 2, bottom: 8 }).show(ui, |ui| match id {
                     1 => self.claude_body(ui, ctx, env),
+                    3 => {
+                        ui.add(egui::Label::new(RichText::new("Sign in to AWS here. Then pick a model marked \"your Bedrock\" in the agent's model menu.").size(13.0).color(theme::text())).wrap());
+                        ui.add_space(6.0);
+                        self.aws.body(ui, ctx, env.backend);
+                    }
                     _ => self.openai_body(ui, ctx, env),
                 });
             }
-        }
-        // A server of one's own (Regeneron's case) may reach Claude through
-        // Amazon Bedrock: ask how, and keep the answer in the person's
-        // settings (#957). Only asked: the Bedrock path is not built yet.
-        if !platform {
-            self.bedrock_question(ui, ctx, env);
-        }
-    }
-
-    fn bedrock_question(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
-        let Some(current) = env.settings.lock().unwrap().as_ref().map(|v| v.settings.bedrock_access.clone()) else { return };
-        ui.add_space(10.0);
-        section(ui, "Amazon Bedrock");
-        ui.add(egui::Label::new(RichText::new("If your company runs Claude on Amazon Bedrock, how do you reach AWS on this server? Cove does not use Bedrock yet; your answer decides how it will.").size(13.0).color(theme::text())).wrap());
-        ui.add_space(4.0);
-        let mut picked = None;
-        for (key, name, what) in crate::ui::credentials::BEDROCK_ACCESS {
-            let on = current == key;
-            if ui.radio(on, RichText::new(name).size(13.5).color(theme::text_strong())).on_hover_text(what).clicked() && !on {
-                picked = Some(key);
-            }
-            if on {
-                ui.add(egui::Label::new(RichText::new(what).size(12.5).color(theme::text())).wrap());
-            }
-        }
-        if let Some(k) = picked {
-            let slot = env.settings.clone();
-            let st = {
-                let mut g = slot.lock().unwrap();
-                let Some(view) = g.as_mut() else { return };
-                view.settings.bedrock_access = k.to_owned();
-                view.settings.clone()
-            };
-            env.backend.query(Query::SaveSettings { settings: st }, ctx, move |r: Result<SettingsView, String>| {
-                if let Ok(v) = r {
-                    *slot.lock().unwrap() = Some(v);
-                }
-            });
         }
     }
 

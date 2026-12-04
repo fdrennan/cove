@@ -24,22 +24,6 @@ const WAYS: [(&str, &str); 3] = [
     ("An AWS profile here", "A profile already in ~/.aws/config: SSO, a credential process, or keys."),
 ];
 
-/// How a person's Amazon Bedrock access is meant to work on their server
-/// (operator, 2026-11-29: "we need to ask the preferred way bedrock access is
-/// supposed to happen on a server for a given scientists"; #957): (key kept in
-/// Settings `bedrock_access`, name, what it is). The Okta and profile ways are
-/// the ones above, so setup and this panel say the same thing.
-pub const BEDROCK_ACCESS: [(&str, &str, &str); 8] = [
-    ("role", "The server's IAM role", "This server runs with an IAM role that may call Bedrock: no keys on disk."),
-    ("identity-center", WAYS[0].0, WAYS[0].1),
-    ("okta", WAYS[1].0, WAYS[1].1),
-    ("profile", WAYS[2].0, WAYS[2].1),
-    ("api-key", "A Bedrock API key", "A Bedrock API key your admins issued (AWS_BEARER_TOKEN_BEDROCK)."),
-    ("access-keys", "IAM access keys", "An access key ID and secret for an IAM user."),
-    ("gateway", "A company gateway", "A gateway or proxy your company runs in front of Bedrock."),
-    ("unsure", "I don't know", "Ask my IT: they will say which of these it is."),
-];
-
 #[derive(Default)]
 pub struct Credentials {
     pub open: bool,
@@ -146,12 +130,31 @@ impl Credentials {
         }
     }
 
-    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) {
+    /// Ask once where the AWS sign-in stands, without drawing anything.
+    pub fn look(&mut self, backend: &Backend, ctx: &egui::Context) {
         if !self.asked {
             self.asked = true;
             self.draft = None;
             self.refresh(backend, ctx);
         }
+    }
+
+    /// None while asking; then the sign-in Bedrock turns would use, in
+    /// words, or None when there is none.
+    pub fn signed_in(&self) -> Option<Option<String>> {
+        match self.view.lock().unwrap().as_ref()? {
+            Ok(v) => Some(match &v.setup.login {
+                AwsLogin::None => None,
+                AwsLogin::Profile { name } => Some(format!("profile {name}")),
+                AwsLogin::IdentityCenter { .. } => Some("Okta · IAM Identity Center".to_owned()),
+                AwsLogin::Okta { .. } => Some("Okta".to_owned()),
+            }),
+            Err(_) => Some(None),
+        }
+    }
+
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) {
+        self.look(backend, ctx);
         let busy = *self.busy.lock().unwrap();
         let v = match self.view.lock().unwrap().clone() {
             None => {
