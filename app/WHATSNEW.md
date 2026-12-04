@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T18:57Z · Jobs: a job runs in the modules you pick (Runs in: the environment and anything layered on it), the project's by default, instead of a language. Cove says when the command's program (Rscript, python, julia) is in none of them and offers the change in one click, and the list shows each job's modules.
 - 2026-12-04T18:45Z · The Jobs tab shows what Cove runs for you - Publish, Build, Start, Render, Push, installs - above your cluster jobs: each with how long it took, Stop, Copy, and its whole log as it runs. Publish to Posit Connect Cloud closes its dialog and brings the Jobs tab up on the publish, with Open once it has an address; Jobs in the bottom bar does the same
 - 2026-12-04T18:16Z · Closing a running app's page in the Viewer (✕) stops the app too, in the console or Terminal that started it; Ctrl+C in the console with nothing selected stops what runs, as Esc does
 - 2026-12-04T18:16Z · A Shiny app's file says so: the file's bar names it (Shiny app, Shiny for Python, Streamlit, Dash) and Run App starts it, in place of Source - shiny::runApp for R, shown in the Viewer

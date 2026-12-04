@@ -8,14 +8,77 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText};
 
-use crate::api::{FileText, JobSpec, Query, Slurm, SlurmJob, Submitted};
+use crate::api::{FileText, JobSpec, Modules, Query, Slurm, SlurmJob, Submitted};
 use crate::backend::Backend;
+use crate::ui::kit::modules::{extra_menu, join_modules, module_menu, split_modules};
 use crate::ui::kit::theme::{self, State};
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
-/// The languages a job can load, as (spec word, what the person reads).
-const LANGS: [(&str, &str); 4] = [("r", "R"), ("python", "Python"), ("julia", "Julia"), ("shell", "Shell, no stack")];
+/// What a language's job ran in before modules were picked (host/slurm.rs
+/// `default_modules`): how a record without modules reads into the form.
+fn lang_modules(lang: &str) -> &'static str {
+    match lang {
+        "r" | "python" => "env/r4.6_py3.13-release",
+        "julia" => "Julia",
+        _ => "",
+    }
+}
+
+/// The program a command starts that a module has to give: R, Python or
+/// Julia, by the first word of its first line. None: a shell command, a
+/// script of its own, or a program the stack names some other way.
+pub fn needs(command: &str) -> Option<&'static str> {
+    let line = command.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let word = line.split_whitespace().next()?.rsplit('/').next()?;
+    Some(match word {
+        "Rscript" | "R" => "R",
+        w if w == "python" || w.starts_with("python3") || w == "pip" || w == "pip3" => "Python",
+        "julia" => "Julia",
+        _ => return None,
+    })
+}
+
+/// Whether `mods` gives `program`: Some(false) when none of them does, None
+/// when a purpose set is among them and might (its name does not say).
+pub fn gives(mods: &str, program: &str) -> Option<bool> {
+    let mut unsure = false;
+    for m in mods.split_whitespace().map(str::to_ascii_lowercase) {
+        let combo = m.starts_with("env/") && m.contains("_py");
+        let has = match program {
+            "R" => combo || m.starts_with("env/r/") || m.starts_with("r/"),
+            "Python" => combo || m.starts_with("env/python/") || m.starts_with("python/"),
+            p => m.starts_with(&format!("{}/", p.to_ascii_lowercase())) || m == p.to_ascii_lowercase(),
+        };
+        if has {
+            return Some(true);
+        }
+        unsure |= m.starts_with("env/") && !combo && !["env/r/", "env/python/", "env/rust/"].iter().any(|f| m.starts_with(f));
+    }
+    if unsure { None } else { Some(false) }
+}
+
+/// The modules that give `program`, changed as little as can be: the
+/// project's environment when it gives it, else the stack's first set that
+/// does, put in place of the environment (what is layered on it stays);
+/// Julia is layered on.
+pub fn with_program(mods: &str, program: &str, project: &str, stack: Option<&Modules>) -> Option<String> {
+    let (base, extra) = split_modules(mods);
+    if program == "Julia" {
+        let j = stack.and_then(|m| m.other.iter().find(|n| n.starts_with("Julia/")).cloned()).unwrap_or_else(|| "Julia".into());
+        let mut extra = extra;
+        extra.push(j);
+        return Some(join_modules(&base, &extra));
+    }
+    let project_base = split_modules(project).0;
+    let env = if gives(&project_base, program) == Some(true) {
+        project_base
+    } else {
+        let sets = stack.map(|m| m.env.clone()).unwrap_or_default();
+        sets.iter().find(|n| n.contains("_py")).or_else(|| sets.iter().find(|n| gives(n, program) == Some(true))).cloned().unwrap_or_else(|| lang_modules("r").into())
+    };
+    (env != base).then(|| join_modules(&env, &extra))
+}
 
 #[derive(Default)]
 pub struct JobsPane {
@@ -31,6 +94,10 @@ pub struct JobsPane {
     open: Option<String>,
     log: Slot<(String, Result<FileText, String>)>,
     log_asked: f64,
+    /// The stack's modules, for the picker; asked once.
+    modules: Slot<Modules>,
+    modules_asked: bool,
+    filter: String,
 }
 
 /// What a job's state means to the person, drawn as a mark and a word so it
@@ -96,10 +163,16 @@ impl JobsPane {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(every));
     }
 
-    /// The tab. `path`: the open project; `file`: the editor's file, relative
-    /// to it, offered as the job's command.
-    pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, file: Option<String>) {
+    /// The tab. `path`: the open project; `env`: the modules it runs in
+    /// (its .ndexr-env), a job's default; `file`: the editor's file,
+    /// relative to it, offered as the job's command.
+    pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, env: &str, file: Option<String>) {
         self.poll(backend, ctx, path);
+        if !self.modules_asked {
+            self.modules_asked = true;
+            let slot = self.modules.clone();
+            backend.query(Query::Modules, ctx, move |r: Result<Modules, String>| *slot.lock().unwrap() = Some(r.unwrap_or_else(|e| Modules { source: e, ..Default::default() })));
+        }
         let got = self.data.lock().unwrap().clone().filter(|(p, _)| p == path).map(|(_, r)| r);
         let v = match got {
             None => {
@@ -124,40 +197,45 @@ impl JobsPane {
         if self.form_for != path {
             self.form_for = path.to_owned();
             let p = v.partitions.iter().find(|p| p.default).or(v.partitions.first());
-            self.form = JobSpec { partition: p.map(|p| p.name.clone()).unwrap_or_default(), cpus: 1, mem_gb: 2, minutes: 60, lang: "r".into(), ..Default::default() };
-            if let Some((lang, cmd)) = file.as_deref().and_then(command_for) {
-                (self.form.lang, self.form.command) = (lang.into(), cmd);
-                self.form.name = file.as_deref().unwrap_or_default().rsplit('/').next().unwrap_or_default().to_owned();
+            let mods = if env.trim().is_empty() { lang_modules("r").to_owned() } else { env.trim().to_owned() };
+            self.form = JobSpec { partition: p.map(|p| p.name.clone()).unwrap_or_default(), cpus: 1, mem_gb: 2, minutes: 60, modules: mods, ..Default::default() };
+            if let Some(f) = file.as_deref() {
+                self.take_file(f, env);
             }
         }
         egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(6.0);
-            self.form_ui(ui, ctx, backend, path, &v, file.as_deref());
+            self.form_ui(ui, ctx, backend, path, env, &v, file.as_deref());
             ui.add_space(10.0);
             self.list_ui(ui, ctx, backend, path, &v);
         });
     }
 
-    fn form_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, v: &Slurm, file: Option<&str>) {
+    /// Put `file`'s command in the form, and the modules it needs when the
+    /// picked ones lack its program.
+    fn take_file(&mut self, file: &str, env: &str) {
+        let Some((_, cmd)) = command_for(file) else { return };
+        if let Some(fixed) = needs(&cmd).filter(|p| gives(&self.form.modules, p) == Some(false)).and_then(|p| with_program(&self.form.modules, p, env, self.modules.lock().unwrap().as_ref())) {
+            self.form.modules = fixed;
+        }
+        self.form.command = cmd;
+        self.form.name = file.rsplit('/').next().unwrap_or_default().to_owned();
+    }
+
+    fn form_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, env: &str, v: &Slurm, file: Option<&str>) {
         egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::moss())).corner_radius(8).inner_margin(10).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new("New job").size(14.0).strong().color(theme::text_strong()));
-                if let Some((lang, cmd)) = file.and_then(command_for) {
-                    if ui.button(format!("Run {}", file.unwrap_or_default().rsplit('/').next().unwrap_or_default())).on_hover_text(format!("the command becomes: {cmd}")).clicked() {
-                        (self.form.lang, self.form.command) = (lang.into(), cmd);
-                        self.form.name = file.unwrap_or_default().rsplit('/').next().unwrap_or_default().to_owned();
+                if let Some((f, (_, cmd))) = file.and_then(|f| Some((f, command_for(f)?))) {
+                    if ui.button(format!("Run {}", f.rsplit('/').next().unwrap_or_default())).on_hover_text(format!("the command becomes: {cmd}")).clicked() {
+                        self.take_file(f, env);
                     }
                 }
             });
             ui.add(egui::TextEdit::multiline(&mut self.form.command).hint_text("Rscript fit.R   (runs in the project's folder)").font(egui::FontId::monospace(12.5)).desired_rows(2).desired_width(f32::INFINITY));
+            self.modules_ui(ui, env);
             ui.horizontal_wrapped(|ui| {
-                ui.label("Language");
-                egui::ComboBox::from_id_salt("job-lang").selected_text(LANGS.iter().find(|l| l.0 == self.form.lang).map_or("Shell, no stack", |l| l.1)).show_ui(ui, |ui| {
-                    for (k, w) in LANGS {
-                        ui.selectable_value(&mut self.form.lang, k.to_owned(), w);
-                    }
-                });
                 ui.label("Partition");
                 egui::ComboBox::from_id_salt("job-part").selected_text(self.form.partition.clone()).show_ui(ui, |ui| {
                     for p in &v.partitions {
@@ -214,6 +292,48 @@ impl JobsPane {
         });
     }
 
+    /// "Runs in": the environment and the modules layered on it, the
+    /// project's by default; under it, whether they give the command's
+    /// program, and the change that would.
+    fn modules_ui(&mut self, ui: &mut egui::Ui, env: &str) {
+        let stack = self.modules.lock().unwrap().clone();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Runs in");
+            let w = (ui.available_width() - 260.0).clamp(160.0, 300.0);
+            module_menu(ui, "job-modules", &mut self.form.modules, &stack, w);
+            extra_menu(ui, &mut self.form.modules, &stack, &mut self.filter);
+            let project = env.trim();
+            if !project.is_empty() && self.form.modules.trim() != project && ui.small_button("Project's").on_hover_text(format!("run in the project's own modules: {project}")).clicked() {
+                self.form.modules = project.to_owned();
+            }
+            if !self.form.modules.trim().is_empty() && ui.small_button("No modules").on_hover_text("run on the node's own programs, nothing loaded (a shell job)").clicked() {
+                self.form.modules.clear();
+            }
+        });
+        let mods = self.form.modules.trim().to_owned();
+        let program = needs(&self.form.command);
+        ui.horizontal_wrapped(|ui| match (program, program.map(|p| gives(&mods, p))) {
+            (Some(p), Some(Some(false))) => {
+                let first = self.form.command.split_whitespace().next().unwrap_or_default().to_owned();
+                theme::state_mark(ui, State::Attention, &format!("{first} needs {p}, and {} gives none", if mods.is_empty() { "no module".to_owned() } else { "none of these".to_owned() }));
+                if let Some(fixed) = with_program(&mods, p, env, stack.as_ref()) {
+                    if ui.button(format!("Use {fixed}")).on_hover_text(format!("the job loads {fixed}")).clicked() {
+                        self.form.modules = fixed;
+                    }
+                }
+            }
+            (Some(p), Some(Some(true))) => {
+                theme::state_mark(ui, State::Good, &format!("{p} comes from {}", mods));
+            }
+            _ if mods.is_empty() => {
+                ui.label(RichText::new("Nothing is loaded: the command runs on the node's own programs.").size(12.5).color(theme::text()));
+            }
+            _ => {
+                ui.label(RichText::new(format!("Loads {mods}, in that order.")).size(12.5).color(theme::text()));
+            }
+        });
+    }
+
     fn list_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, v: &Slurm) {
         if v.jobs.is_empty() {
             ui.label(RichText::new("No jobs from this project yet. Each one you submit is listed here with its output.").color(theme::text()));
@@ -233,7 +353,9 @@ impl JobsPane {
                     self.open = if on { None } else { Some(j.rec.id.clone()) };
                     self.log_asked = 0.0;
                 }
-                ui.label(RichText::new(format!("{} CPU · {} · {}", j.rec.spec.cpus, if j.rec.spec.mem_gb > 0 { format!("{} GB", j.rec.spec.mem_gb) } else { "default memory".into() }, j.rec.spec.partition)).size(12.0).color(theme::text()));
+                let mods = if j.rec.spec.modules.is_empty() { lang_modules(&j.rec.spec.lang) } else { j.rec.spec.modules.as_str() };
+                let mods = if mods.is_empty() { "no modules" } else { mods };
+                ui.label(RichText::new(format!("{} CPU · {} · {} · {mods}", j.rec.spec.cpus, if j.rec.spec.mem_gb > 0 { format!("{} GB", j.rec.spec.mem_gb) } else { "default memory".into() }, j.rec.spec.partition)).size(12.0).color(theme::text()));
                 if matches!(st, State::Active | State::Attention) {
                     if ui.small_button("Cancel").clicked() {
                         cancel = Some(j.rec.id.clone());
@@ -255,7 +377,12 @@ impl JobsPane {
             });
             self.asked = 0.0;
         }
-        if let Some(spec) = again {
+        if let Some(mut spec) = again {
+            // A job from before modules were picked ran in its language's.
+            if spec.modules.is_empty() {
+                spec.modules = lang_modules(&spec.lang).to_owned();
+            }
+            spec.lang.clear();
             self.form = spec;
         }
     }
@@ -305,9 +432,24 @@ mod tests {
         assert_eq!(command_for("analysis/fit.R"), Some(("r", "Rscript analysis/fit.R".into())));
         assert_eq!(command_for("my run.py"), Some(("python", "python3 'my run.py'".into())));
         assert_eq!(command_for("server.js"), None);
+        assert_eq!((needs("Rscript fit.R"), needs("# fit\npython3.13 run.py"), needs("make all"), needs("")), (Some("R"), Some("Python"), None, None));
         let job = |state: &str, reason: &str, exit| SlurmJob { state: state.into(), reason: reason.into(), exit, ..Default::default() };
         assert_eq!(job_state(&job("PENDING", "Resources", None)).1, "waiting: for free CPUs or memory");
         assert_eq!(job_state(&job("FAILED", "", Some(3))).1, "failed, exit 3");
         assert_eq!(job_state(&job("OUT_OF_MEMORY", "", None)), (State::Failed, "out of memory".into()));
+    }
+
+    #[test]
+    fn the_modules_say_whether_they_give_the_program_and_what_would() {
+        assert_eq!(gives("env/r4.6_py3.13-release GDAL/3.10.0", "R"), Some(true));
+        assert_eq!(gives("env/R/4.6.1", "Python"), Some(false));
+        assert_eq!(gives("env/Rust/1.90 cmake/3.31", "R"), Some(false));
+        assert_eq!(gives("env/geo-2026", "R"), None, "a purpose set may carry R: no warning");
+        assert_eq!(gives("", "Julia"), Some(false));
+        let stack = Modules { env: vec!["env/R/4.6.1".into(), "env/r4.6_py3.13-release".into()], other: vec!["Julia/1.12.1".into()], ..Default::default() };
+        // The project's own environment first; what is layered on it stays.
+        assert_eq!(with_program("env/Rust/1.90 GDAL/3.10.0", "R", "env/R/4.6.1 CmdStan/2.36", Some(&stack)), Some("env/R/4.6.1 GDAL/3.10.0".into()));
+        assert_eq!(with_program("env/Rust/1.90", "Python", "", Some(&stack)), Some("env/r4.6_py3.13-release".into()));
+        assert_eq!(with_program("env/R/4.6.1", "Julia", "", Some(&stack)), Some("env/R/4.6.1 Julia/1.12.1".into()));
     }
 }

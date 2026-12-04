@@ -369,14 +369,40 @@ fn recap_prompt(hours: u32) -> String {
     format!("Recap the last {span} across all of my domains. Read what actually happened in that time - each domain's git history and uncommitted changes, agent runs and how they ended, builds, releases and deploys, failures and errors - not what anyone said they did. Write it as an executive summary: what changed and why, what it was for, what is broken or waiting on someone, and the next steps. Prose grouped by what matters, with the domain named where it helps; not a list of commits, files or request numbers. Say plainly if nothing happened.")
 }
 
-fn strip_note(ui: &mut egui::Ui, label: egui::Label) {
+fn strip_note(ui: &mut egui::Ui, label: egui::Label) -> Option<egui::Response> {
     let room = ui.available_width() - STRIP_TABS_MIN;
     if room < 60.0 {
-        return;
+        return None;
     }
-    ui.allocate_ui_with_layout(egui::vec2(room, ui.available_height()), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add(label);
-    });
+    Some(ui.allocate_ui_with_layout(egui::vec2(room, ui.available_height()), egui::Layout::right_to_left(egui::Align::Center), |ui| ui.add(label)).inner)
+}
+
+/// The console strip's note, short (operator, 2026-12-04: "bash 5.3.9 ·
+/// Prefix /opt/ndexr/stack/… · env/Rust/1.96.0 · /home/ubuntu/ndexr/src/
+/// domains/… is too long in the console"): the modules loaded, else the
+/// shell's name, and the folder only when it is not the project's own -
+/// below it as `./sub`, elsewhere with ~ for home. The whole banner and
+/// folder are its tooltip.
+fn short_where(banner: &str, cwd: &str, project: &str) -> String {
+    let parts: Vec<&str> = banner.split(" · ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    // The shell's banner: "bash 5.3.9 · Prefix <path> · <modules>" (kernel.rs `label`).
+    let what = match parts.as_slice() {
+        [b, p, m @ ..] if b.starts_with("bash ") && (p.starts_with("Prefix ") || *p == "host") => if m.is_empty() { (*b).to_owned() } else { m.join(" · ") },
+        _ => banner.to_owned(),
+    };
+    let project = project.trim_end_matches('/');
+    let cwd = cwd.trim_end_matches('/');
+    let home = crate::ui::kit::device::home_dir();
+    let folder = if cwd.is_empty() || (!project.is_empty() && cwd == project) {
+        String::new()
+    } else if let Some(sub) = (!project.is_empty()).then(|| cwd.strip_prefix(&format!("{project}/"))).flatten() {
+        format!("./{sub}")
+    } else if let Some(rest) = (!home.is_empty()).then(|| cwd.strip_prefix(home.trim_end_matches('/'))).flatten().filter(|r| r.is_empty() || r.starts_with('/')) {
+        format!("~{rest}")
+    } else {
+        cwd.to_owned()
+    };
+    [what, folder].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 /// The tab in front, Chrome's way: a body rounded at the top (convex, so
@@ -5386,8 +5412,14 @@ impl Ide {
                     self.interrupt(session, ctx);
                 }
                 ui.add_space(4.0);
-                let where_ = [v.banner.as_str(), v.cwd.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                strip_note(ui, egui::Label::new(RichText::new(where_).monospace().size(11.0).color(theme::hush())).truncate());
+                let project = self.domain.as_ref().map(|d| d.path.clone()).unwrap_or_default();
+                let full = [v.banner.as_str(), v.cwd.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+                let short = short_where(&v.banner, &v.cwd, &project);
+                if let Some(r) = strip_note(ui, egui::Label::new(RichText::new(short).monospace().size(11.0).color(theme::hush())).truncate()) {
+                    if !full.is_empty() {
+                        r.on_hover_text(RichText::new(full).monospace());
+                    }
+                }
             }
             Tab::Terminal => {
                 theme::tool_sep(ui);
@@ -10365,7 +10397,7 @@ impl Ide {
             ui.painter().hline(room.x_range(), top.bottom(), egui::Stroke::new(1.0, theme::pane_brd()));
             ui.add_space(6.0);
         }
-        self.jobs.ui(ui, ctx, &self.backend, &d.path, file);
+        self.jobs.ui(ui, ctx, &self.backend, &d.path, &d.env, file);
     }
 
     fn logs_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

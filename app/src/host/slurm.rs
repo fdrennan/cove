@@ -200,7 +200,7 @@ if [ -n "$mods" ]; then
   elif [ -r /opt/ndexr/stack/use.sh ]; then
     set +u; . /opt/ndexr/stack/use.sh >/dev/null 2>&1
   fi
-  command -v ml >/dev/null 2>&1 || type ml >/dev/null 2>&1 || fail "env: no module stack on $(hostname), so $mods cannot load"
+  command -v ml >/dev/null 2>&1 || fail "env: no module stack on $(hostname), so $mods cannot load"
   for m in $mods; do
     ml "$m" >/dev/null 2>&1 || fail "env: $m did not load on $(hostname) - ml spider ${{m%%/*}}"
   done
@@ -231,9 +231,9 @@ exit "$code"
 
 /// The module names in `list`, each a word Lmod can take (`R/4.6.1-foss-2024a`,
 /// `env/r4.6_py3.13-release`); anything else is dropped, so a name can never
-/// be shell.
+/// be shell or an option of ml's.
 fn modules(list: &str) -> Vec<&str> {
-    list.split_whitespace().filter(|m| m.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c))).collect()
+    list.split_whitespace().filter(|m| m.starts_with(|c: char| c.is_ascii_alphanumeric()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c))).collect()
 }
 
 fn sh_quote(s: &str) -> String {
@@ -381,6 +381,18 @@ mod slurm_live {
         let out = log(&dir, &ok.id).unwrap().text;
         assert_eq!((j.state.as_str(), j.exit), ("COMPLETED", Some(0)), "{out}");
         assert!(out.contains("python 3.") && out.contains("cpus=2") && out.contains("exited 0"), "{out}");
+
+        // Picked modules load in turn; one that does not stops the job before its command.
+        let picked = submit(&dir, &JobSpec { command: "Rscript -e 'cat(R.version.string, \"\\n\")'".into(), modules: "env/r4.6_py3.13-release".into(), ..Default::default() }).expect("submitted");
+        let j = wait_end(&dir, &picked.id);
+        let out = log(&dir, &picked.id).unwrap().text;
+        assert_eq!((j.state.as_str(), j.exit), ("COMPLETED", Some(0)), "{out}");
+        assert!(out.contains("modules: env/r4.6_py3.13-release") && out.contains("R version 4.6"), "{out}");
+        let missing = submit(&dir, &JobSpec { command: "echo should-not-run".into(), modules: "env/r4.6_py3.13-release NoSuchModule/1.0".into(), ..Default::default() }).expect("submitted");
+        let j = wait_end(&dir, &missing.id);
+        let out = log(&dir, &missing.id).unwrap().text;
+        assert_eq!(j.exit, Some(127), "{out}");
+        assert!(out.contains("NoSuchModule/1.0 did not load") && !out.contains("should-not-run\n"), "{out}");
 
         let bad = submit(&dir, &JobSpec { command: "echo going; exit 3".into(), lang: "shell".into(), ..Default::default() }).expect("submitted");
         let j = wait_end(&dir, &bad.id);

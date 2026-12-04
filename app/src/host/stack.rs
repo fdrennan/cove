@@ -1273,3 +1273,29 @@ two
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+#[cfg(test)]
+mod jobs_list_tests {
+    /// Background jobs lists a job as it runs and once it ends: its kind,
+    /// when it started and ended, the whole log for the one opened and the
+    /// last line for the rest.
+    #[test]
+    fn jobs_are_listed_running_then_ended_with_their_log() {
+        let a = super::jobs::start("test-bg-a", "test a".into(), "echo one; echo two".into(), None).expect("started");
+        assert!(a.running && a.kind == "test-bg-a" && a.started > 0);
+        for _ in 0..100 {
+            if !super::jobs::view("test-bg-a").running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let all = super::jobs::all("test-bg-a");
+        let j = all.iter().find(|j| j.kind == "test-bg-a").expect("listed");
+        assert_eq!(j.ok, Some(true));
+        assert!(j.ended >= j.started);
+        assert_eq!(j.lines.iter().filter(|l| !l.is_empty()).cloned().collect::<Vec<_>>(), vec!["one".to_owned(), "two".to_owned()]);
+        let others = super::jobs::all("");
+        let k = others.iter().find(|j| j.kind == "test-bg-a").unwrap();
+        assert_eq!(k.lines, vec!["two".to_owned()]);
+    }
+}

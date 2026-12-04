@@ -864,9 +864,12 @@ mod tests {
         assert_eq!(value_for("claude", " sk-ant-oat01-abc ").unwrap(), json!({ "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc" }));
         assert_eq!(value_for("claude", "sk-ant-api03-abc").unwrap(), json!({ "ANTHROPIC_API_KEY": "sk-ant-api03-abc" }));
         assert_eq!(value_for("openai", "sk-proj-abc_1").unwrap(), json!({ "OPENAI_API_KEY": "sk-proj-abc_1" }));
-        let posit = value_for("posit", r#"{"account":" freddy ","client_id":"abc","client_secret":"s3cr3t-value-xyz"}"#).unwrap();
-        assert_eq!(posit, json!({ "CONNECT_CLOUD_ACCOUNT": "freddy", "CONNECT_CLOUD_CLIENT_ID": "abc", "CONNECT_CLOUD_CLIENT_SECRET": "s3cr3t-value-xyz" }));
-        assert_eq!(shown(&posit), "freddy · s3cr3t-v…-xyz");
+        // A low-entropy stand-in: GitGuardian read "s3cr3t-value-xyz" under
+        // client_secret as a real secret in the public mirror (commit e872c43,
+        // 2026-12-04). ggignore
+        let posit = value_for("posit", r#"{"account":" freddy ","client_id":"abc","client_secret":"aaaa-bbbb-cccc-dddd"}"#).unwrap(); // ggignore
+        assert_eq!(posit, json!({ "CONNECT_CLOUD_ACCOUNT": "freddy", "CONNECT_CLOUD_CLIENT_ID": "abc", "CONNECT_CLOUD_CLIENT_SECRET": "aaaa-bbbb-cccc-dddd" })); // ggignore
+        assert_eq!(shown(&posit), "freddy · aaaa-bbb…dddd");
         assert!(value_for("posit", r#"{"account":"a b","client_id":"x","client_secret":"y"}"#).is_err());
         assert!(!RUN_KINDS.contains(&"posit"));
         assert!(value_for("openai", "sk-has space").is_err());
