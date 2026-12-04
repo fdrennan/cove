@@ -921,25 +921,20 @@ impl Setup {
         // a fold away.
         let gap = 12.0;
         let card_w = ((ui.available_width() - gap * 2.0) / 3.0).floor();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-            for p in [ThemePref::Light, ThemePref::Dark, ThemePref::System] {
-                if theme_card(ui, card_w, p, *env.theme == p, ctx) {
-                    *env.theme = p;
-                    follow_theme(p, ctx);
-                }
+        card_rows(ui, &[ThemePref::Light, ThemePref::Dark, ThemePref::System], 3, gap, |ui, p| {
+            if theme_card(ui, card_w, p, *env.theme == p, ctx) {
+                *env.theme = p;
+                follow_theme(p, ctx);
             }
         });
         egui::CollapsingHeader::new(RichText::new("More looks").size(13.0).color(theme::text_strong())).id_salt("setup-looks").show(ui, |ui| {
             let n = if ui.available_width() >= 520.0 { 3.0 } else { 2.0 };
             let card_w = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                for p in ThemePref::ALL.into_iter().filter(|p| !matches!(p, ThemePref::Light | ThemePref::Dark | ThemePref::System)) {
-                    if theme_card(ui, card_w, p, *env.theme == p, ctx) {
-                        *env.theme = p;
-                        follow_theme(p, ctx);
-                    }
+            let more: Vec<ThemePref> = ThemePref::ALL.into_iter().filter(|p| !matches!(p, ThemePref::Light | ThemePref::Dark | ThemePref::System)).collect();
+            card_rows(ui, &more, n as usize, gap, |ui, p| {
+                if theme_card(ui, card_w, p, *env.theme == p, ctx) {
+                    *env.theme = p;
+                    follow_theme(p, ctx);
                 }
             });
         });
@@ -949,23 +944,17 @@ impl Setup {
         let n = if w >= 520.0 { 3.0 } else { 1.0 };
         let card_w = ((w - gap * (n - 1.0)) / n).floor();
         section(ui, "Colour vision");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-            for v in theme::Vision::ALL {
-                if vision_card(ui, card_w, v, *env.vision == v) {
-                    *env.vision = v;
-                    theme::set_vision(ctx, v);
-                }
+        card_rows(ui, &theme::Vision::ALL, n as usize, gap, |ui, v| {
+            if vision_card(ui, card_w, v, *env.vision == v) {
+                *env.vision = v;
+                theme::set_vision(ctx, v);
             }
         });
         ui.add_space(8.0);
         section(ui, "Layout");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-            for (k, head, what) in LAYOUTS {
-                if pick_card(ui, card_w, layout_of(env.nav) == k, head, what) {
-                    set_layout(env.nav, k);
-                }
+        card_rows(ui, &LAYOUTS, n as usize, gap, |ui, (k, head, what)| {
+            if pick_card(ui, card_w, layout_of(env.nav) == k, head, what) {
+                set_layout(env.nav, k);
             }
         });
         ui.add_space(8.0);
@@ -2032,7 +2021,9 @@ fn vision_card(ui: &mut egui::Ui, w: f32, v: theme::Vision, picked: bool) -> boo
         .stroke(Stroke::new(if picked { 1.5 } else { 1.0 }, line))
         .corner_radius(10)
         .inner_margin(12);
-    let r = frame.show(ui, |ui| {
+    // Stacked inside, whatever row it sits in: in a wrapping row its name and
+    // its words had run side by side, past the card's edge (IMG_9131).
+    let r = frame.show(ui, |ui| ui.vertical(|ui| {
         ui.set_width(w - 24.0);
         ui.horizontal(|ui| {
             if picked {
@@ -2048,12 +2039,27 @@ fn vision_card(ui: &mut egui::Ui, w: f32, v: theme::Vision, picked: bool) -> boo
                 theme::state_mark(ui, theme::State::Failed, "failed");
             });
         }
-    });
+    }));
     let resp = ui.interact(r.response.rect, ui.id().with(("vision-card", v as u8)), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp.clicked()
+}
+
+/// Cards in rows of `n`, laid out row by row. A wrapping row did not wrap in
+/// setup's dialog on a phone: three full-width cards ran side by side and
+/// pushed the whole dialog past the screen's left edge (IMG_9131, 2026-12-04).
+fn card_rows<T: Copy>(ui: &mut egui::Ui, items: &[T], n: usize, gap: f32, mut card: impl FnMut(&mut egui::Ui, T)) {
+    for row in items.chunks(n.max(1)) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &it in row {
+                card(ui, it);
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
 }
 
 fn pick_card(ui: &mut egui::Ui, w: f32, picked: bool, head: &str, what: &str) -> bool {
