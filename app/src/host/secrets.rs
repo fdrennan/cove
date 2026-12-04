@@ -864,7 +864,7 @@ mod tests {
         assert_eq!(value_for("claude", " sk-ant-oat01-abc ").unwrap(), json!({ "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc" }));
         assert_eq!(value_for("claude", "sk-ant-api03-abc").unwrap(), json!({ "ANTHROPIC_API_KEY": "sk-ant-api03-abc" }));
         assert_eq!(value_for("openai", "sk-proj-abc_1").unwrap(), json!({ "OPENAI_API_KEY": "sk-proj-abc_1" }));
-        // A low-entropy stand-in: GitGuardian read "s3cr3t-value-xyz" under
+        // A low-entropy stand-in: GitGuardian read the earlier test value under
         // client_secret as a real secret in the public mirror (commit e872c43,
         // 2026-12-04). ggignore
         let posit = value_for("posit", r#"{"account":" freddy ","client_id":"abc","client_secret":"aaaa-bbbb-cccc-dddd"}"#).unwrap(); // ggignore
