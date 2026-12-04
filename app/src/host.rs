@@ -26,6 +26,7 @@ pub(crate) mod runner;
 pub(crate) mod secrets;
 #[cfg(unix)]
 pub(crate) mod shares;
+pub(crate) mod slurm;
 pub(crate) mod stack;
 pub(crate) mod stacks;
 pub(crate) mod storage;
@@ -246,6 +247,10 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Glimpse { path } => serde_json::to_value(glimpse(path)?),
         Query::ReadFile { path } => serde_json::to_value(read_file(path)?),
         Query::AppLog { path, build } => serde_json::to_value(app_log(path, *build)?),
+        Query::Slurm { path } => serde_json::to_value(slurm::view(path)?),
+        Query::SlurmSubmit { path, spec } => serde_json::to_value(slurm::submit(path, spec)?),
+        Query::SlurmCancel { path, id } => serde_json::to_value(slurm::cancel(path, id)?),
+        Query::SlurmLog { path, id } => serde_json::to_value(slurm::log(path, id)?),
         Query::SiteRequests { host } => serde_json::to_value(site_requests(host)?),
         Query::Stamps { paths } => serde_json::to_value(paths.iter().take(500).map(|p| stamp(p)).collect::<Vec<String>>()),
         Query::SiteStamp { path } => serde_json::to_value(site_stamp(path)?),
@@ -5205,7 +5210,6 @@ fn site_stamp(path: &str) -> Result<String, String> {
 /// before .cove/ (operator, 2026-11-08: "the stdout of the app needs to be
 /// seen in the cove project under logs after app"). An empty path: no log.
 fn app_log(dir: &str, build: bool) -> Result<FileText, String> {
-    use std::io::{Read, Seek, SeekFrom};
     const KEEP: u64 = 64 * 1024;
     let root = resolve(dir)?;
     // Build's output (.cove/build.sh tees it there, 2026-11-08) or the app's.
@@ -5213,9 +5217,15 @@ fn app_log(dir: &str, build: bool) -> Result<FileText, String> {
     let Some(p) = names.iter().map(|f| root.join(f)).find(|p| p.is_file()) else {
         return Ok(FileText { path: String::new(), text: String::new() });
     };
-    let mut f = std::fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(FileText { path: p.display().to_string(), text: tail_text(&p, KEEP)? })
+}
+
+/// The last `keep` bytes of a log, from a whole line, its colours kept.
+pub(crate) fn tail_text(p: &Path, keep: u64) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let from = len.saturating_sub(KEEP);
+    let from = len.saturating_sub(keep);
     f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
@@ -5226,7 +5236,7 @@ fn app_log(dir: &str, build: bool) -> Result<FileText, String> {
             text.drain(..=i);
         }
     }
-    Ok(FileText { path: p.display().to_string(), text: keep_colour(&text) })
+    Ok(keep_colour(&text))
 }
 
 /// The shared web server's access log: every site's requests, in nginx.conf's

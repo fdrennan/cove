@@ -871,13 +871,16 @@ pub fn statement_at(text: &str, cursor: usize, lang: Lang) -> (String, usize) {
         first = n + 1;
     }
     let first = first.min(lines.len().saturating_sub(1));
-    let first = if lines[first].trim().is_empty() { first } else { statement_start(&lines, first, lang) };
+    let scans = scan_lines(&lines);
+    let first = if lines[first].trim().is_empty() { first } else { statement_start(&lines, &scans, first, lang) };
     let mut last = first;
     loop {
-        let mut depth: i32 = lines[first..=last].iter().map(|l| bracket_depth(l)).sum();
-        while depth > 0 && last + 1 < lines.len() {
+        let mut depth: i32 = scans[first..=last].iter().map(LineScan::depth).sum();
+        // Open brackets, or a string still open at the line's end (an SQL
+        // query in sprintf("...") over ten lines): the statement goes on.
+        while (depth > 0 || scans[last].ends_in_string) && last + 1 < lines.len() {
             last += 1;
-            depth += bracket_depth(lines[last]);
+            depth += scans[last].depth();
         }
         if lang == Lang::R && hangs(lines[last]) && last + 1 < lines.len() {
             last += 1;
@@ -901,12 +904,12 @@ pub fn statement_at(text: &str, cursor: usize, lang: Lang) -> (String, usize) {
 }
 
 /// The line the statement holding line `n` starts on (statement_at).
-fn statement_start(lines: &[&str], n: usize, lang: Lang) -> usize {
+fn statement_start(lines: &[&str], scans: &[LineScan], n: usize, lang: Lang) -> usize {
     // The brackets open at the start of each line, as (bracket, line).
     let open_before = |n: usize| {
         let mut stack: Vec<(char, usize)> = Vec::new();
-        for (i, l) in lines[..n].iter().enumerate() {
-            for c in code_brackets(l) {
+        for (i, sc) in scans[..n].iter().enumerate() {
+            for &c in &sc.brackets {
                 match c {
                     '(' | '[' | '{' => stack.push((c, i)),
                     _ => {
@@ -918,11 +921,15 @@ fn statement_start(lines: &[&str], n: usize, lang: Lang) -> usize {
         stack
     };
     let mut first = n;
+    // A line inside a string that began above: back to the line it began on.
+    while first > 0 && scans[first - 1].ends_in_string {
+        first -= 1;
+    }
     let mut stack = open_before(first);
     // The line closes brackets opened above it: back to the outermost.
     let mut held = stack.len();
     let mut low = held;
-    for c in code_brackets(lines[first]) {
+    for &c in &scans[first].brackets {
         if matches!(c, '(' | '[' | '{') {
             held += 1;
         } else {
@@ -947,7 +954,7 @@ fn statement_start(lines: &[&str], n: usize, lang: Lang) -> usize {
         // carries on into this one.
         let prev = (0..first).rev().find(|&i| !lines[i].trim().is_empty());
         match prev {
-            Some(p) if lang == Lang::R && hangs(lines[p]) && open_before(p).len() == stack.len() => {
+            Some(p) if lang == Lang::R && !scans[p].ends_in_string && hangs(lines[p]) && open_before(p).len() == stack.len() => {
                 first = p;
                 stack = open_before(first);
             }
@@ -957,30 +964,54 @@ fn statement_start(lines: &[&str], n: usize, lang: Lang) -> usize {
     first
 }
 
-/// The brackets on a line, in order, outside strings and comments.
-fn code_brackets(line: &str) -> Vec<char> {
-    let mut out = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for c in line.chars() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == q {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '#' => break,
-            '"' | '\'' | '`' => quote = Some(c),
-            '(' | '[' | '{' | ')' | ']' | '}' => out.push(c),
-            _ => {}
-        }
+/// What a line holds for finding statements: its brackets in order, outside
+/// strings and comments, and whether a string is still open at its end.
+/// Read over the whole text, not a line at a time: a string spanning lines
+/// (an SQL query in `sprintf("...")`) reset at each line break, so a `(` in
+/// its text counted as code and the statement ran on to the end of the
+/// function (operator's screenshot, 2026-12-04: the debugger's band over
+/// lines 545-560 for a statement ending at 551).
+#[derive(Default)]
+struct LineScan {
+    brackets: Vec<char>,
+    ends_in_string: bool,
+}
+
+impl LineScan {
+    fn depth(&self) -> i32 {
+        self.brackets.iter().map(|c| if matches!(c, '(' | '[' | '{') { 1 } else { -1 }).sum()
     }
-    out
+}
+
+fn scan_lines(lines: &[&str]) -> Vec<LineScan> {
+    let mut quote: Option<char> = None;
+    lines
+        .iter()
+        .map(|line| {
+            let mut out = LineScan::default();
+            let mut escaped = false;
+            for c in line.chars() {
+                if let Some(q) = quote {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == q {
+                        quote = None;
+                    }
+                    continue;
+                }
+                match c {
+                    '#' => break,
+                    '"' | '\'' | '`' => quote = Some(c),
+                    '(' | '[' | '{' | ')' | ']' | '}' => out.brackets.push(c),
+                    _ => {}
+                }
+            }
+            out.ends_in_string = quote.is_some();
+            out
+        })
+        .collect()
 }
 
 /// An R line that ends on an infix operator, so the statement goes on below:
@@ -1045,30 +1076,9 @@ fn run_span(text: &str, at: usize, lang: Lang) -> Option<(usize, usize)> {
 }
 
 /// Opened minus closed brackets on a line, outside strings and comments.
+#[cfg(test)]
 fn bracket_depth(line: &str) -> i32 {
-    let mut depth = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for c in line.chars() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == q {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '#' => break,
-            '"' | '\'' | '`' => quote = Some(c),
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    depth
+    scan_lines(&[line])[0].depth()
 }
 
 /// Take a key press out of this frame's events before a widget sees it.
@@ -6007,12 +6017,23 @@ impl Ide {
                         LineKind::Error => ace::error(),
                         LineKind::System => theme::hush(),
                     };
-                    ui.horizontal(|ui| {
-                        ui.set_height(line_h);
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let (bar, _) = ui.allocate_exact_size(egui::vec2(2.0, line_h), egui::Sense::hover());
-                        ui.painter().rect_filled(bar, 0.0, band.color().gamma_multiply(0.6));
-                        let text = if text.is_empty() { " " } else { text };
+                    // Each row exactly line_h tall, allocated before its line
+                    // goes in: `set_height` is a floor, and a line with a
+                    // glyph from a fallback font (the ⓘ a log helper prints)
+                    // laid out taller, so show_rows' size and the drawn page
+                    // disagreed and, stuck to the bottom, the page bounced
+                    // between two offsets every frame (operator's screenshot,
+                    // 2026-12-04: "the console is looking blurry again").
+                    let text = if text.is_empty() { " " } else { text };
+                    let text_w = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), line_font.clone(), color)).size().x;
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(text_w + 16.0), line_h), egui::Sense::hover());
+                    let bar = egui::Rect::from_min_size(rect.min, egui::vec2(2.0, line_h));
+                    ui.painter().rect_filled(bar, 0.0, band.color().gamma_multiply(0.6));
+                    let cell = egui::Rect::from_min_max(rect.min + egui::vec2(8.0, 0.0), rect.max);
+                    // A child the page does not allocate for: what it draws
+                    // cannot make the row taller than the rect above.
+                    {
+                        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)));
                         // The line a full-screen program leaves (console_rows)
                         // takes you there (operator, 2026-11-25: "clicking
                         // terminal from the console should open the terminal
@@ -6025,7 +6046,7 @@ impl Ide {
                         } else {
                             ui.add(egui::Label::new(egui::RichText::new(text).font(line_font.clone()).color(color)).extend());
                         }
-                    });
+                    }
                 }
             });
             self.console_rect = Some(out.inner_rect);
@@ -12290,6 +12311,19 @@ mod tests {
         // shiny's server: the closing "})" runs the observer it ends.
         let src = "server <- function(input, output) {\n  observe({\n    x()\n  })\n}\n";
         assert_eq!(statement_at(src, src.find("})").unwrap(), Lang::R).0, "  observe({\n    x()\n  })");
+    }
+
+    #[test]
+    fn a_string_over_several_lines_is_one_statement_with_its_call() {
+        // db_manager.r, stopped on line 545 (operator's screenshot, 2026-12-04):
+        // the band ran to the function's end, past the statement's last line.
+        let src = "f <- function() {\n  if (interactive()) browser()\n  DBI::dbExecute(con, sprintf(\"\n    CREATE TABLE %s.gene_set AS\n    SELECT \\\"Gene Set Name\\\" AS gene_set_name,\n      CASE WHEN starts_with(\\\"Gene Set Name\\\", 'HALLMARK_') THEN 'x'\n      ELSE 'y' END AS source\n    FROM read_csv('%s', header = true)\n  \", quoted_catalog, gsub(\"'\", \"''\", path, fixed = TRUE)))\n  log$log_success(\"done\")\n  pool\n}\n";
+        let call = &src[src.find("  DBI::").unwrap()..src.find("\n  log$").unwrap()];
+        assert_eq!(statement_at(src, src.find("DBI::").unwrap(), Lang::R).0, call);
+        // From inside the string, the same statement.
+        assert_eq!(statement_at(src, src.find("CASE WHEN").unwrap(), Lang::R).0, call);
+        assert_eq!(statement_at(src, src.find("log$").unwrap(), Lang::R).0, "  log$log_success(\"done\")");
+        assert_eq!(run_span(src, src.find("DBI::").unwrap(), Lang::R), Some((3, 9)));
     }
 
     #[test]

@@ -332,6 +332,15 @@ pub enum Query {
     /// writes, as up.sh redirects it - the Logs tab follows it.
     /// `build` true: the last Build's output (.cove/run/build.log) instead.
     AppLog { path: String, #[serde(default)] build: bool },
+    /// This machine's Slurm cluster and the jobs the project at `path`
+    /// submitted (host/slurm.rs). `here` false: no cluster to submit to.
+    Slurm { path: String },
+    /// Submit a job from the project at `path`: sbatch, as the person, with
+    /// the project's stack loaded. Answers `Submitted`.
+    SlurmSubmit { path: String, spec: JobSpec },
+    SlurmCancel { path: String, id: String },
+    /// The end of a job's output (.cove/run/jobs/<id>.log).
+    SlurmLog { path: String, id: String },
     /// The requests the web server has answered for one of the person's own
     /// sites (host.rs `site_requests`): what every app - Shiny, React, Rust,
     /// Python, Julia - is doing, read from the one place all of them pass
@@ -1199,6 +1208,78 @@ pub struct Listing {
     /// The absolute folder listed (after resolving ~ and ..).
     pub path: String,
     pub entries: Vec<DirEntry>,
+}
+
+/// What a job asks Slurm for (the Jobs tab's form; host/slurm.rs writes it
+/// into the batch script). Zero memory or minutes: the partition's default.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobSpec {
+    pub name: String,
+    /// Shell, run in the project's folder: `Rscript fit.R`, `python run.py`.
+    pub command: String,
+    /// "r", "python" or "julia" loads that language's stack; "shell" none.
+    pub lang: String,
+    pub partition: String,
+    pub cpus: u32,
+    pub mem_gb: u32,
+    pub minutes: u32,
+}
+
+/// A submitted job as `.cove/run/jobs/<id>.json` keeps it.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct JobRecord {
+    pub id: String,
+    pub spec: JobSpec,
+    /// Unix seconds.
+    pub submitted: u64,
+}
+
+/// A job as the Jobs tab shows it.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct SlurmJob {
+    pub rec: JobRecord,
+    /// Slurm's word: PENDING, RUNNING, COMPLETED, FAILED, CANCELLED,
+    /// TIMEOUT, OUT_OF_MEMORY; ENDED when nothing says how.
+    pub state: String,
+    /// Why it waits (Resources, Priority), while pending.
+    pub reason: String,
+    pub elapsed: String,
+    pub limit: String,
+    pub nodes: String,
+    pub exit: Option<i32>,
+    /// Its log's path; empty before the job has written one.
+    pub out: String,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Partition {
+    pub name: String,
+    pub default: bool,
+    pub up: bool,
+    pub time_limit: String,
+    pub nodes: u32,
+    /// Nodes idle or partly used.
+    pub free_nodes: u32,
+    /// The largest node's CPUs and memory.
+    pub cpus: u32,
+    pub mem_mb: u64,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Slurm {
+    pub here: bool,
+    pub why: String,
+    pub partitions: Vec<Partition>,
+    /// Newest first.
+    pub jobs: Vec<SlurmJob>,
+}
+
+/// sbatch's answer: the job's id, and anything Slurm said about the request
+/// (a clamped size, from the cluster's submit policy).
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Submitted {
+    pub id: String,
+    pub note: String,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
