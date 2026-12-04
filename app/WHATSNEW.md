@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T17:55Z · Publish to Posit Connect Cloud from the App pane, as in RStudio: Shiny (R or Python), Streamlit, Dash, Quarto, R Markdown, Jupyter notebooks and static pages. The window says first that it is Posit's hosting, outside ndexr; you pick the title and tick the files (hidden files and supporting_docs never go), Posit's own rsconnect sends them, and the address opens when it lands. A second Publish updates the same content
 - 2026-12-04T17:50Z · Posit Connect Cloud's account and client credentials are kept like your Claude and OpenAI keys: in your own AWS Secrets Manager, from Help › Credentials, with Remove and moving a key kept on this computer into AWS
 - 2026-12-04T17:29Z · Export any project, whole, as .zip or .tar.gz: every file and its history, from ☰ › Project › Export or a site's menu in Sites. Archive and Delete offer the same export first, before the folder goes
 - 2026-12-04T17:18Z · Files can wrap long lines: Wrap: on / off in the file's bar, or Alt+Z. Each line number stays beside the start of its line, and the choice is remembered for every file
