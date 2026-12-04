@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T20:10Z · cove.ndexr.io seats five people at a time. When all five are in use, Cove shows your place in line and opens by itself when a seat frees, 3 minutes after someone closes Cove.
 - 2026-12-04T19:20Z · Credentials and connections (Claude, OpenAI, Posit Connect Cloud, AWS, Bedrock) are out of Help: the key in the top bar opens them, and so do the Cove menu and Project. The window is redrawn: numbered steps, a card per key with kept or not kept in words, fields lined up at one width, and it keeps its size while it loads.
 - 2026-12-04T19:18Z · Setting up the software stack no longer installs the CernVM-FS client for you. Install it first (ndexr.io/agents.md lists what a computer needs); Set up and the installer say so if it is missing.
 - 2026-12-04T19:05Z · The Console's strip says only what the shell runs in (env/Rust/1.96.0) and its folder when it is not the project's (./app, ~/tmp); the bash version, the stack's prefix path and the full folder are in its tooltip.
