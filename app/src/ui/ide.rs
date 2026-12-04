@@ -392,7 +392,8 @@ fn short_where(banner: &str, cwd: &str, project: &str) -> String {
     };
     let project = project.trim_end_matches('/');
     let cwd = cwd.trim_end_matches('/');
-    let home = crate::ui::kit::device::home_dir();
+    // Home from the path itself: the browser build has no $HOME of the machine's.
+    let home = cwd.strip_prefix("/home/").and_then(|r| r.split('/').next()).map(|u| format!("/home/{u}")).unwrap_or_default();
     let folder = if cwd.is_empty() || (!project.is_empty() && cwd == project) {
         String::new()
     } else if let Some(sub) = (!project.is_empty()).then(|| cwd.strip_prefix(&format!("{project}/"))).flatten() {
@@ -12248,7 +12249,18 @@ fn human_bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{tab_moves, TabMove};
+    use super::{short_where, tab_moves, TabMove};
+
+    #[test]
+    fn the_console_note_is_the_modules_and_a_short_folder() {
+        let b = "bash 5.3.9 · Prefix /opt/ndexr/stack/x86_64-pc-linux-gnu/prefix/x86_64-pc-linux-gnu · env/Rust/1.96.0";
+        let p = "/home/ubuntu/ndexr/src/domains/drennanfreddy/cove.ndexr.io";
+        assert_eq!(short_where(b, p, p), "env/Rust/1.96.0");
+        assert_eq!(short_where(b, &format!("{p}/app/src"), p), "env/Rust/1.96.0 · ./app/src");
+        assert_eq!(short_where(b, "/home/ubuntu/tmp", p), "env/Rust/1.96.0 · ~/tmp");
+        assert_eq!(short_where("bash 5.3.9 · host", "/srv/x", ""), "bash 5.3.9 · /srv/x");
+        assert_eq!(short_where("R 4.6.1", "", p), "R 4.6.1");
+    }
 
     #[test]
     fn a_tabs_moves_are_named_for_the_way_the_list_runs() {

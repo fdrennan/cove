@@ -430,8 +430,10 @@ pub fn build(report: bool) -> Result<JobView, String> {
     jobs::start("stack", "Building the ndexr stack here".into(), cmd, None)
 }
 
-/// The setup's root script: on Gentoo the client from emerge and the verified
-/// configurator (setup's note), elsewhere `ndexr install cvmfs --yes`.
+/// The setup's root script: on Gentoo the verified configurator (setup's
+/// note), elsewhere `ndexr install cvmfs --yes`. The CernVM-FS client is a
+/// prerequisite on both: until 2026-12-04 this emerged net-fs/cvmfs (operator:
+/// "ndexr shouldnt be calling apt or any other package manager").
 /// `get` tries again over IPv4 alone: Gentoo's curl resolves names itself
 /// (c-ares), and a home router answered its IPv6 lookup of repo.ndexr.io with
 /// nothing - "Could not resolve host ... answer with no data" - while the
@@ -448,7 +450,7 @@ fn install_script(cli: &str) -> String {
     format!(
         "real=$(command -v curl) && shim=$(mktemp -d) && printf '#!/bin/sh\\nexec %s \"$@\" --retry 6 --retry-all-errors --retry-delay 2\\n' \"$real\" > \"$shim/curl\" && chmod 755 \"$shim/curl\" && PATH=\"$shim:$PATH\" && export PATH\n\
          if command -v emerge >/dev/null 2>&1; then\n\
-         command -v cvmfs2 >/dev/null 2>&1 || {{ echo '$ emerge --noreplace net-fs/cvmfs   (Gentoo: the CernVM-FS client from its own tree, built from source - some minutes)'; emerge --noreplace --quiet-build=y net-fs/cvmfs || exit 1; }}\n\
+         command -v cvmfs2 >/dev/null 2>&1 || {{ echo 'the CernVM-FS client (cvmfs2) is not installed - install it first (ndexr.io/agents.md, What this computer needs); Cove and ndexr run no package manager'; exit 1; }}\n\
          u={u}; f=$(mktemp)\n\
          get() {{ curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 \"$@\" || curl -4 -fsSL --retry 2 --retry-delay 2 \"$@\"; }}\n\
          get \"$u\" -o \"$f\" || {{ echo \"could not download $u - this computer's DNS or network failed; Set up again tries once more\"; exit 1; }}\n\
@@ -1174,7 +1176,7 @@ mod tests {
     #[test]
     fn the_setup_script_parses_on_every_branch() {
         let sh = super::install_script("/x/ndexr");
-        assert!(sh.contains("emerge --noreplace") && sh.contains("install cvmfs --yes"));
+        assert!(!sh.contains("emerge --noreplace") && sh.contains("install cvmfs --yes"));
         let o = std::process::Command::new("bash").args(["-n", "-c", &sh]).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }

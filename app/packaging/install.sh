@@ -178,8 +178,9 @@ fi
 # its software (operator, 2026-11-21: "the cove installer when its running on
 # a server somewhere or just generally should ask the user if they would like
 # to mount the stack"). It is the published configurator `ndexr install cvmfs`
-# and Cove's own Set up run (install/cvmfs.sh, its sha256 checked): the
-# CernVM-FS client, an fstab line, /opt/ndexr/stack mounted. Root, once.
+# and Cove's own Set up run (install/cvmfs.sh, its sha256 checked): with the
+# CernVM-FS client already installed, an fstab line, /opt/ndexr/stack mounted.
+# Root, once.
 # `curl | sh` reads this script on stdin, so the question goes to the terminal;
 # with none (a provisioning script), COVE_MOUNT_STACK=yes|no answers it, else
 # the one command is printed and nothing waits.
@@ -205,12 +206,12 @@ if [ "$platform" != darwin ]; then
       y|Y|yes|YES|Yes)
         step "mounting the ndexr stack at $stack (sudo)"
         checked "https://repo.ndexr.io/ndexr/install/cvmfs.sh" "$tmp/cvmfs.sh"
-        # Gentoo's client comes from its own tree; the configurator installs
-        # it everywhere else (as Cove's Set up does, stack.rs setup_script).
-        if command -v emerge >/dev/null 2>&1 && ! command -v cvmfs2 >/dev/null 2>&1; then
-          sudo emerge --noreplace --quiet-build=y net-fs/cvmfs > "$tmp/stack.log" 2>&1 || true
-        fi
-        sudo env NDEXR_CVMFS_REPO=stack.ndexr.io NDEXR_CVMFS_HOST=cvmfs.ndexr.io bash "$tmp/cvmfs.sh" >> "$tmp/stack.log" 2>&1 || true
+        # The CernVM-FS client is a prerequisite, like the kernel: neither this
+        # installer nor the configurator installs it (operator, 2026-12-04:
+        # "ndexr shouldnt be calling apt or any other package manager"). The
+        # configurator stops and says so when cvmfs2 is missing.
+        # ndexr.io/agents.md lists it under "What this computer needs".
+        sudo env NDEXR_CVMFS_REPO=stack.ndexr.io NDEXR_CVMFS_HOST=cvmfs.ndexr.io bash "$tmp/cvmfs.sh" > "$tmp/stack.log" 2>&1 || true
         if [ -r "$stack/use.sh" ]; then
           stack_said="mounted at $stack"
         else
