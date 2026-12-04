@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T03:55Z · The picked colour vision card keeps its done, building and failed marks inside it, on a second line when the card is narrow, and the card beside it stays in its place
 - 2026-12-04T03:45Z · Your preferences line up: the colour vision and layout cards in a row are the same size, each with its name above its words, and none runs past the dialog's edge; on a phone they stack one under another and the page no longer runs off the left of the screen
 - 2026-12-04T03:16Z · Your look follows you: theme, colour vision, tabs along the top, down the side or as icons, and the view Cove opens in (Workspace, Sites, Builds, Atlas or Account) are kept with your settings, so every browser and the desktop open the same way. Setup's Personalize and Global Options › Look set them, and once a week Cove shows them to you to keep or change
 - 2026-12-04T03:10Z · The R, Python and Julia consoles run on the stack you picked under Tools › Global Options › Stack, as projects already did: on EESSI or Compute Canada's stack they load that stack's own R, Python or Julia. They had needed the ndexr stack whatever was picked

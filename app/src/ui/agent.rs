@@ -59,7 +59,7 @@ const MODELS: [(&str, &str); 24] = [
     ("opus", "Opus 5.5 · API"),
     ("sonnet", "Sonnet 5.5 · API"),
     ("fable", "Fable 5.1 · API"),
-    ("haiku", "Haiku 5.5 · API"),
+    ("haiku", "Haiku 5.5, suggested on Cove credit · API"),
     ("opus[1m]", "Opus 5.5, 1M context · API"),
     ("sonnet[1m]", "Sonnet 5.5, 1M context · API"),
     ("fable[1m]", "Fable 5.1, 1M context · API"),
@@ -531,6 +531,17 @@ pub fn set_defaults(model: &str, mode: &str) {
     }
     if mode.is_empty() || MODES.iter().any(|(m, _, _)| *m == mode) {
         d.1 = mode.to_owned();
+    }
+}
+
+/// A default for someone who has not picked one in setup: Cove credit on
+/// ndexr's Claude suggests Haiku 5.5 (operator, 2026-12-04: "we say haiku (we
+/// suggest they use it) they can select the others"). A choice made in setup,
+/// or in the picker, is never overridden.
+pub fn suggest_model(model: &str) {
+    let mut d = DEFAULTS.lock().unwrap();
+    if d.0.is_empty() && MODELS.iter().any(|(m, _)| *m == model) {
+        d.0 = model.to_owned();
     }
 }
 

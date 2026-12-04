@@ -944,7 +944,7 @@ impl Setup {
         let n = if w >= 520.0 { 3.0 } else { 1.0 };
         let card_w = ((w - gap * (n - 1.0)) / n).floor();
         section(ui, "Colour vision");
-        let marks = 22.0;
+        let marks = vision_marks(ui, card_w).1 + 6.0;
         card_rows(ui, &theme::Vision::ALL, n as usize, gap, |ui, v| pick_card_h(ui, card_w, vision_words(v), marks), |ui, v, tall| {
             if vision_card(ui, card_w, tall, v, *env.vision == v) {
                 *env.vision = v;
@@ -1746,9 +1746,11 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
         // a click goes to buy more (billing.ndexr.io), then back.
         Some(Ok(v)) if !matches!(v.kind.as_str(), "own" | "operator") && v.credit_usd.is_some_and(|c| c > 0.0) => {
             let usd = v.credit_usd.unwrap_or(0.0);
+            // On credit, a new thread starts on Haiku unless setup chose a model.
+            crate::ui::agent::suggest_model("haiku");
             let hours = v.credit_hours.clone().unwrap_or_default();
             let c = if usd < 1.0 { theme::warn() } else { theme::ok() };
-            let r = credit_chip(ui, c, &format!("Cove credit · ${usd:.2}"), &format!("{hours} of building on Sonnet - click to add credit"));
+            let r = credit_chip(ui, c, &format!("Cove credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model; any model can spend it - click to add credit"));
             if r {
                 crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
             }
@@ -1761,7 +1763,7 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
             (theme::alt(), "Connect Claude".to_owned(), v.detail.clone())
         }
         Some(Ok(v)) if v.kind == "none" && !v.seat_allowed.unwrap_or(false) => {
-            if credit_chip(ui, theme::alt(), "Add Cove credit", "pay ahead and build at once on Sonnet - or connect your own Claude in setup") {
+            if credit_chip(ui, theme::alt(), "Add Cove credit", "pay ahead and build at once, on Haiku or any model - or connect your own Claude in setup") {
                 crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
             }
             return false;
@@ -2018,18 +2020,41 @@ fn vision_words(v: theme::Vision) -> &'static str {
     }
 }
 
+/// The three state marks under a colour vision's words: where each goes
+/// (from the words' left edge) and the height they take. They wrap to a new
+/// line rather than run past the card: "failed" stood outside Red-green safe
+/// at three cards a row (2026-12-04).
+fn vision_marks(ui: &mut egui::Ui, w: f32) -> (Vec<(theme::State, &'static str, egui::Vec2)>, f32) {
+    const LINE: f32 = 20.0;
+    let room = w - 52.0;
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut out = Vec::new();
+    for (st, word) in [(theme::State::Good, "done"), (theme::State::Attention, "building"), (theme::State::Failed, "failed")] {
+        let tw = ui.fonts_mut(|f| f.layout_no_wrap(word.to_owned(), egui::FontId::proportional(12.5), theme::text()).size().x);
+        let iw = 14.0 + ui.spacing().item_spacing.x + tw + 4.0;
+        if x > 0.0 && x + iw > room {
+            (x, y) = (0.0, y + LINE);
+        }
+        out.push((st, word, egui::vec2(x, y)));
+        x += iw + 10.0;
+    }
+    (out, y + LINE)
+}
+
 fn vision_card(ui: &mut egui::Ui, w: f32, tall: f32, v: theme::Vision, picked: bool) -> bool {
     let (clicked, rect) = pick_card_sized(ui, w, tall, picked, v.label(), vision_words(v));
     if picked {
-        // The marks in the colours just picked, each with its word, along the
-        // card's foot.
-        let foot = egui::Rect::from_min_max(egui::pos2(rect.left() + 40.0, rect.bottom() - 30.0), egui::pos2(rect.right() - 8.0, rect.bottom() - 8.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(foot).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            theme::state_mark(ui, theme::State::Good, "done");
-            theme::state_mark(ui, theme::State::Attention, "building");
-            theme::state_mark(ui, theme::State::Failed, "failed");
-        });
+        // The marks in the colours just picked, each with its word. Drawn in
+        // child UIs that take no room in the row: placed with the row's own
+        // UI they moved the next card right, past the dialog's edge.
+        let job = egui::text::LayoutJob::simple(vision_words(v).to_owned(), egui::FontId::proportional(12.5), theme::text(), w - 52.0);
+        let words_h = ui.fonts_mut(|f| f.layout_job(job)).size().y;
+        let top = egui::pos2(rect.left() + 40.0, rect.top() + 34.0 + words_h + 6.0);
+        for (st, word, at) in vision_marks(ui, w).0 {
+            let r = egui::Rect::from_min_size(top + at, egui::vec2(w - 52.0 - at.x, 20.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)));
+            theme::state_mark(&mut child, st, word);
+        }
     }
     clicked
 }
