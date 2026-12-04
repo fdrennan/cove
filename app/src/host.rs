@@ -3073,9 +3073,13 @@ pub(crate) fn free_app_port_except(also: &[u16]) -> Result<u16, String> {
     if let Ok(t) = std::fs::read_to_string(ports_file()) {
         taken.extend(t.split_whitespace().filter_map(|p| p.parse::<u16>().ok()));
     }
+    // 8830-8999 first, as before; then 11000-11999, which nothing else on the
+    // box uses. The first block had 28 of 170 left when the apps.ndexr.io
+    // template showcase needed ~70 (2026-12-04).
     (8830..=8999)
+        .chain(11000..=11999)
         .find(|p| !taken.contains(p) && std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
-        .ok_or_else(|| "no free app port in 8830-8999".to_owned())
+        .ok_or_else(|| "no free app port in 8830-8999 or 11000-11999".to_owned())
 }
 
 /// Where `cove multiuser` writes the ports every app.env and vhost on the
