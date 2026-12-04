@@ -974,7 +974,17 @@ fn shares_reconcile(ctx: &Ctx) {
                 audit(ctx, "server", "share", &l);
             }
         }
-        Err(e) => eprintln!("multiuser: shares: {e}"),
+        // Once per distinct error: on an organisation's own server there is no
+        // ndexr build database at all, and the same line every few seconds
+        // filled journalctl -u cove-multiuser (a fresh server, 2026-12-04).
+        Err(e) => {
+            static LAST: Mutex<String> = Mutex::new(String::new());
+            let mut last = LAST.lock().unwrap();
+            if *last != e {
+                eprintln!("multiuser: shares: {e} (said once until it changes)");
+                *last = e;
+            }
+        }
     }
 }
 

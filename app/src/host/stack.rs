@@ -710,11 +710,13 @@ pub fn setup_front_cli(args: &[String]) -> i32 {
     // The certificate's files go to /etc/cove/tls, root's alone. Caddy runs as
     // a DynamicUser that cannot read them, so a root step before each start
     // copies them into its runtime directory, owned by it. Not systemd's
+    // `$$` and `%%` because systemd expands `$u` and `%u` itself before the
+    // shell runs (the first try copied the files as root's: owner empty).
     // LoadCredential: in a container (a fresh Ubuntu 24.04 under podman,
     // 2026-12-04) its directory never appeared and Caddy found no certificate.
     let (unit, copy) = match &own {
         Some((c, k)) => (
-            CADDY_UNIT.replace("[Service]\n", "[Service]\nRuntimeDirectory=cove-caddy\nExecStartPre=+/bin/sh -c 'u=$(stat -c %u /run/cove-caddy); install -m 600 -o $u /etc/cove/tls/cert.pem /etc/cove/tls/key.pem /run/cove-caddy/'\n"),
+            CADDY_UNIT.replace("[Service]\n", "[Service]\nRuntimeDirectory=cove-caddy\nExecStartPre=+/bin/sh -c 'u=$$(stat -c %%u /run/cove-caddy); install -m 600 -o $$u /etc/cove/tls/cert.pem /etc/cove/tls/key.pem /run/cove-caddy/'\n"),
             format!("install -d -m 700 /etc/cove/tls\ninstall -m 600 '{c}' /etc/cove/tls/cert.pem\ninstall -m 600 '{k}' /etc/cove/tls/key.pem\n"),
         ),
         None => (CADDY_UNIT.to_owned(), String::new()),
@@ -1466,6 +1468,15 @@ mod front_tests {
         let json = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(json.contains("/run/cove-caddy/cert.pem") && !json.contains("on_demand"), "{json}");
+    }
+
+    /// The unit's copy step survives systemd's own `$` and `%` expansion
+    /// (unescaped, it copied the files as root's and Caddy could not read them).
+    #[test]
+    fn own_certificate_unit_escapes_for_systemd() {
+        let src = include_str!("stack.rs");
+        let line = src.lines().find(|l| l.contains("ExecStartPre=+/bin/sh")).expect("the copy step");
+        assert!(line.contains("u=$$(stat -c %%u /run/cove-caddy)") && line.contains("-o $$u "), "{line}");
     }
 
     #[test]
