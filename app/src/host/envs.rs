@@ -71,9 +71,81 @@ pub fn normalise(modules: &str) -> Result<String, String> {
     }
 }
 
+/// The stack the consoles enter (host/stacks.rs: the one picked under
+/// Tools › Global Options › Stack, else the first mounted): the script a shell
+/// sources for `ml`, and the stack's key. Projects followed the choice from
+/// 2026-11-26 (`.cove/stack.sh`); the consoles stayed on the ndexr stack until
+/// 2026-12-04 (docs/posit-brief.md §4, "any stack").
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub script: PathBuf,
+    pub key: &'static str,
+}
+
+impl Entry {
+    fn ndexr(&self) -> bool {
+        self.key == "ndexr"
+    }
+}
+
+/// None: the chosen stack is not on this machine.
+pub fn entry() -> Option<Entry> {
+    let s = crate::host::saved_settings();
+    let p = crate::host::stacks::chosen(&s.stack_source);
+    let script = crate::host::stacks::enter_script(&s.stack_source, &dir())?;
+    Some(Entry { script, key: p.key })
+}
+
+/// What a console says when its stack is not here.
+pub fn absent() -> String {
+    let s = crate::host::saved_settings();
+    let p = crate::host::stacks::chosen(&s.stack_source);
+    if p.key == "ndexr" {
+        return crate::host::kernel::NO_STACK.to_owned();
+    }
+    format!("The consoles run on {}, picked under Tools › Global Options › Stack, and it is not mounted here ({}). Mount it, or pick another stack. The Terminal works without it.", p.name, p.init)
+}
+
+/// The programs an ndexr module stands for, to ask another stack for at its
+/// own default versions: `env/r4.6_py3.13-release` is R and Python,
+/// `env/R/4.6.1-bioc3.24` is R, `GDAL/3.9` is GDAL. The same rule as
+/// `.cove/stack.sh` `cove_programs`, so a project and its consoles agree.
+pub fn programs(modules: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in modules.split_whitespace() {
+        let name = m.strip_prefix("cove-env/").map(|r| r.split('/').next().unwrap_or("").split('-').next().unwrap_or("")).unwrap_or(m);
+        let words: Vec<&str> = match name.strip_prefix("env/") {
+            Some(set) if set.starts_with('r') && set.contains("_py") => vec!["R", "Python"],
+            Some(set) => vec![set.split('/').next().unwrap_or("")],
+            None => vec![name.split('/').next().unwrap_or("")],
+        };
+        for w in words {
+            if !w.is_empty() && !out.iter().any(|o| o == w) {
+                out.push(w.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The load, after the stack is entered: the modules as named on the ndexr
+/// stack; on another, each program at its default, as EasyBuild spells it
+/// (EESSI) or in lower case (Compute Canada).
+fn load_cmd(e: &Entry, modules: &str) -> String {
+    if e.ndexr() {
+        return format!("{}ml {modules}", crate::catalog::source::module_use_line());
+    }
+    programs(modules).iter().map(|p| format!("{{ ml {p} || ml {}; }}", p.to_lowercase())).collect::<Vec<_>>().join(" && ")
+}
+
 /// The stack as it stands: its catalog revision and the modification time of
-/// this platform's module tree (a stack built here has no revision).
-fn stamp() -> String {
+/// this platform's module tree (a stack built here has no revision). Another
+/// stack: its key and its init file's time, which a new CVMFS revision moves.
+fn stamp(e: &Entry) -> String {
+    if !e.ndexr() {
+        let t = std::fs::metadata(&e.script).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+        return format!("{}:{t}", e.key);
+    }
     let root = crate::host::stack_root();
     let tree = root.join(crate::host::own_triple()).join("eb/modules/all");
     let mtime = std::fs::metadata(&tree).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
@@ -108,24 +180,33 @@ pub fn resolve(modules: &str) -> Result<Arc<Resolved>, String> {
     if modules.is_empty() {
         return Err("no modules to resolve".into());
     }
-    let use_sh = crate::host::use_sh().ok_or_else(|| format!("{} — no module {modules} to load", crate::host::stack_absent()))?;
-    if let Some(gap) = crate::host::stack_gap() {
-        return Err(gap);
+    let e = entry().ok_or_else(|| format!("{} — no module {modules} to load", absent()))?;
+    resolve_in(&e, &modules)
+}
+
+fn resolve_in(e: &Entry, modules: &str) -> Result<Arc<Resolved>, String> {
+    let modules = modules.to_owned();
+    if e.ndexr() {
+        if let Some(gap) = crate::host::stack_gap() {
+            return Err(gap);
+        }
     }
-    let slot = slots().lock().unwrap().entry(modules.clone()).or_default().clone();
+    // The ndexr stack's keys stay as they were, so its caches stay warm.
+    let id = if e.ndexr() { modules.clone() } else { format!("{}:{modules}", e.key) };
+    let slot = slots().lock().unwrap().entry(id.clone()).or_default().clone();
     let mut held = slot.lock().unwrap();
-    let now = stamp();
+    let now = stamp(e);
     if let Some(r) = held.as_ref().filter(|r| r.valid(&now)) {
         return Ok(r.clone());
     }
-    let key = file_key(&modules);
+    let key = file_key(&id);
     let meta = dir().join(format!("{key}.json"));
     if let Some(r) = std::fs::read(&meta).ok().and_then(|b| serde_json::from_slice::<Resolved>(&b).ok()).filter(|r| r.modules == modules && r.valid(&now)) {
         let r = Arc::new(r);
         *held = Some(r.clone());
         return Ok(r);
     }
-    let r = Arc::new(load(&use_sh, &modules, &key, now)?);
+    let r = Arc::new(load(e, &modules, &key, now)?);
     if let Ok(body) = serde_json::to_vec_pretty(&*r) {
         let _ = std::fs::write(&meta, body);
     }
@@ -152,49 +233,44 @@ pub fn prefix(modules: &str) -> Result<String, String> {
     let modules = normalise(modules)?;
     // No ndexr stack on this computer at all: R, Python and the shell from
     // PATH, as a standalone IDE (2026-10-19) - not a refusal to start.
-    if modules.is_empty() || !crate::host::stack_present() {
+    if modules.is_empty() {
         return Ok(String::new());
     }
-    match resolve(&modules) {
+    let Some(e) = entry() else { return Ok(String::new()) };
+    match resolve_in(&e, &modules) {
         Ok(r) => {
             let q = shell_quote(&r.script.display().to_string());
             Ok(format!("{{ . {q}; }} >/dev/null 2>&1 || {{ echo \"could not load module {modules} from {}\"; exit 1; }}; ", r.script.display()))
         }
-        Err(e) if e.starts_with("could not load module") || e.starts_with("not a module") => Err(e),
-        Err(e) if crate::host::use_sh().is_none() || crate::host::stack_gap().is_some() => Err(e),
-        Err(_) => load_line(&modules),
+        Err(err) if err.starts_with("could not load module") || err.starts_with("not a module") => Err(err),
+        Err(err) if e.ndexr() && crate::host::stack_gap().is_some() => Err(err),
+        Err(_) => Ok(load_line(&e, &modules)),
     }
 }
 
 /// The module load as a launch line: what every launch did before resolving.
-fn load_line(modules: &str) -> Result<String, String> {
-    let use_sh = crate::host::use_sh().ok_or_else(|| format!("{} — no module {modules} to load", crate::host::stack_absent()))?;
-    let q = shell_quote(&use_sh.display().to_string());
-    Ok(format!(
-        "{{ . {q} && {mu}ml {modules}; }} >/dev/null 2>&1 || {{ echo \"could not load module {modules} through {}\"; exit 1; }}; ",
-        use_sh.display(),
-        mu = crate::catalog::source::module_use_line(),
-    ))
+fn load_line(e: &Entry, modules: &str) -> String {
+    let q = shell_quote(&e.script.display().to_string());
+    format!("{{ . {q} && {}; }} >/dev/null 2>&1 || {{ echo \"could not load module {modules} through {}\"; exit 1; }}; ", load_cmd(e, modules), e.script.display())
 }
 
 /// Run the load once, in the same kind of shell a launch uses, and keep the
 /// environment before and after it, and the interpreters it brings.
-fn load(use_sh: &Path, modules: &str, key: &str, stamp: String) -> Result<Resolved, String> {
+fn load(e: &Entry, modules: &str, key: &str, stamp: String) -> Result<Resolved, String> {
     let d = dir();
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let work = d.join(format!(".load-{}-{key}", std::process::id()));
     let (before, after) = (work.with_extension("before"), work.with_extension("after"));
     let q = |p: &Path| shell_quote(&p.display().to_string());
     let cmd = format!(
-        "umask 077; env -0 > {b} && {{ . {u} && {mu}ml {modules}; }} >/dev/null 2>&1 && env -0 > {a} && {{ \
+        "umask 077; env -0 > {b} && {{ . {u} && {load}; }} >/dev/null 2>&1 && env -0 > {a} && {{ \
          printf 'R\\t%s\\t%s\\n' \"$(command -v R)\" \"$(R --version 2>/dev/null | head -n 1)\"; \
          printf 'PY\\t%s\\n' \"$(python3 -c 'import sys; print(sys.executable + chr(9) + sys.version.split()[0])' 2>/dev/null)\"; \
          echo OK; }} || echo FAIL",
         b = q(&before),
         a = q(&after),
-        u = q(use_sh),
-        // The person's own environment revisions (source.rs), when they have any.
-        mu = crate::catalog::source::module_use_line(),
+        u = q(&e.script),
+        load = load_cmd(e, modules),
     );
     let out = crate::host::runner::capture_within(&cmd, Duration::from_secs(120));
     let read = |p: &Path| std::fs::read(p).ok();
@@ -203,7 +279,7 @@ fn load(use_sh: &Path, modules: &str, key: &str, stamp: String) -> Result<Resolv
     let _ = std::fs::remove_file(&after);
     let out = out.ok_or_else(|| format!("resolving {modules}: the shell gave no answer within 120 s"))?;
     if !out.lines().any(|l| l == "OK") {
-        return Err(format!("could not load module {modules} through {}", use_sh.display()));
+        return Err(format!("could not load module {modules} through {}", e.script.display()));
     }
     let (Some(b), Some(a)) = (b, a) else {
         return Err(format!("resolving {modules}: the environment was not written to {}", d.display()));
@@ -390,6 +466,40 @@ mod tests {
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn another_stack_is_asked_for_the_programs_a_module_stands_for() {
+        assert_eq!(programs("env/r4.6_py3.13-release"), ["R", "Python"]);
+        assert_eq!(programs("env/R/4.6.1-bioc3.24 GDAL/3.9.0-foss-2024a R/4.5.3-foss-2024a"), ["R", "GDAL"]);
+        assert_eq!(programs("cove-env/Python-3.13.15/2"), ["Python"]);
+        assert_eq!(programs("Julia"), ["Julia"]);
+        let other = Entry { script: "/x/stack-eessi.sh".into(), key: "eessi" };
+        assert_eq!(load_cmd(&other, "env/r4.6_py3.13-release"), "{ ml R || ml r; } && { ml Python || ml python; }");
+        let ndexr = Entry { script: "/opt/ndexr/stack/use.sh".into(), key: "ndexr" };
+        assert!(load_cmd(&ndexr, "env/r4.6_py3.13-release").ends_with("ml env/r4.6_py3.13-release"), "the ndexr stack loads its own names");
+    }
+
+    /// Another stack's path end to end, with a stand-in: an init that gives
+    /// `ml` and a module tree with R and Python but none of ndexr's env/
+    /// sets, which is what EESSI or Compute Canada look like to Cove.
+    /// `cargo test --release another_stack_live -- --ignored`
+    #[test]
+    #[ignore]
+    fn another_stack_live_resolves_r_and_python_by_program() {
+        let use_sh = crate::host::use_sh().expect("the ndexr stack, for the stand-in's Lmod");
+        let d = std::env::temp_dir().join(format!("cove-other-stack-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let init = d.join("init.sh");
+        let tree = crate::host::stack_root().join(crate::host::own_triple()).join("eb/modules/all");
+        std::fs::write(&init, format!(". {} >/dev/null 2>&1\nmodule purge >/dev/null 2>&1\nexport MODULEPATH={}\n", use_sh.display(), tree.display())).unwrap();
+        let e = Entry { script: init, key: "eessi" };
+        let r = resolve_in(&e, "env/r4.6_py3.13-release").expect("resolved on the stand-in");
+        let text = std::fs::read_to_string(&r.script).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(r.r.as_ref().is_some_and(|r| r.version.starts_with("4.") && r.exe.contains("/software/R/")), "{:?}", r.r);
+        assert!(r.python.as_ref().is_some_and(|p| p.version.starts_with('3')), "{:?}", r.python);
+        assert!(text.contains("EBROOTR=") && !text.contains("env/r4.6_py3.13-release\n"), "loaded R itself, not the ndexr set");
     }
 
     #[test]

@@ -995,6 +995,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("F1 elsewhere", "Help: show me how, shortcuts, troubleshooting"),
     ("← →", "the previous or next project tab"),
     ("Middle-click", "close a project tab"),
+    ("Ctrl+Shift+PgUp / PgDn", "move the project tab in front one place back or on - or drag it"),
     ("Esc", "leave a walkthrough"),
 ];
 

@@ -335,6 +335,14 @@ pub struct Setup {
     /// flickered together too fast to read (operator, 2026-11-19, a new
     /// system).
     consent_for: Option<crate::api::StackView>,
+    /// Opened as the weekly look at the person's preferences (`review`):
+    /// Personalize alone, with Keep these and Change in Settings.
+    reviewing: bool,
+    /// Set when setup closes from the full first start or the review: app.rs
+    /// stamps the look as seen (`Look.reviewed_at`), so it asks once a week.
+    pub stamp: bool,
+    /// Change in Settings was pressed: app.rs opens Global Options at Look.
+    pub want_settings: bool,
 }
 
 impl Default for Setup {
@@ -368,6 +376,9 @@ impl Default for Setup {
             airgap_dir: None,
             airgap_note: Default::default(),
             consent_for: None,
+            reviewing: false,
+            stamp: false,
+            want_settings: false,
         }
     }
 }
@@ -377,6 +388,11 @@ pub struct Env<'a> {
     pub backend: &'a Backend,
     pub ide: &'a mut crate::ui::ide::Ide,
     pub theme: &'a mut ThemePref,
+    /// Colour vision, the sidebar and the view Cove opens in (Personalize):
+    /// the app's copies, which follow the person (api::Look, app.rs sync_look).
+    pub vision: &'a mut theme::Vision,
+    pub nav: &'a mut crate::ui::ide::sidebar::NavPrefs,
+    pub view: &'a mut String,
     /// The app's own copy of the machine's settings and stack: what the Stack
     /// step reads, and where its saves land, so Global Options sees them.
     pub settings: &'a Slot<SettingsView>,
@@ -391,6 +407,7 @@ impl Setup {
     pub fn start(&mut self) {
         self.open = true;
         self.alone = false;
+        self.reviewing = false;
         self.step = Step::Welcome;
         self.helper = Helper::default();
         self.stack_asked = f64::NEG_INFINITY;
@@ -403,6 +420,16 @@ impl Setup {
         self.start();
         self.alone = true;
         self.step = Step::Stack;
+    }
+
+    /// The weekly look at the person's preferences (operator, 2026-11-29:
+    /// "once a week those settings should come up again for that user for
+    /// review"): Personalize on its own.
+    pub fn review(&mut self) {
+        self.start();
+        self.alone = true;
+        self.reviewing = true;
+        self.step = Step::Personalize;
     }
 
     /// Where an interrupted first start stopped (Prefs.step), or its first step.
@@ -603,6 +630,8 @@ impl Setup {
         match close {
             Some(toast) => {
                 self.open = false;
+                self.stamp |= !self.alone || self.reviewing;
+                self.reviewing = false;
                 Done::Closed(toast)
             }
             None => Done::Nothing,
@@ -671,6 +700,18 @@ impl Setup {
             }
             if !self.alone && self.step != Step::Start && ui.add(egui::Button::new(RichText::new("Skip setup").color(theme::text())).frame(false)).on_hover_text("Help › Set up Cove brings it back").clicked() {
                 out = Some(Some("Setup skipped - Help › Set up Cove brings it back".to_owned()));
+            }
+            if self.reviewing {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(theme::primary_button("Keep these").min_size(egui::vec2(140.0, 32.0))).clicked() {
+                        out = Some(None);
+                    }
+                    if ui.button("Change in Settings").on_hover_text("Global Options › Look").clicked() {
+                        self.want_settings = true;
+                        out = Some(None);
+                    }
+                });
+                return;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let none_connected = !self.claude_ready() && !self.openai.ready(platform);
@@ -855,7 +896,26 @@ impl Setup {
 
     // ── 3 · Personalize ─────────────────────────────────────────────────────
     fn personalize(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
-        Self::title(ui, "Workspace preferences", "Sensible defaults are already set; change what you like.");
+        if self.reviewing {
+            Self::title(ui, "A look at your preferences", "Once a week Cove shows you how it is set up for you. Keep these, or change any of them here.");
+        } else {
+            Self::title(ui, "Workspace preferences", "Sensible defaults are already set; change what you like.");
+        }
+        self.look_sections(ui, ctx, env);
+        ui.add_space(8.0);
+        section(ui, "Default AI provider");
+        self.default_provider(ui, env);
+    }
+
+    /// Global Options › Look: the same sections, without setup's title.
+    pub fn look_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: Env<'_>) {
+        let mut env = env;
+        self.look_sections(ui, ctx, &mut env);
+    }
+
+    /// Appearance, colour vision, layout and the opening view. Each pick
+    /// applies at once, as the theme always has.
+    fn look_sections(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
         section(ui, "Appearance");
         // Light, Dark or the system's, as a new machine asks; every other look
         // a fold away.
@@ -884,8 +944,41 @@ impl Setup {
             });
         });
         ui.add_space(8.0);
-        section(ui, "Default AI provider");
-        self.default_provider(ui, env);
+        let gap = 12.0;
+        let w = ui.available_width();
+        let n = if w >= 520.0 { 3.0 } else { 1.0 };
+        let card_w = ((w - gap * (n - 1.0)) / n).floor();
+        section(ui, "Colour vision");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            for v in theme::Vision::ALL {
+                if vision_card(ui, card_w, v, *env.vision == v) {
+                    *env.vision = v;
+                    theme::set_vision(ctx, v);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        section(ui, "Layout");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            for (k, head, what) in LAYOUTS {
+                if pick_card(ui, card_w, layout_of(env.nav) == k, head, what) {
+                    set_layout(env.nav, k);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        section(ui, "Opening view");
+        ui.label(RichText::new("Where Cove opens each time you start it.").size(12.5).color(theme::text()));
+        ui.horizontal_wrapped(|ui| {
+            for (k, word) in VIEWS {
+                let on = env.view.as_str() == k || (env.view.is_empty() && k == "workspace");
+                if ui.selectable_label(on, RichText::new(if on { format!("✓ {word}") } else { word.to_owned() }).size(13.5).strong()).clicked() {
+                    *env.view = k.to_owned();
+                }
+            }
+        });
     }
 
     // ── 4 · Agents ──────────────────────────────────────────────────────────
@@ -1900,6 +1993,69 @@ fn choice(ui: &mut egui::Ui, head: &str, body: &str, add: impl FnOnce(&mut egui:
 
 /// A choice drawn as a card: its name, what it means, and a ring that
 /// fills when it is the one picked. True when clicked.
+/// The opening views, as (Look.view, what the person reads).
+const VIEWS: [(&str, &str); 5] = [("workspace", "Workspace"), ("sites", "Sites"), ("builds", "Builds"), ("atlas", "Atlas"), ("account", "Account")];
+
+/// The three ways around Cove (ide/sidebar.rs NavPrefs), as setup offers them.
+const LAYOUTS: [(&str, &str, &str); 3] = [
+    ("top", "Tabs along the top", "Projects as tabs above the workspace, as a browser has them."),
+    ("side", "Tabs down the side", "Projects listed down the left, with their names."),
+    ("icons", "Icons only", "A narrow column of project icons that widens while you point at it."),
+];
+
+fn layout_of(nav: &crate::ui::ide::sidebar::NavPrefs) -> &'static str {
+    match (nav.vertical, nav.collapsed) {
+        (false, _) => "top",
+        (true, false) => "side",
+        (true, true) => "icons",
+    }
+}
+
+fn set_layout(nav: &mut crate::ui::ide::sidebar::NavPrefs, k: &str) {
+    nav.vertical = k != "top";
+    nav.collapsed = k == "icons";
+    nav.hidden = false;
+}
+
+/// A colour vision to pick: its name, whose eyes it is for, and the three
+/// state marks as Cove draws them, each with its word, so the choice never
+/// rests on colour (the picked one recolours them as soon as it is chosen).
+fn vision_card(ui: &mut egui::Ui, w: f32, v: theme::Vision, picked: bool) -> bool {
+    let what = match v {
+        theme::Vision::Standard => "Green, amber and red.",
+        theme::Vision::RedGreen => "For red and green that look alike: blue, yellow and vermillion.",
+        theme::Vision::BlueYellow => "For blue and yellow that look alike: teal, purple and red.",
+    };
+    let line = if picked { theme::primary() } else { theme::pane_brd() };
+    let frame = egui::Frame::new()
+        .fill(if picked { theme::primary().gamma_multiply(0.10) } else { theme::surface() })
+        .stroke(Stroke::new(if picked { 1.5 } else { 1.0 }, line))
+        .corner_radius(10)
+        .inner_margin(12);
+    let r = frame.show(ui, |ui| {
+        ui.set_width(w - 24.0);
+        ui.horizontal(|ui| {
+            if picked {
+                ui.label(RichText::new("✓").strong().color(theme::primary()));
+            }
+            ui.label(RichText::new(v.label()).font(theme::display(14.5)).color(theme::text_strong()));
+        });
+        ui.add(egui::Label::new(RichText::new(what).size(12.5).color(theme::text())).wrap());
+        if picked {
+            ui.horizontal_wrapped(|ui| {
+                theme::state_mark(ui, theme::State::Good, "done");
+                theme::state_mark(ui, theme::State::Attention, "building");
+                theme::state_mark(ui, theme::State::Failed, "failed");
+            });
+        }
+    });
+    let resp = ui.interact(r.response.rect, ui.id().with(("vision-card", v as u8)), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
 fn pick_card(ui: &mut egui::Ui, w: f32, picked: bool, head: &str, what: &str) -> bool {
     // As tall as its words: a fixed height cut a second line off.
     let job = egui::text::LayoutJob::simple(what.to_owned(), egui::FontId::proportional(12.5), theme::text(), w - 52.0);

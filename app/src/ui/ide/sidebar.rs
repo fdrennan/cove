@@ -137,18 +137,36 @@ impl Ide {
         // column of them, as Firefox's collapsed sidebar has it, at icon width.
         let tool_h = if coarse { 42.0 } else { 36.0 };
         let foot = if wide { 2.0 * tool_h + 24.0 } else { (Tool::ALL.len() as f32 + 1.0) * tool_h + 30.0 };
+        let dragging = self.tab_drag.clone().filter(|h| self.tabs.open.contains(h));
         egui::ScrollArea::vertical().id_salt("sidebar-tabs").max_height((ui.available_height() - foot).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
             let open = self.tabs.open.clone();
             let n_pinned = open.iter().filter(|h| self.tabs.is_pinned(h)).count();
+            let mut rects: Vec<egui::Rect> = Vec::with_capacity(open.len());
             for (i, host) in open.iter().enumerate() {
                 if i == n_pinned && n_pinned > 0 {
                     rule(ui);
                 }
                 let on = active.as_deref() == Some(host.as_str());
                 let going = busy.get(host).copied().unwrap_or(0);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
+                // A row is dragged to move its tab (operator, 2026-11-29: "drag
+                // and drop"). On touch a drag on the list scrolls it, so there
+                // the grip at the row's end moves the tab, or a long press at
+                // icon width.
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), if coarse { Sense::click() } else { Sense::click_and_drag() });
+                rects.push(rect);
+                let grip_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 44.0, rect.center().y), egui::vec2(22.0, row_h));
+                let grip = (coarse && wide).then(|| ui.interact(grip_rect, resp.id.with("grip"), Sense::drag()));
+                let held = coarse && !wide && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.press_start_time().is_some_and(|t| i.time - t > 0.4));
+                if resp.drag_started() || grip.as_ref().is_some_and(|g| g.drag_started()) || (held && dragging.is_none()) {
+                    self.tab_drag = Some(host.clone());
+                }
+                let moving = dragging.as_deref() == Some(host.as_str());
                 let hovered = resp.hovered();
-                let p = ui.painter_at(rect);
+                let mut p = ui.painter_at(rect);
+                // The tab being moved: drawn faint, so the line shows where it goes.
+                if moving {
+                    p.multiply_opacity(0.45);
+                }
                 // In front: the pane's colour, a bar down its edge, its name
                 // bold - a shape and a weight, not a shade (theme::selected_bar).
                 if on {
@@ -191,6 +209,7 @@ impl Ide {
                     let show_x = on || hovered || coarse;
                     let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), egui::vec2(22.0, 22.0));
                     let right = if show_x { x_rect.left() - 4.0 } else { rect.right() - 8.0 };
+                    let right = if grip.is_some() { right.min(grip_rect.left() - 4.0) } else { right };
                     let font = if on { theme::display(13.0) } else { egui::FontId::proportional(13.0) };
                     let mut job = egui::text::LayoutJob::single_section(listed.iter().find(|d| d.host == *host).filter(|d| !prefs.domain_names && !d.site_name.is_empty()).map_or_else(|| Tabs::short(host).to_owned(), |d| d.site_name.clone()), egui::TextFormat { font_id: font, color: if on { theme::text_strong() } else { theme::text() }, ..Default::default() });
                     job.wrap = egui::text::TextWrapping::truncate_at_width((right - icon.right() - 10.0).max(20.0));
@@ -206,9 +225,14 @@ impl Ide {
                         close = xr.on_hover_text("close").clicked();
                     }
                 }
+                if let Some(g) = &grip {
+                    let c = if g.hovered() || moving { theme::text_strong() } else { theme::text() };
+                    crate::ui::kit::icons::paint(&p, grip_rect.shrink2(egui::vec2(2.0, (row_h - 18.0) / 2.0)), Glyph::Grip, c);
+                }
                 let info = listed.iter().find(|d| &d.host == host);
                 let full = info.map_or(host.clone(), |d| if d.title.is_empty() { d.host.clone() } else { format!("{} · {}", d.host, d.title) });
-                let resp = resp.on_hover_text(format!("{full}\nright-click: the tab menu · middle-click: close"));
+                let how = if coarse { "hold, or drag the dots at its end, to move" } else { "drag to move" };
+                let resp = resp.on_hover_text(format!("{full}\nright-click: the tab menu · middle-click: close · {how}"));
                 if close || resp.middle_clicked() {
                     act = Some(TabAct::Close(vec![host.clone()]));
                 } else if resp.clicked() {
@@ -219,10 +243,40 @@ impl Ide {
                 }
                 resp.context_menu(|ui| {
                     theme::chrome_menu(ui, 240.0);
-                    if let Some(a) = self.tab_menu(ui, host, on) {
+                    if let Some(a) = self.tab_menu(ui, host, on, true) {
                         act = Some(a);
                     }
                 });
+            }
+            // A tab being dragged: a line where it would land, and there it
+            // goes when let go. The line stops where `place` keeps it - a
+            // pinned tab above the rule, the rest below it.
+            if let Some(dragged) = dragging.clone() {
+                let pointer = ui.ctx().pointer_interact_pos();
+                let released = ui.input(|i| i.pointer.any_released());
+                if let Some(pos) = pointer {
+                    let centres: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
+                    let at = drop_at(&centres, pos.y, self.tabs.is_pinned(&dragged), n_pinned);
+                    let y = rects.get(at).map_or_else(|| rects.last().map_or(pos.y, |r| r.bottom() + 1.0), |r| r.top() - 1.0);
+                    let x = rects.first().map_or(ui.max_rect().x_range(), |r| r.x_range()).shrink(4.0);
+                    ui.painter().hline(x, y, egui::Stroke::new(2.0, theme::text_strong()));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    // Near the list's top or bottom edge, it scrolls, so a long
+                    // list can be reordered end to end.
+                    let clip = ui.clip_rect();
+                    let edge = 28.0;
+                    let dy = if pos.y < clip.top() + edge { 8.0 } else if pos.y > clip.bottom() - edge { -8.0 } else { 0.0 };
+                    if dy != 0.0 {
+                        ui.scroll_with_delta(egui::vec2(0.0, dy));
+                        ui.ctx().request_repaint();
+                    }
+                    if released {
+                        self.tabs.place(&dragged, at);
+                    }
+                }
+                if released || pointer.is_none() {
+                    self.tab_drag = None;
+                }
             }
             // + New, under the tabs as Firefox has it.
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
@@ -433,6 +487,14 @@ fn tool_button(ui: &mut egui::Ui, g: Glyph, tip: &str, on: bool, _count: usize, 
     resp.on_hover_text(tip)
 }
 
+/// Where a tab dragged to `y` lands: the index of the row it goes before
+/// (`centres.len()` = the end), kept in its group as `Tabs::place` keeps it -
+/// a pinned tab among the first `n_pinned`, any other after them.
+pub fn drop_at(centres: &[f32], y: f32, pinned: bool, n_pinned: usize) -> usize {
+    let at = centres.iter().position(|c| y < *c).unwrap_or(centres.len());
+    if pinned { at.min(n_pinned) } else { at.clamp(n_pinned.min(centres.len()), centres.len()) }
+}
+
 fn rule(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().hline(r.x_range().shrink(8.0), r.center().y, egui::Stroke::new(1.0, theme::moss()));
@@ -456,4 +518,21 @@ fn customize_menu(r: &egui::Response, prefs: &mut NavPrefs) {
         ui.add_space(2.0);
         ui.label(RichText::new("The Cove menu brings a hidden sidebar back.").size(12.5).color(theme::text()));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drop_at;
+
+    #[test]
+    fn a_dragged_tab_lands_between_rows_and_stays_in_its_group() {
+        // Rows 34 px apart, the first two pinned.
+        let c = [17.0, 51.0, 85.0, 119.0, 153.0];
+        assert_eq!(drop_at(&c, 0.0, false, 2), 2, "an unpinned tab never goes above the pinned rule");
+        assert_eq!(drop_at(&c, 90.0, false, 2), 3);
+        assert_eq!(drop_at(&c, 500.0, false, 2), 5, "past the last row: the end");
+        assert_eq!(drop_at(&c, 0.0, true, 2), 0);
+        assert_eq!(drop_at(&c, 140.0, true, 2), 2, "a pinned tab never goes below the rule");
+        assert_eq!(drop_at(&[], 10.0, false, 0), 0);
+    }
 }

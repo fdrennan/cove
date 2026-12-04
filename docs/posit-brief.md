@@ -91,9 +91,16 @@ everywhere and provable.
    (§3). This brief first listed it as open without looking; corrected
    2026-12-04.
 3. **Any stack, shown.**
-   - Projects already choose their stack. What is left: the 75 lines in
-     Cove's own code that name `/opt/ndexr/stack`, and one starter brought up
-     on a box with EESSI mounted, recorded like the "Leaving Cove" check.
+   - Projects choose their stack (2026-11-26), and the consoles follow the
+     choice since 2026-12-04 (`host/envs.rs` `entry`, `programs`; tested on a
+     stand-in stack with no ndexr env sets). The 75 lines that name
+     `/opt/ndexr/stack` turned out to be tests, setup text for mounting our
+     stack, and platform-only operator code; none stops another stack.
+   - Left: one starter and one console brought up on a box with EESSI really
+     mounted, recorded like the "Leaving Cove" check.
+4a. **Per-package records:** referred to ndexr.ndexr.io (#1024, 2026-12-04):
+   source URL, sha256 and build log for every package an env set builds.
+   Modules have them already (`host/patches.rs`).
 4. **Prove where the packages came from.**
    - For every package served from repo.ndexr.io, link the public recipe and
      source it was built from (`stack-sources-public`).

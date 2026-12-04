@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-04T03:16Z · Your look follows you: theme, colour vision, tabs along the top, down the side or as icons, and the view Cove opens in (Workspace, Sites, Builds, Atlas or Account) are kept with your settings, so every browser and the desktop open the same way. Setup's Personalize and Global Options › Look set them, and once a week Cove shows them to you to keep or change
+- 2026-12-04T03:10Z · The R, Python and Julia consoles run on the stack you picked under Tools › Global Options › Stack, as projects already did: on EESSI or Compute Canada's stack they load that stack's own R, Python or Julia. They had needed the ndexr stack whatever was picked
+- 2026-12-04T03:02Z · Vertical tabs move by drag: drag a tab in the sidebar and a line shows where it lands (on a phone or Quest, drag the dots at its end, or hold it at icon width); the list scrolls at its edges. The sidebar's tab menu says Move up, down, to top and bottom, and leaves out moves that cannot happen; Ctrl+Shift+PgUp / PgDn moves the tab in front
 - 2026-12-04T02:00Z · A Jobs tab beside Logs runs a project's script on the machine's Slurm cluster: pick CPUs, memory and time, Submit, and follow its state and output; it runs as you, in the project's folder, with the project's stack loaded. No paid tier
 - 2026-12-04T01:44Z · The debugger's band and Ctrl+Enter end where the statement ends when a string spans several lines (an SQL query in sprintf): they had run on to the end of the function
 - 2026-12-04T01:44Z · The console holds still while it follows new output: a line with a symbol such as ⓘ made it shake and look blurry

@@ -1416,6 +1416,39 @@ pub struct Settings {
     /// does not run Claude on Bedrock this way yet.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bedrock_access: String,
+    /// How Cove looks and opens for this person (setup's Personalize), here
+    /// rather than in the browser's storage so it follows them to any
+    /// browser and the desktop (operator, 2026-11-29).
+    #[serde(default)]
+    pub look: Look,
+}
+
+/// The person's look: theme, colour vision, layout and the view Cove opens
+/// in, and when they last confirmed it. Plain names, not the UI's types, so
+/// this contract depends on nothing drawn; app.rs reads them back.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// setup::ThemePref by its name ("Dark", "Nord"); "" = never set.
+    pub theme: String,
+    /// theme::Vision by its name ("Standard", "RedGreen", "BlueYellow").
+    pub vision: String,
+    /// ide::sidebar::NavPrefs as it serializes; null = never set.
+    pub nav: serde_json::Value,
+    /// The view Cove opens in: "workspace", "sites", "builds", "atlas" or
+    /// "account"; "" = workspace.
+    pub view: String,
+    /// When the person last saw or confirmed these (Unix seconds); 0 = never.
+    pub reviewed_at: u64,
+}
+
+impl Look {
+    /// A week since they last looked: the weekly review opens.
+    pub const EVERY: u64 = 7 * 24 * 3600;
+
+    pub fn due(&self, now: u64) -> bool {
+        now.saturating_sub(self.reviewed_at) >= Self::EVERY
+    }
 }
 
 impl Settings {

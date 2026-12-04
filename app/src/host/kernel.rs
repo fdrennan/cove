@@ -537,9 +537,11 @@ fn start(lang: Lang) -> Result<(), String> {
     // work if ml/source activate for the ndexr stack is available"). Without
     // use.sh R, Python and bash came from this computer's PATH - a host R
     // with none of the stack's packages, under a banner that named no module.
-    if crate::host::use_sh().is_none() {
-        return Err(NO_STACK.into());
-    }
+    // The chosen stack's, which is the ndexr stack unless another was picked
+    // (envs.rs `entry`, 2026-12-04).
+    let Some(entry) = crate::host::envs::entry() else {
+        return Err(crate::host::envs::absent());
+    };
     // Windows is a remote front end (operator, 2026-10-13: "a remote ide going
     // forward"): its R, Python and shell are the cell's, never this machine's.
     if cfg!(windows) {
@@ -626,7 +628,7 @@ fn start(lang: Lang) -> Result<(), String> {
     let script = if lang == Lang::Shell && !mods.trim().is_empty() { crate::host::envs::resolve(&mods).map(|r| r.script.display().to_string()).unwrap_or_default() } else { String::new() };
     cmd.args(["-lc", &crate::host::runner::with_path(&line)])
         .env("COVE_ENV_SCRIPT", script)
-        .env("COVE_USE_SH", crate::host::use_sh().map(|p| p.display().to_string()).unwrap_or_default())
+        .env("COVE_USE_SH", entry.script.display().to_string())
         .env("COVE_PREFIX", crate::host::stack::prefix())
         .env("COVE", "1")
         .env("COVE_PLOTS", &plots)
@@ -2120,7 +2122,7 @@ exec 3<&0 </dev/null
 unset HISTFILE
 export PAGER=cat GIT_PAGER=cat MANPAGER=cat TERM=dumb
 if [ -n "${COVE_USE_SH:-}" ] && [ -r "$COVE_USE_SH" ]; then
-  . "$COVE_USE_SH" >/dev/null 2>&1 || echo "could not enter the ndexr stack through $COVE_USE_SH"
+  . "$COVE_USE_SH" >/dev/null 2>&1 || echo "could not enter the stack through $COVE_USE_SH"
   # The host's single-language env/ modules, so `ml av` and `ml env/R/...` here see them.
   [ -n "${COVE_ENV_LOCAL:-}" ] && [ -d "$COVE_ENV_LOCAL" ] && module use --append "$COVE_ENV_LOCAL" >/dev/null 2>&1
   if [ -n "${COVE_ENV_SCRIPT:-}" ] && [ -r "$COVE_ENV_SCRIPT" ]; then

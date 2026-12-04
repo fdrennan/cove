@@ -287,6 +287,17 @@ pub struct App {
     options: Option<Settings>,
     /// Global Options' category, as RStudio's sidebar (OPTION_PAGES).
     options_page: usize,
+    /// The person's look (api::Look) as this app holds it: the view Cove
+    /// opens in and when they last confirmed it. Theme, vision and layout
+    /// are `saved`'s. `look_applied`: the person's settings have arrived
+    /// and their look is in effect; `look_sent`: the last look saved, so a
+    /// change is sent once.
+    look_view: String,
+    look_reviewed: u64,
+    look_applied: bool,
+    look_sent: Option<api::Look>,
+    /// The weekly review has been offered in this run.
+    review_offered: bool,
     /// The module picker's choices, asked when Global Options opens.
     modules: Slot<Modules>,
     /// The domain whose environment was last put in effect (`follow_domain_env`).
@@ -604,6 +615,11 @@ impl App {
             settings,
             options: None,
             options_page: 0,
+            look_view: String::new(),
+            look_reviewed: 0,
+            look_applied: false,
+            look_sent: None,
+            review_offered: false,
             modules,
             env_host: None,
             extra_filter: String::new(),
@@ -995,6 +1011,69 @@ impl App {
         self.settings.lock().unwrap().as_ref().map(|v| v.settings.clone()).unwrap_or_default()
     }
 
+    /// The look in effect, as api::Look.
+    fn current_look(&self) -> api::Look {
+        api::Look {
+            theme: name_of(&self.saved.theme),
+            vision: name_of(&self.saved.vision),
+            nav: serde_json::to_value(&self.saved.nav).unwrap_or_default(),
+            view: self.look_view.clone(),
+            reviewed_at: self.look_reviewed,
+        }
+    }
+
+    /// The person's look, kept with their settings (operator, 2026-11-29:
+    /// the look, colour vision and default view set up "for all people", and
+    /// brought back once a week for review). When their settings first
+    /// arrive, a look they ever set wins over this browser's; after that any
+    /// change here (View menu, Customize, Personalize) is saved back. Then
+    /// the weekly review, when a week has passed since they last confirmed it.
+    fn sync_look(&mut self, ctx: &egui::Context) {
+        let Some((theirs, chosen)) = self.settings.lock().unwrap().as_ref().map(|v| (v.settings.look.clone(), v.chosen)) else { return };
+        if !self.look_applied {
+            self.look_applied = true;
+            self.look_reviewed = theirs.reviewed_at;
+            self.look_view = theirs.view.clone();
+            if !theirs.theme.is_empty() {
+                if let Some(t) = from_name(&theirs.theme) {
+                    self.saved.theme = t;
+                    crate::ui::setup::follow_theme(t, ctx);
+                }
+                if let Some(v) = from_name(&theirs.vision) {
+                    self.saved.vision = v;
+                    theme::set_vision(ctx, v);
+                }
+                if let Ok(n) = serde_json::from_value(theirs.nav.clone()) {
+                    self.saved.nav = n;
+                }
+                // The opening view, on this first load only, and not over a
+                // page opened for one tab.
+                if self.mode == Mode::Ide && solo_tab().is_none() {
+                    self.mode = mode_of(&theirs.view);
+                }
+            }
+            self.look_sent = Some(theirs);
+            return;
+        }
+        // Settings never saved on this machine: first start is still to come
+        // (it opens on `!chosen`), and saving the look here would mark them
+        // chosen and skip it. Setup's own save carries the look.
+        if !chosen {
+            return;
+        }
+        let now = self.current_look();
+        if self.look_sent.as_ref() != Some(&now) {
+            self.look_sent = Some(now.clone());
+            let s = self.saved_settings();
+            self.save_options(Settings { look: now, ..s }, ctx);
+        }
+        let secs = crate::ui::software::now_secs().max(0) as u64;
+        if !self.review_offered && self.saved.setup_seen && !self.setup.open && self.options.is_none() && self.current_look().due(secs) {
+            self.review_offered = true;
+            self.setup.review();
+        }
+    }
+
     fn open_options(&mut self, ctx: &egui::Context) {
         self.options = Some(self.saved_settings());
         *self.proxy_test.lock().unwrap() = None;
@@ -1089,6 +1168,12 @@ impl App {
     /// kernel whose module or project changed, so it starts in the new one,
     /// and hand changed CVMFS settings to this machine's client.
     fn save_options(&mut self, s: Settings, ctx: &egui::Context) {
+        // Whatever else is saved, the look is the one in effect: a Global
+        // Options draft opened before a theme change would put the old one back.
+        let s = if self.look_applied { Settings { look: self.current_look(), ..s } } else { s };
+        if self.look_applied {
+            self.look_sent = Some(s.look.clone());
+        }
         let before = self.saved_settings();
         let restart: Vec<Lang> = Lang::CONSOLES.into_iter().filter(|&l| s.module(l) != before.module(l) || s.project_dir != before.project_dir || s.stack_dir != before.stack_dir).collect();
         let on_client = self.settings.lock().unwrap().as_ref().map(|v| (v.stack.local.clone(), v.stack.client));
@@ -2836,12 +2921,30 @@ impl App {
                                     backend: &self.backend,
                                     ide: &mut self.ide,
                                     theme: &mut self.saved.theme,
+                                    vision: &mut self.saved.vision,
+                                    nav: &mut self.saved.nav,
+                                    view: &mut self.look_view,
                                     settings: &self.settings,
                                     prefs: &mut self.saved.setup_prefs,
                                     #[cfg(not(target_arch = "wasm32"))]
                                     account: &self.account,
                                 };
                                 self.setup.settings_page(ui, ctx, env);
+                            }
+                            3 => {
+                                let env = crate::ui::setup::Env {
+                                    backend: &self.backend,
+                                    ide: &mut self.ide,
+                                    theme: &mut self.saved.theme,
+                                    vision: &mut self.saved.vision,
+                                    nav: &mut self.saved.nav,
+                                    view: &mut self.look_view,
+                                    settings: &self.settings,
+                                    prefs: &mut self.saved.setup_prefs,
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    account: &self.account,
+                                };
+                                self.setup.look_page(ui, ctx, env);
                             }
                             _ => pimped(ui),
                         }
@@ -2857,7 +2960,8 @@ impl App {
                 ui.label(RichText::new("OK restarts any session whose module or project changed, and hands changed CVMFS settings to this machine's client.").size(11.0).color(theme::hush()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     keep = !ui.button("Cancel").clicked();
-                    let dirty = view.as_ref().is_none_or(|v| draft != v.settings || !v.chosen);
+                    // The look saves itself as it changes (sync_look): not a reason for OK.
+                    let dirty = view.as_ref().is_none_or(|v| Settings { look: v.settings.look.clone(), ..draft.clone() } != v.settings || !v.chosen);
                     save = ui.add_enabled(dirty && bad.is_none(), theme::primary_button("OK")).clicked();
                 });
             });
@@ -3476,11 +3580,44 @@ impl RequestDraft {
 pub const SOURCE_URL: &str = "https://github.com/fdrennan/cove";
 
 /// Global Options' categories, as RStudio's sidebar: (name, what is on it).
-const OPTION_PAGES: [(&str, &str); 4] = [
+/// A unit enum's serde name ("Dark", "RedGreen"), the way api::Look keeps it.
+fn name_of<T: Serialize>(v: &T) -> String {
+    serde_json::to_value(v).ok().and_then(|j| j.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+fn from_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
+}
+
+/// The view a Look names, and back (setup.rs VIEWS).
+fn mode_of(view: &str) -> Mode {
+    match view {
+        "sites" => Mode::Connect,
+        "builds" => Mode::Builds,
+        "atlas" => Mode::Atlas,
+        "account" => Mode::Account,
+        _ => Mode::Ide,
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn view_of(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Connect => "sites",
+        Mode::Builds => "builds",
+        Mode::Atlas => "atlas",
+        Mode::Account => "account",
+        Mode::Ide | Mode::Go => "workspace",
+    }
+}
+
+const OPTION_PAGES: [(&str, &str); 5] = [
     ("General", "which R, Python and shell modules · the project folder"),
     ("Environment", "the ndexr stack on CernVM-FS · your proxy and cache"),
     // The same parts as setup's AI providers and Agents steps (setup.rs).
     ("AI providers", "Claude, OpenAI, the default provider and how far agents act alone"),
+    // Setup's Personalize (setup.rs look_page); kept with the person, not the browser.
+    ("Look", "theme, colour vision, layout and the view Cove opens in"),
     ("About", "what Cove does differently, on purpose"),
 ];
 
@@ -5094,6 +5231,7 @@ impl eframe::App for App {
         }
         // The look follows the pick, and "Match system" follows the system.
         crate::ui::setup::follow_theme(self.saved.theme, ctx);
+        self.sync_look(ctx);
         // Which Claude the agent runs on: at start, then every ten minutes.
         self.setup.refresh(&self.backend, ctx, 600.0);
         self.backdrop.paint(ctx);
@@ -5308,6 +5446,9 @@ impl eframe::App for App {
                 backend: &self.backend,
                 ide: &mut self.ide,
                 theme: &mut self.saved.theme,
+                vision: &mut self.saved.vision,
+                nav: &mut self.saved.nav,
+                view: &mut self.look_view,
                 settings: &self.settings,
                 prefs: &mut self.saved.setup_prefs,
                 #[cfg(not(target_arch = "wasm32"))]
@@ -5315,6 +5456,13 @@ impl eframe::App for App {
             };
             if let crate::ui::setup::Done::Closed(toast) = self.setup.show(ctx, env) {
                 self.saved.setup_seen = true;
+                if std::mem::take(&mut self.setup.stamp) {
+                    self.look_reviewed = crate::ui::software::now_secs().max(0) as u64;
+                }
+                if std::mem::take(&mut self.setup.want_settings) {
+                    self.open_options(ctx);
+                    self.options_page = OPTION_PAGES.iter().position(|p| p.0 == "Look").unwrap_or(0);
+                }
                 // What the guide set, or the defaults, saved: the machine has
                 // its settings, and nothing asks for them again.
                 if self.settings.lock().unwrap().as_ref().is_some_and(|v| !v.chosen) {
@@ -5734,6 +5882,34 @@ fn date_words(t: i64) -> String {
     let year = yoe + era * 400 + i64::from(month <= 2);
     const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{} {day}, {year}", M[(month - 1) as usize])
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn a_look_reads_from_old_settings_comes_due_weekly_and_names_its_view() {
+        // A cove.json written before the look: it reads, with no look set.
+        let old: Settings = serde_json::from_str(r#"{"project_dir":"/home/a","module":"env/r4.6_py3.13-release","refresh_secs":2}"#).unwrap();
+        assert_eq!(old.look, api::Look::default());
+        assert!(old.look.theme.is_empty() && old.look.nav.is_null());
+        let day = 24 * 3600;
+        let seen = api::Look { reviewed_at: 1_000_000, ..Default::default() };
+        assert!(!seen.due(1_000_000 + 6 * day), "six days: not yet");
+        assert!(seen.due(1_000_000 + 7 * day), "seven days: the review");
+        assert!(api::Look::default().due(1_000_000), "never confirmed: due at once");
+        for m in [Mode::Ide, Mode::Connect, Mode::Builds, Mode::Atlas, Mode::Account] {
+            assert_eq!(mode_of(view_of(m)), m);
+        }
+        assert_eq!(mode_of(""), Mode::Ide);
+        // The names kept in the look come back as the UI's own types.
+        assert_eq!(from_name::<crate::ui::setup::ThemePref>(&name_of(&crate::ui::setup::ThemePref::Nord)), Some(crate::ui::setup::ThemePref::Nord));
+        assert_eq!(from_name::<theme::Vision>(&name_of(&theme::Vision::RedGreen)), Some(theme::Vision::RedGreen));
+        let nav = crate::ui::ide::sidebar::NavPrefs { vertical: true, collapsed: true, ..Default::default() };
+        let back: crate::ui::ide::sidebar::NavPrefs = serde_json::from_value(serde_json::to_value(&nav).unwrap()).unwrap();
+        assert_eq!(back, nav);
+    }
 }
 
 #[cfg(test)]

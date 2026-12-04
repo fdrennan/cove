@@ -183,6 +183,8 @@ pub enum Glyph {
     Person,
     /// The Atlas: a globe, its meridian and equator.
     Globe,
+    /// A handle to drag by: two columns of three dots (a sidebar tab's, on touch).
+    Grip,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -324,6 +326,13 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             let shoulders: Vec<(f32, f32)> = (0..=12).map(|k| { let a = std::f32::consts::PI + k as f32 / 12.0 * std::f32::consts::PI; (5.5 * a.cos(), 6.5 + 4.8 * a.sin()) }).collect();
             line(&shoulders);
             line(&[(-5.5, 6.5), (5.5, 6.5)]);
+        }
+        Glyph::Grip => {
+            for x in [-2.5f32, 2.5] {
+                for y in [-5.0f32, 0.0, 5.0] {
+                    p.circle_filled(at(x, y), 1.4 * s, c);
+                }
+            }
         }
         Glyph::Globe => {
             let ell = |rx: f32, ry: f32| -> Vec<(f32, f32)> { (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; (rx * a.cos(), ry * a.sin()) }).collect() };

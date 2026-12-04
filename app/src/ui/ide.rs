@@ -192,6 +192,37 @@ pub fn star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, color: Color
     }
 }
 
+/// A move in a tab's menu: a step back (-1) or on (+1), or to the start
+/// (true) or end of its group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TabMove {
+    By(isize),
+    To(bool),
+}
+
+/// The moves a tab at `at` can make within its group (the open list's
+/// indices it may stand at), named for the way the list runs.
+fn tab_moves(vertical: bool, at: usize, group: std::ops::Range<usize>) -> Vec<(&'static str, TabMove)> {
+    let (back, on, first, last) = if vertical { ("Move up", "Move down", "Move to top", "Move to bottom") } else { ("Move left", "Move right", "Move to start", "Move to end") };
+    let mut out = Vec::new();
+    if !group.contains(&at) {
+        return out;
+    }
+    if at > group.start {
+        out.push((back, TabMove::By(-1)));
+    }
+    if at + 1 < group.end {
+        out.push((on, TabMove::By(1)));
+    }
+    if at > group.start + 1 {
+        out.push((first, TabMove::To(true)));
+    }
+    if at + 2 < group.end {
+        out.push((last, TabMove::To(false)));
+    }
+    out
+}
+
 /// What a click in the tab strip asks for (Ide::tab_act).
 enum TabAct {
     Switch(String),
@@ -7887,7 +7918,7 @@ impl Ide {
                         let resp = r.resp.on_hover_text(format!("{full}\n{agent}\nright-click: the tab menu · middle-click: close"));
                         resp.context_menu(|ui| {
                             theme::chrome_menu(ui, 240.0);
-                            if let Some(a) = self.tab_menu(ui, &host, on) {
+                            if let Some(a) = self.tab_menu(ui, &host, on, false) {
                                 act = Some(a);
                             }
                         });
@@ -7954,6 +7985,17 @@ impl Ide {
                 act = Some(TabAct::Switch(self.tabs.open[at as usize].clone()));
             }
         }
+        // The tab in front one place back or on, as Firefox does, in the
+        // strip and in the sidebar alike (this runs in both layouts).
+        if keys && act.is_none() && self.naming.is_none() && self.choosing.is_none() {
+            if let Some(front) = active.clone() {
+                let both = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+                let by = ctx.input_mut(|i| i.consume_key(both, egui::Key::PageDown) as isize - i.consume_key(both, egui::Key::PageUp) as isize);
+                if by != 0 {
+                    act = Some(TabAct::Nudge(front, by));
+                }
+            }
+        }
         let forward = tapped || matches!(act, Some(TabAct::Switch(_) | TabAct::New | TabAct::Reopen));
         if let Some(a) = act {
             self.tab_act(a, active.as_deref(), ctx);
@@ -7965,7 +8007,9 @@ impl Ide {
     }
 
     /// One tab's menu, as a browser's: what it opens, its place, what closes.
-    fn tab_menu(&self, ui: &mut egui::Ui, host: &str, on: bool) -> Option<TabAct> {
+    /// `vertical`: the sidebar's list, so its moves are up and down (operator,
+    /// 2026-11-29: "Move left / Move right" in a list that runs top to bottom).
+    fn tab_menu(&self, ui: &mut egui::Ui, host: &str, on: bool, vertical: bool) -> Option<TabAct> {
         let mut act = None;
         let mut item = |ui: &mut egui::Ui, enabled: bool, label: String, a: TabAct| {
             if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
@@ -7987,11 +8031,23 @@ impl Ide {
         item(ui, true, if pinned { "Unpin tab".into() } else { "Pin tab".into() }, TabAct::Pin(h.clone()));
         let live = !self.live_off.contains(host);
         item(ui, true, if live { "Pause live reload".into() } else { "Resume live reload".into() }, TabAct::Live(h.clone()));
+        // Only the moves that can happen, within the tab's group (pinned or
+        // not): the first tab has no "Move up", and "to the top" is left out
+        // where it would do the same as "up".
         let at = self.tabs.open.iter().position(|x| x == host).unwrap_or(0);
-        item(ui, at > 0, "Move left".into(), TabAct::Nudge(h.clone(), -1));
-        item(ui, at + 1 < self.tabs.open.len(), "Move right".into(), TabAct::Nudge(h.clone(), 1));
-        item(ui, true, "Move to start".into(), TabAct::Move(h.clone(), true));
-        item(ui, true, "Move to end".into(), TabAct::Move(h.clone(), false));
+        let n = self.tabs.open.iter().filter(|x| self.tabs.is_pinned(x)).count();
+        let group = if pinned { 0..n } else { n..self.tabs.open.len() };
+        let moves = tab_moves(vertical, at, group);
+        if !moves.is_empty() {
+            theme::menu_sep(ui);
+            for (word, m) in moves {
+                item(ui, true, word.into(), match m {
+                    TabMove::By(by) => TabAct::Nudge(h.clone(), by),
+                    TabMove::To(start) => TabAct::Move(h.clone(), start),
+                });
+            }
+            ui.label(RichText::new("or drag the tab").size(12.5).color(theme::text()));
+        }
         theme::menu_sep(ui);
         item(ui, true, "Close tab".into(), TabAct::Close(vec![h.clone()]));
         let others = self.tabs.others(host);
@@ -11979,6 +12035,19 @@ fn human_bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{tab_moves, TabMove};
+
+    #[test]
+    fn a_tabs_moves_are_named_for_the_way_the_list_runs() {
+        let words = |v: bool, at: usize, g: std::ops::Range<usize>| tab_moves(v, at, g).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+        assert_eq!(words(true, 3, 0..6), ["Move up", "Move down", "Move to top", "Move to bottom"]);
+        assert_eq!(words(false, 3, 0..6), ["Move left", "Move right", "Move to start", "Move to end"]);
+        assert_eq!(words(true, 0, 0..6), ["Move down", "Move to bottom"], "the first tab has no Move up");
+        assert_eq!(words(true, 1, 0..6), ["Move up", "Move down", "Move to bottom"], "to the top would be the same as up");
+        assert_eq!(words(true, 2, 2..3), Vec::<&str>::new(), "alone in its group: no moves");
+        assert_eq!(tab_moves(true, 4, 2..6), vec![("Move up", TabMove::By(-1)), ("Move down", TabMove::By(1)), ("Move to top", TabMove::To(true))]);
+    }
+
     #[test]
     fn compiled_files_build_in_the_terminal() {
         assert_eq!(super::compiled_kind("/p/examples/debug.rs"), Some("Rust"));
