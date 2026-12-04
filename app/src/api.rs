@@ -1238,7 +1238,13 @@ pub struct JobSpec {
     pub name: String,
     /// Shell, run in the project's folder: `Rscript fit.R`, `python run.py`.
     pub command: String,
+    /// The modules it runs in, as Lmod loads them, the environment first
+    /// ("env/r4.6_py3.13-release GDAL/3.10.0"). Empty: `lang` decides, as
+    /// it did before modules were picked (jobs submitted before 2026-12-04).
+    #[serde(default)]
+    pub modules: String,
     /// "r", "python" or "julia" loads that language's stack; "shell" none.
+    /// Read only when `modules` is empty.
     pub lang: String,
     pub partition: String,
     pub cpus: u32,

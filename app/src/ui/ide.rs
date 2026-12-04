@@ -2015,6 +2015,8 @@ pub struct Ide {
     pub local: crate::ui::ide::localstack::LocalPane,
     /// The Jobs tab: this project's Slurm jobs (jobs.rs).
     jobs: crate::ui::ide::jobs::JobsPane,
+    /// Background jobs (ui/background.rs), at the top of the Jobs tab.
+    pub background: crate::ui::background::Background,
     /// The tab being dragged to a new place in the strip.
     tab_drag: Option<String>,
     /// Agent runs going in each open tab's project (Query::AgentBusy), and
@@ -2491,6 +2493,7 @@ impl Ide {
             new_collection: String::new(),
             local: Default::default(),
             jobs: Default::default(),
+            background: Default::default(),
             tabs: Default::default(),
             recent_hosts: Vec::new(),
             project_pick: 0,
@@ -8468,6 +8471,13 @@ impl Ide {
     /// second half) and draws its windows (Git, the job log) every frame. Its
     /// controls are the App pane's toolbar (app_inline).
     pub fn app_strip(&mut self, ctx: &egui::Context) {
+        // Background jobs: followed every frame; a job just started (Publish)
+        // brings the Jobs tab forward on it.
+        let b = self.backend.clone();
+        if self.background.tick(ctx, &b) {
+            self.bring(Tab::Jobs);
+        }
+        self.background.shown = false;
         let Some(d) = self.domain.clone() else { return };
         let now = ctx.input(|i| i.time);
         if self.app_host != d.host {
@@ -10340,6 +10350,21 @@ impl Ide {
         };
         let root = format!("{}/", d.path.trim_end_matches('/'));
         let file = self.docs.get(self.cur).and_then(|doc| doc.path.strip_prefix(&root)).map(str::to_owned);
+        self.background.shown = true;
+        // What Cove runs for the person (Publish, Build, Start, Render…) on
+        // top, its log as it runs; the cluster's jobs under it.
+        if self.background.any() {
+            let room = ui.available_rect_before_wrap();
+            let h = (room.height() * 0.62).max(240.0).min(room.height());
+            let top = egui::Rect::from_min_size(room.min, egui::vec2(room.width(), h));
+            let mut t = ui.new_child(egui::UiBuilder::new().max_rect(top.shrink2(egui::vec2(10.0, 8.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            t.set_clip_rect(top.intersect(ui.clip_rect()));
+            let b = self.backend.clone();
+            self.background.panel(&mut t, &b);
+            ui.allocate_rect(top, egui::Sense::hover());
+            ui.painter().hline(room.x_range(), top.bottom(), egui::Stroke::new(1.0, theme::pane_brd()));
+            ui.add_space(6.0);
+        }
         self.jobs.ui(ui, ctx, &self.backend, &d.path, file);
     }
 

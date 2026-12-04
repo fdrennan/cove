@@ -172,8 +172,11 @@ fn script(root: &Path, spec: &JobSpec) -> String {
     if spec.minutes > 0 {
         s += &format!("#SBATCH --time={}\n", spec.minutes);
     }
+    // Picked modules win; a spec without them (older Cove, older records)
+    // loads its language's stack as before.
+    let mods = modules(&spec.modules);
     let lang = match spec.lang.as_str() {
-        l @ ("r" | "python" | "julia") => l,
+        l @ ("r" | "python" | "julia") if mods.is_empty() => l,
         _ => "",
     };
     s += &format!(
@@ -183,8 +186,26 @@ say() {{ printf '── %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }}
 say "job $SLURM_JOB_ID on $(hostname) · ${{SLURM_CPUS_PER_TASK:-1}} CPUs · partition $SLURM_JOB_PARTITION"
 # The project's stack, as its app gets it: env.sh of this language, else the
 # stack's default module for it.
+# The modules picked for it, each loaded in turn; one that does not load
+# stops the job before the command runs. Else the project's stack, as its
+# app gets it: env.sh of this language, else the stack's default for it.
+mods="{picked}"
 lang={lang}
-if [ -n "$lang" ] && [ -r ".cove/$lang/env.sh" ]; then
+fail() {{ say "$*"; echo 127 >"$jobs/$SLURM_JOB_ID.exit"; exit 127; }}
+if [ -n "$mods" ]; then
+  if [ -r .cove/stack.sh ]; then
+    [ -r .cove/app.env ] && . .cove/app.env
+    . .cove/stack.sh
+    set +u; stack_enter
+  elif [ -r /opt/ndexr/stack/use.sh ]; then
+    set +u; . /opt/ndexr/stack/use.sh >/dev/null 2>&1
+  fi
+  command -v ml >/dev/null 2>&1 || type ml >/dev/null 2>&1 || fail "env: no module stack on $(hostname), so $mods cannot load"
+  for m in $mods; do
+    ml "$m" >/dev/null 2>&1 || fail "env: $m did not load on $(hostname) - ml spider ${{m%%/*}}"
+  done
+  say "modules: $mods"
+elif [ -n "$lang" ] && [ -r ".cove/$lang/env.sh" ]; then
   . ".cove/$lang/env.sh" || {{ say "env: .cove/$lang/env.sh failed"; echo 127 >"$jobs/$SLURM_JOB_ID.exit"; exit 127; }}
 elif [ -n "$lang" ] && [ -r .cove/stack.sh ]; then
   [ -r .cove/app.env ] && . .cove/app.env
@@ -201,10 +222,18 @@ echo "$code" >"$jobs/$SLURM_JOB_ID.exit"
 exit "$code"
 "#,
         dir = sh_quote(&dir.display().to_string()),
+        picked = mods.join(" "),
         mods = default_modules(lang),
         command = spec.command.trim(),
     );
     s
+}
+
+/// The module names in `list`, each a word Lmod can take (`R/4.6.1-foss-2024a`,
+/// `env/r4.6_py3.13-release`); anything else is dropped, so a name can never
+/// be shell.
+fn modules(list: &str) -> Vec<&str> {
+    list.split_whitespace().filter(|m| m.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c))).collect()
 }
 
 fn sh_quote(s: &str) -> String {
@@ -382,7 +411,7 @@ mod tests {
 
     #[test]
     fn the_script_asks_for_what_was_picked_and_loads_the_stack() {
-        let spec = JobSpec { name: "fit model\n#SBATCH --x".into(), command: "Rscript fit.R".into(), lang: "r".into(), partition: "debug".into(), cpus: 4, mem_gb: 8, minutes: 90 };
+        let spec = JobSpec { name: "fit model\n#SBATCH --x".into(), command: "Rscript fit.R".into(), lang: "r".into(), partition: "debug".into(), cpus: 4, mem_gb: 8, minutes: 90, ..Default::default() };
         let s = script(Path::new("/srv/p"), &spec);
         assert!(s.contains("#SBATCH --job-name=fit_model#SBATCH_--x\n"), "a name cannot start a second directive: {s}");
         assert!(s.contains("#SBATCH --cpus-per-task=4\n#SBATCH --mem=8G\n#SBATCH --time=90\n"));
@@ -391,5 +420,10 @@ mod tests {
         assert!(s.contains("(\nRscript fit.R\n)"));
         let shell = script(Path::new("/srv/p"), &JobSpec { command: "make".into(), lang: "shell".into(), ..Default::default() });
         assert!(shell.contains("lang=\n") && !shell.contains("--mem") && !shell.contains("--time"));
+        // Picked modules are loaded one by one and the language is not read;
+        // a word that is not a module name never reaches the script.
+        let picked = script(Path::new("/srv/p"), &JobSpec { command: "Rscript fit.R".into(), lang: "r".into(), modules: "env/r4.6_py3.13-release GDAL/3.10.0 $(rm -rf ~)".into(), ..Default::default() });
+        assert!(picked.contains("mods=\"env/r4.6_py3.13-release GDAL/3.10.0\"\nlang=\n"), "{picked}");
+        assert!(!picked.contains("rm -rf"));
     }
 }

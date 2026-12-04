@@ -10,6 +10,7 @@ pub(crate) mod frameworks;
 pub(crate) mod icons;
 pub(crate) mod links;
 pub(crate) mod md;
+pub(crate) mod modules;
 pub(crate) mod paste;
 pub(crate) mod pick;
 pub(crate) mod shots;

@@ -6,10 +6,12 @@
 //! user should show up in something like that, pull up the background job
 //! window when this runs").
 //!
-//! The jobs are host::stack::jobs's; this only reads them (Query::Jobs) and
-//! stops one (Query::JobStop). Anything that starts a job calls `show_job`
-//! to bring the window up on it. Drawn like Messages: no title bar, the
-//! pane's hairline, 12 px corners.
+//! They are drawn at the top of the Jobs tab, above the cluster's jobs
+//! ("i expected the logs tab to show up under jobs as it runs", the same
+//! day: a floating window over the panes was the first try). The jobs are
+//! host::stack::jobs's; this only reads them (Query::Jobs) and stops one
+//! (Query::JobStop). Anything that starts a job calls `show_job` to bring
+//! the Jobs tab forward on it.
 
 use std::sync::{Arc, Mutex};
 
@@ -22,13 +24,13 @@ use crate::ui::kit::{bar, theme};
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
-const CLOSE: Ctl = Ctl::new(Glyph::Close, "Close", "close the window · Esc - the jobs keep running");
 const STOP: Ctl = Ctl::new(Glyph::Halt, "Stop", "stop this job and everything it started");
 const COPY: Ctl = Ctl::new(Glyph::Copy, "Copy log", "copy the whole log");
 
 #[derive(Default)]
 pub struct Background {
-    pub open: bool,
+    /// The Jobs tab is in front: ask every second.
+    pub shown: bool,
     /// The job shown beside the list, by its kind.
     picked: String,
     list: Slot<Result<Vec<JobView>, String>>,
@@ -40,8 +42,8 @@ fn want_id() -> egui::Id {
     egui::Id::new("background-jobs-open")
 }
 
-/// Bring the window up on job `kind` (its slot in host::stack::jobs): what
-/// Publish and every other starter calls once its job is going.
+/// Bring the Jobs tab forward on job `kind` (its slot in host::stack::jobs):
+/// what Publish and every other starter calls once its job is going.
 pub fn show_job(ctx: &egui::Context, kind: &str) {
     ctx.data_mut(|d| d.insert_temp(want_id(), kind.to_owned()));
 }
@@ -89,56 +91,38 @@ impl Background {
         matches!(&*self.list.lock().unwrap(), Some(Ok(v)) if !v.is_empty())
     }
 
-    /// Ask for the jobs: every second while the window is open or one runs,
-    /// every ten otherwise (the status bar's count).
-    pub fn tick(&mut self, ctx: &egui::Context, backend: &Backend) {
-        if let Some(kind) = ctx.data_mut(|d| d.remove_temp::<String>(want_id())) {
-            self.open = true;
-            self.picked = kind;
+    /// Ask for the jobs: every second while the Jobs tab shows or one runs,
+    /// every ten otherwise (the status bar's count). True when `show_job`
+    /// asked for the Jobs tab.
+    pub fn tick(&mut self, ctx: &egui::Context, backend: &Backend) -> bool {
+        let want = ctx.data_mut(|d| d.remove_temp::<String>(want_id()));
+        if let Some(kind) = &want {
+            self.picked = kind.clone();
             self.asked = f64::NEG_INFINITY;
         }
         let t = ctx.input(|i| i.time);
-        let every = if self.open || self.running() > 0 { 1.0 } else { 10.0 };
-        if t - self.asked < every || *self.busy.lock().unwrap() {
-            return;
+        let every = if self.shown || self.running() > 0 { 1.0 } else { 10.0 };
+        if t - self.asked >= every && !*self.busy.lock().unwrap() {
+            self.asked = t;
+            *self.busy.lock().unwrap() = true;
+            let (slot, busy) = (self.list.clone(), self.busy.clone());
+            backend.query(Query::Jobs { open: self.picked.clone() }, ctx, move |r: Result<Vec<JobView>, String>| {
+                *slot.lock().unwrap() = Some(r);
+                *busy.lock().unwrap() = false;
+            });
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(every));
         }
-        self.asked = t;
-        *self.busy.lock().unwrap() = true;
-        let (slot, busy) = (self.list.clone(), self.busy.clone());
-        backend.query(Query::Jobs { open: self.picked.clone() }, ctx, move |r: Result<Vec<JobView>, String>| {
-            *slot.lock().unwrap() = Some(r);
-            *busy.lock().unwrap() = false;
-        });
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(every));
+        want.is_some()
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, backend: &Backend) {
-        if !self.open {
-            return;
-        }
-        let screen = ctx.content_rect();
-        let phone = screen.width() < 600.0;
-        let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(1100.0);
-        let h = if phone { screen.height() - 76.0 } else { (screen.height() - 120.0).min(720.0) };
-        let mut window = egui::Window::new("Background jobs").id(egui::Id::new("background-jobs")).order(egui::Order::Foreground).collapsible(false).title_bar(false);
-        window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([560.0f32.min(w), 360.0f32.min(h)]) };
+    /// The jobs in `ui`'s room: the list, and the picked one's whole log
+    /// beside it (under it on a phone).
+    pub fn panel(&mut self, ui: &mut egui::Ui, backend: &Backend) {
+        let ctx = ui.ctx().clone();
+        let phone = ui.available_width() < 600.0;
         let list = self.list.lock().unwrap().clone();
-        let mut close = false;
         let mut stop: Option<String> = None;
-        window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12).inner_margin(egui::Margin::same(14))).show(ctx, |ui| {
-            ui.set_min_size(egui::vec2(w - 30.0, (h - 30.0).max(300.0)));
-            // The head: what it is, how many run, and the way out.
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Background jobs").font(theme::display(17.0)).color(theme::text_strong()));
-                let n = self.running();
-                if n > 0 {
-                    theme::state_mark(ui, theme::State::Active, &format!("{n} running"));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close |= bar::button(ui, &CLOSE, bar::Weight::Icon).clicked();
-                });
-            });
-            ui.add_space(8.0);
+        ui.scope(|ui| {
             let jobs = match list {
                 None => {
                     ui.spinner();
@@ -151,8 +135,6 @@ impl Background {
                 Some(Ok(v)) => v,
             };
             if jobs.is_empty() {
-                ui.add_space(20.0);
-                ui.label(RichText::new("Nothing has run in the background yet. Publish, Build, Start, Render and Push show here while they run, with their whole log.").size(14.0).color(theme::text()));
                 return;
             }
             if !jobs.iter().any(|j| j.kind == self.picked) {
@@ -237,11 +219,8 @@ impl Background {
             });
         });
         if let Some(kind) = stop {
-            backend.query(Query::JobStop { kind }, ctx, |_: Result<bool, String>| {});
+            backend.query(Query::JobStop { kind }, &ctx, |_: Result<bool, String>| {});
             self.asked = f64::NEG_INFINITY;
-        }
-        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.open = false;
         }
     }
 }
