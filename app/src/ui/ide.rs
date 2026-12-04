@@ -648,6 +648,16 @@ fn file_kind(doc: &Doc) -> Option<crate::ui::editor::syntax::Kind> {
     crate::ui::editor::syntax::of_path(&doc.path).or_else(|| crate::ui::editor::syntax::of_text(&doc.text))
 }
 
+/// The editor's soft wrap, kept in egui's persisted memory: one choice for
+/// every file, remembered by the browser or desktop app.
+fn editor_wrap(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new("cove-editor-wrap")).unwrap_or(false))
+}
+
+fn set_editor_wrap(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("cove-editor-wrap"), on));
+}
+
 /// The colours of a file syntax.rs knows.
 pub fn highlight_kind(src: &str, kind: crate::ui::editor::syntax::Kind) -> LayoutJob {
     use crate::ui::editor::syntax::Tok;
@@ -4279,6 +4289,13 @@ impl Ide {
                 if theme::tool(ui, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition").clicked() {
                     self.symbols = Some(SymbolPicker { focus: true, ..Default::default() });
                 }
+                // Soft wrap, said in words so its state never rests on a
+                // colour (operator, 2026-12-04: "cove needs wrap text toggle",
+                // a script's table rows ran off the right of the pane).
+                let wrap = editor_wrap(ctx);
+                if theme::tool(ui, if wrap { "Wrap: on" } else { "Wrap: off" }, "wrap long lines to the pane's width · Alt+Z").clicked() {
+                    set_editor_wrap(ctx, !wrap);
+                }
                 let kind = if document {
                     if self.docs[self.cur].path.to_ascii_lowercase().ends_with(".qmd") { "Quarto" } else { "R Markdown" }
                 } else {
@@ -4327,8 +4344,13 @@ impl Ide {
             self.debug_scrolled = self.debug_mark.clone();
         }
 
-        // The editor: line numbers, then the text, in ndexr Dark. No soft
-        // wrap (RStudio's default), so the gutter stays in step with the rows.
+        // The editor: line numbers, then the text, in ndexr Dark. Long lines
+        // run on past the pane unless Wrap is on (the toolbar, Alt+Z); then
+        // each number is drawn beside its line's first row.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Z)) {
+            set_editor_wrap(ctx, !editor_wrap(ctx));
+        }
+        let wrap = editor_wrap(ctx);
         // Read off the editor as it draws, for its R intelligence after:
         // the char under a resting or Ctrl+clicked pointer, and the caret.
         let mut look: Option<(usize, egui::Pos2, bool)> = None;
@@ -4357,7 +4379,7 @@ impl Ide {
         let doc_lang = doc.lang;
         let doc_document = doc.document;
         let doc_kind = file_kind(doc);
-        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_w: f32| {
             let text = buf.as_str();
             let key = {
                 use std::hash::{Hash, Hasher};
@@ -4377,7 +4399,7 @@ impl Ide {
                 });
             }
             let mut job = entry.1.clone();
-            job.wrap.max_width = f32::INFINITY;
+            job.wrap.max_width = if wrap { wrap_w } else { f32::INFINITY };
             ui.fonts_mut(|f| f.layout_job(job))
         };
         let rows = doc.text.split('\n').count();
@@ -4385,12 +4407,22 @@ impl Ide {
         let gutter = (1..=rows).map(|n| format!("{n:>width$}")).collect::<Vec<_>>().join("\n");
         egui::Frame::new().fill(ace::bg()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            egui::ScrollArea::both().id_salt(("editor", doc.id)).auto_shrink([false, false]).show(ui, |ui| {
+            let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
+            scroll.id_salt(("editor", doc.id)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 4, top: 4, bottom: 4 }).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(gutter).font(FontId::monospace(EDITOR_FONT)).color(ace::comment())).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
-                    });
+                    // Wrapped, the numbers are painted after the text is laid
+                    // out (below), so this only keeps their room.
+                    let gutter_x = if wrap {
+                        let w = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(EDITOR_FONT), '0')) * width as f32 + 12.0;
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+                        Some(r.right() - 4.0)
+                    } else {
+                        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 4, top: 4, bottom: 4 }).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(&gutter).font(FontId::monospace(EDITOR_FONT)).color(ace::comment())).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
+                        });
+                        None
+                    };
                     let out = egui::TextEdit::multiline(&mut doc.text)
                             .id(doc.id)
                             .code_editor()
@@ -4409,6 +4441,19 @@ impl Ide {
                     // (operator's screenshot, 2026-11-18): the editor's rows are
                     // not that height exactly, and the difference adds up.
                     let (galley, gpos) = (out.galley.clone(), out.galley_pos);
+                    if let Some(x) = gutter_x {
+                        let clip = ui.clip_rect();
+                        let font = FontId::monospace(EDITOR_FONT);
+                        let (mut line, mut first) = (1usize, true);
+                        for row in &galley.rows {
+                            let y = gpos.y + row.pos.y;
+                            if first && y + row.rect().height() >= clip.top() && y <= clip.bottom() {
+                                ui.painter().text(egui::pos2(x, y), egui::Align2::RIGHT_TOP, line.to_string(), font.clone(), ace::comment());
+                            }
+                            first = row.ends_with_newline;
+                            line += usize::from(row.ends_with_newline);
+                        }
+                    }
                     // Each line's first character, as a char index.
                     let mut starts = vec![0usize];
                     starts.extend(doc.text.chars().enumerate().filter(|(_, c)| *c == '\n').map(|(i, _)| i + 1));
