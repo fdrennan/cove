@@ -977,7 +977,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+F", "find in every file"),
     ("Ctrl+/", "comment or uncomment the lines (Ctrl+Shift+C in the desktop app)"),
     ("Ctrl+.", "go to a function, class or section of the file (Outline)"),
-    ("Alt+Z", "wrap long lines to the pane's width, or stop (Wrap: on / off in the file's bar)"),
+    ("Alt+Z", "wrap long lines to the pane's width, or stop (the wrap icon in the file's bar)"),
     ("F2 or F12", "go to where the name at the cursor is defined - app$ui_app in its box module too"),
     ("Ctrl+click", "go to where the name clicked is defined"),
     ("Alt+-", "an R assignment, <-"),

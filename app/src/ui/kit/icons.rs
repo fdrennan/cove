@@ -185,6 +185,33 @@ pub enum Glyph {
     Globe,
     /// A handle to drag by: two columns of three dots (a sidebar tab's, on touch).
     Grip,
+    /// Save: a disk, its label and its shutter.
+    Save,
+    /// Source a whole file: its lines, then a play triangle.
+    Source,
+    /// Run everything: two play triangles.
+    RunAll,
+    /// Run a chunk or cell: a play triangle in brackets.
+    Chunk,
+    /// Render: a page with a play triangle on it.
+    Render,
+    /// Outline: three entries, the second two indented.
+    Outline,
+    /// Soft wrap: a line that turns back to start the next.
+    Wrap,
+    /// Debug: a bug.
+    Bug,
+    /// A terminal: a window with a prompt.
+    Terminal,
+    /// Find in every file: two pages and a lens.
+    FindFiles,
+    /// Clear: lines struck through.
+    Clear,
+    /// The thread shown: a panel, its reply area above the message box, a
+    /// chevron up to put it away.
+    ThreadHide,
+    /// The thread put away: the same panel, a chevron down to bring it back.
+    ThreadShow,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -334,6 +361,82 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
                 }
             }
         }
+        Glyph::Save => {
+            line(&[(-6.0, -6.0), (4.0, -6.0), (6.0, -4.0), (6.0, 6.0), (-6.0, 6.0), (-6.0, -6.0)]);
+            line(&[(-3.0, -6.0), (-3.0, -2.5), (3.0, -2.5), (3.0, -6.0)]);
+            line(&[(-3.5, 6.0), (-3.5, 1.5), (3.5, 1.5), (3.5, 6.0)]);
+        }
+        Glyph::Source => {
+            line(&[(-7.0, -4.0), (-1.0, -4.0)]);
+            line(&[(-7.0, 0.0), (-2.0, 0.0)]);
+            line(&[(-7.0, 4.0), (-1.0, 4.0)]);
+            p.add(egui::Shape::convex_polygon(vec![at(1.5, -4.5), at(7.0, 0.0), at(1.5, 4.5)], c, Stroke::NONE));
+        }
+        Glyph::RunAll => {
+            p.add(egui::Shape::convex_polygon(vec![at(-7.0, -5.0), at(-0.5, 0.0), at(-7.0, 5.0)], c, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![at(0.5, -5.0), at(7.0, 0.0), at(0.5, 5.0)], c, Stroke::NONE));
+        }
+        Glyph::Chunk => {
+            line(&[(-4.0, -6.0), (-6.5, -6.0), (-6.5, 6.0), (-4.0, 6.0)]);
+            line(&[(4.0, -6.0), (6.5, -6.0), (6.5, 6.0), (4.0, 6.0)]);
+            p.add(egui::Shape::convex_polygon(vec![at(-2.0, -3.5), at(3.0, 0.0), at(-2.0, 3.5)], c, Stroke::NONE));
+        }
+        Glyph::Render => {
+            line(&[(-5.0, -7.0), (2.0, -7.0), (5.0, -4.0), (5.0, 7.0), (-5.0, 7.0), (-5.0, -7.0)]);
+            line(&[(2.0, -7.0), (2.0, -4.0), (5.0, -4.0)]);
+            p.add(egui::Shape::convex_polygon(vec![at(-2.0, -1.5), at(2.5, 1.5), at(-2.0, 4.5)], c, Stroke::NONE));
+        }
+        Glyph::Outline => {
+            for (x, y, end) in [(-6.0f32, -5.0f32, 6.5f32), (-3.0, 0.0, 6.5), (-3.0, 5.0, 6.5)] {
+                p.circle_filled(at(x, y), 1.3 * s, c);
+                line(&[(x + 2.5, y), (end, y)]);
+            }
+        }
+        Glyph::Wrap => {
+            line(&[(-7.0, -5.0), (7.0, -5.0)]);
+            line(&[(-7.0, 0.0), (4.5, 0.0), (6.5, 1.5), (6.5, 3.5), (4.5, 5.0), (0.0, 5.0)]);
+            line(&[(2.0, 3.0), (0.0, 5.0), (2.0, 7.0)]);
+            line(&[(-7.0, 5.0), (-3.5, 5.0)]);
+        }
+        Glyph::Bug => {
+            let body: Vec<(f32, f32)> = (0..=24).map(|k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; (3.5 * a.cos(), 1.0 + 5.0 * a.sin()) }).collect();
+            line(&body);
+            line(&[(-3.5, 1.0), (3.5, 1.0)]);
+            for sx in [-1.0f32, 1.0] {
+                line(&[(sx * 3.3, -1.5), (sx * 6.5, -3.5)]);
+                line(&[(sx * 3.5, 2.0), (sx * 7.0, 2.0)]);
+                line(&[(sx * 3.0, 4.5), (sx * 6.0, 7.0)]);
+                line(&[(sx * 1.2, -3.8), (sx * 3.0, -7.0)]);
+            }
+        }
+        Glyph::Terminal => {
+            line(&[(-7.0, -6.0), (7.0, -6.0), (7.0, 6.0), (-7.0, 6.0), (-7.0, -6.0)]);
+            line(&[(-4.0, -2.0), (-1.0, 0.5), (-4.0, 3.0)]);
+            line(&[(1.0, 3.0), (4.5, 3.0)]);
+        }
+        Glyph::FindFiles => {
+            line(&[(-7.0, -4.0), (-7.0, 6.0), (0.0, 6.0)]);
+            line(&[(-4.5, -7.0), (2.5, -7.0), (2.5, -1.5)]);
+            line(&[(-4.5, -7.0), (-4.5, 3.5), (-1.5, 3.5)]);
+            let ring: Vec<(f32, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; (2.5 + 3.0 * a.cos(), 2.5 + 3.0 * a.sin()) }).collect();
+            line(&ring);
+            line(&[(4.7, 4.7), (7.0, 7.0)]);
+        }
+        Glyph::Clear => {
+            line(&[(-6.5, -4.0), (6.5, -4.0)]);
+            line(&[(-6.5, 0.0), (6.5, 0.0)]);
+            line(&[(-6.5, 4.0), (6.5, 4.0)]);
+            line(&[(-5.0, 7.0), (5.0, -7.0)]);
+        }
+        Glyph::ThreadHide | Glyph::ThreadShow => {
+            line(&[(-7.0, -6.5), (7.0, -6.5), (7.0, 6.5), (-7.0, 6.5), (-7.0, -6.5)]);
+            line(&[(-7.0, 3.0), (7.0, 3.0)]);
+            if g == Glyph::ThreadHide {
+                line(&[(-3.0, -0.5), (0.0, -3.5), (3.0, -0.5)]);
+            } else {
+                line(&[(-3.0, -3.5), (0.0, -0.5), (3.0, -3.5)]);
+            }
+        }
         Glyph::Globe => {
             let ell = |rx: f32, ry: f32| -> Vec<(f32, f32)> { (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; (rx * a.cos(), ry * a.sin()) }).collect() };
             line(&ell(6.2, 6.2));
@@ -479,5 +582,20 @@ pub mod ctl {
     pub const OPEN_SITE: Ctl = Ctl::new(Glyph::Open, "Open", "open the site in a new browser tab");
     pub const PLAY_TABS: Ctl = Ctl::new(Glyph::Play, "Play", "step to the next open tab on a timer, as → does - right-click to choose how often");
     pub const PAUSE_TABS: Ctl = Ctl::new(Glyph::Pause, "Pause", "stop stepping through the tabs - right-click to choose how often");
+    // The editor's bar (operator, 2026-12-04: "wrap run source etc those
+    // should be icons and if you hover over they give you info, this should
+    // be the same everywhere").
+    pub const SAVE: Ctl = Ctl::new(Glyph::Save, "Save", "save the file · Ctrl+S");
+    pub const FIND: Ctl = Ctl::new(Glyph::Search, "Find", "find in this file · Ctrl+F");
+    pub const FIND_FILES: Ctl = Ctl::new(Glyph::FindFiles, "Find in files", "find in every file of the project · Ctrl+Shift+F");
+    pub const OUTLINE: Ctl = Ctl::new(Glyph::Outline, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition");
+    pub const WRAP: Ctl = Ctl::new(Glyph::Wrap, "Wrap lines", "wrap long lines to the pane's width, or stop · Alt+Z");
+    pub const RUN_APP: Ctl = Ctl::new(Glyph::Play, "Run App", "start the app and show it in App");
+    pub const RESTART_APP: Ctl = Ctl::new(Glyph::Refresh, "Restart App", "stop the app and start it again, shown in App");
+    pub const BUILD_RUN: Ctl = Ctl::new(Glyph::Play, "Build & Run", "build it with the stack's compiler and run it in the Terminal · Ctrl+Shift+Enter");
+    // The agent's message bar.
+    pub const FOLD_MESSAGE: Ctl = Ctl::new(Glyph::ChevronUp, "Fold to one line", "fold the message panel to one line");
+    pub const HIDE_THREAD: Ctl = Ctl::new(Glyph::ThreadHide, "Hide thread", "only this panel: who it goes to and your message - the replies put away");
+    pub const SHOW_THREAD: Ctl = Ctl::new(Glyph::ThreadShow, "Show thread", "the replies and what it works from, back above");
     pub const VERSIONS: Ctl = Ctl::new(Glyph::Undo, "Versions", "every saved version of this project: see what changed, restore one");
 }

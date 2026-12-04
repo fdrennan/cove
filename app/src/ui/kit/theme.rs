@@ -721,22 +721,45 @@ pub fn tab(ui: &mut egui::Ui, label: &str, active: bool, dot: Option<Color32>, c
 /// The drawn glyph for a symbol a toolbar was given as text: fonts draw ⟳ ◀
 /// ▶ at odd sizes and weights, and not at all in some builds (the glyph
 /// test). One table, so every bar that says "⟳" gets the same reload.
-fn tool_glyph(text: &str) -> Option<crate::ui::kit::icons::Glyph> {
+/// A toolbar label that has a glyph: the glyph, and the word it stands for
+/// ("" when the symbol is all there is to say). Every pane's bar draws these
+/// as icons named in their tips (operator, 2026-12-04: "wrap run source etc
+/// those should be icons and if you hover over they give you info, this
+/// should be the same everywhere").
+fn tool_glyph(text: &str) -> Option<(crate::ui::kit::icons::Glyph, &'static str)> {
     use crate::ui::kit::icons::Glyph;
     Some(match text {
-        "⟳" | "↻" => Glyph::Refresh,
-        "◀" => Glyph::Back,
-        "▶" => Glyph::Forward,
-        "✕" | "×" => Glyph::Close,
-        "↗" => Glyph::Open,
-        "+" => Glyph::Plus,
-        "■" => Glyph::Halt,
+        "⟳" | "↻" => (Glyph::Refresh, ""),
+        "◀" | "‹" => (Glyph::Back, ""),
+        "▶" | "›" => (Glyph::Forward, ""),
+        "✕" | "×" => (Glyph::Close, ""),
+        "↗" => (Glyph::Open, ""),
+        "+" => (Glyph::Plus, ""),
+        "−" => (Glyph::Minus, ""),
+        "■" => (Glyph::Halt, ""),
+        "⤓" => (Glyph::Download, ""),
+        "■ Stop" | "■ stop" => (Glyph::Halt, "Stop"),
+        "Save" => (Glyph::Save, "Save"),
+        "Find" => (Glyph::Search, "Find"),
+        "in files" => (Glyph::FindFiles, "Find in files"),
+        "Render" => (Glyph::Render, "Render"),
+        "▶ Run" => (Glyph::Play, "Run"),
+        "Source" => (Glyph::Source, "Source"),
+        "Run Chunk" => (Glyph::Chunk, "Run chunk"),
+        "Run Cell" => (Glyph::Chunk, "Run cell"),
+        "Run All" => (Glyph::RunAll, "Run all"),
+        "Debug" => (Glyph::Bug, "Debug"),
+        "Outline" => (Glyph::Outline, "Outline"),
+        "Copy" | "copy" => (Glyph::Copy, "Copy"),
+        "Copy JSON" => (Glyph::Copy, "Copy JSON"),
+        "Clear" => (Glyph::Clear, "Clear"),
+        "Terminal" => (Glyph::Terminal, "Terminal"),
         _ => return None,
     })
 }
 
 /// A frameless toolbar button: a registered glyph (bar.rs) when `text` is one
-/// of the symbols above, else the word, at the bar's height.
+/// of the labels above, named in its tip, else the word, at the bar's height.
 pub fn tool(ui: &mut egui::Ui, text: &str, tip: &str) -> Response {
     tool_if(ui, true, text, tip)
 }
@@ -750,8 +773,8 @@ pub fn out_button(ui: &mut egui::Ui, on: bool, tip: &str) -> Response {
 
 /// Same, greyed out unless `on`.
 pub fn tool_if(ui: &mut egui::Ui, on: bool, text: &str, tip: &str) -> Response {
-    if let Some(g) = tool_glyph(text) {
-        return crate::ui::kit::bar::glyph(ui, g, tip, on);
+    if let Some((g, word)) = tool_glyph(text) {
+        return crate::ui::kit::bar::glyph_named(ui, g, word, tip, on);
     }
     let h = crate::ui::kit::bar::metrics(ui.ctx()).h;
     ui.add_enabled(on, egui::Button::new(egui::RichText::new(text).size(12.5)).frame(false).min_size(egui::vec2(0.0, h))).on_hover_text(tip)

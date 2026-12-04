@@ -6,6 +6,7 @@
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod dotcove;
 pub(crate) mod agent_keep;
+pub(crate) mod appfile;
 pub(crate) mod diff;
 pub(crate) mod find;
 pub(crate) mod library;

@@ -746,6 +746,11 @@ impl TermPane {
         s.after_at = 0.0;
     }
 
+    /// Ctrl+C, as typed: stops the program in front.
+    pub fn ctrl_c(&mut self) {
+        self.st.lock().unwrap().out.push(0x03);
+    }
+
     pub fn type_line(&mut self, code: &str) {
         let mut s = self.st.lock().unwrap();
         s.out.extend(code.trim_end().replace('\n', "\r").bytes());

@@ -2083,8 +2083,7 @@ impl AgentPane {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 }
             }
-            let thread_word = if self.thread_folded { "Show thread" } else { "Hide thread" };
-            let thread_tip = if self.thread_folded { "the replies and what it works from, back above" } else { "only this panel: who it goes to and your message - the replies put away" };
+            let thread_ctl = if self.thread_folded { crate::ui::kit::icons::ctl::SHOW_THREAD } else { crate::ui::kit::icons::ctl::HIDE_THREAD };
             if narrow {
                 let (file, folder) = (self.focus_file.clone(), self.focus_folder.clone());
                 let listening = self.listen.is_some();
@@ -2106,13 +2105,9 @@ impl AgentPane {
                             }
                             ui.separator();
                         }
-                        if ui.button("Fold to one line").clicked() {
-                            fold = true;
-                            ui.close();
-                        }
-                        if !short_pane && ui.button(thread_word).on_hover_text(thread_tip).clicked() {
-                            thread = true;
-                            ui.close();
+                        fold |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::FOLD_MESSAGE, true);
+                        if !short_pane {
+                            thread |= bar::menu_item(ui, &thread_ctl, true);
                         }
                     });
                 });
@@ -2124,11 +2119,13 @@ impl AgentPane {
                 }
                 return;
             }
-            if ui.add(egui::Button::new(RichText::new("▴").size(13.0).color(theme::hush())).frame(false)).on_hover_text("fold to one line").clicked() {
+            // Icons named in their tips, as every bar's (operator,
+            // 2026-12-04: "hide thread (better icon like the rest of the bar)").
+            if bar::button(ui, &crate::ui::kit::icons::ctl::FOLD_MESSAGE, bar::Weight::Icon).clicked() {
                 self.exec_folded = true;
             }
             // A short pane has no room for the thread: no switch to offer.
-            if !self.short_pane && theme::tool(ui, thread_word, thread_tip).clicked() {
+            if !self.short_pane && bar::button(ui, &thread_ctl, bar::Weight::Icon).clicked() {
                 self.thread_folded = !self.thread_folded;
             }
         });

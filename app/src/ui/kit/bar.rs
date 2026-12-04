@@ -153,6 +153,12 @@ pub fn glyph(ui: &mut egui::Ui, g: icons::Glyph, tip: &str, enabled: bool) -> Re
     draw(ui, g, "", tip, Weight::Icon, enabled, None)
 }
 
+/// A glyph alone, its word said in its tip ("Save - save the file") and
+/// given to a screen reader.
+pub fn glyph_named(ui: &mut egui::Ui, g: icons::Glyph, word: &str, tip: &str, enabled: bool) -> Response {
+    draw(ui, g, word, tip, Weight::Icon, enabled, None)
+}
+
 /// A glyph alone at a rect the caller laid out - inside a row of a list
 /// that paints by rect (the diff's hunk and fold lines). Same states and
 /// name as `glyph`.

@@ -39,6 +39,8 @@ use eframe::egui::{self, text::LayoutJob, Color32, FontId, Key, RichText, TextFo
 use crate::api::{self, is_document, DomainInfo, FileText, JobView, KernelView, Lang, LineKind, Listing, Package, PlotData, Query, TableView};
 use crate::backend::Backend;
 use crate::ui::kit::theme;
+use crate::ui::kit::bar;
+use crate::ui::kit::icons::ctl;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
@@ -1726,6 +1728,9 @@ struct ViewerState {
     fwd: Vec<String>,
     seq: u64,
     servers: Vec<String>,
+    /// What started each server: a console (its language), or the Terminal
+    /// (None). Closing its page stops it there.
+    from: std::collections::HashMap<String, Option<Lang>>,
     seen: [u64; 4],
     rendered: String,
     log: bool,
@@ -1846,7 +1851,7 @@ pub struct Ide {
     /// The Viewer: what it shows and has shown.
     view: ViewerState,
     /// Local web addresses the consoles printed (api::local_url), for the Viewer.
-    printed_urls: Arc<Mutex<Vec<String>>>,
+    printed_urls: Arc<Mutex<Vec<(String, Lang)>>>,
     /// The file and line the next run comes from (run_current): R keeps them
     /// as the code's source references.
     run_at: Option<(String, usize)>,
@@ -3211,7 +3216,7 @@ impl Ide {
                 if let Ok(new) = r {
                     // A server started from a console (quarto::quarto_preview,
                     // plumber, a system() call …): its address, for the Viewer.
-                    printed.lock().unwrap().extend(new.lines.iter().filter_map(|l| api::local_url(&l.text)));
+                    printed.lock().unwrap().extend(new.lines.iter().filter_map(|l| api::local_url(&l.text)).map(|u| (u, lang)));
                     let mut v = view.lock().unwrap();
                     if new.next >= v.next {
                         v.lines.extend(new.lines);
@@ -3298,9 +3303,10 @@ impl Ide {
             self.view.log = false;
             self.show_view(addr);
         }
-        let printed: Vec<String> = std::mem::take(&mut *self.printed_urls.lock().unwrap()).into_iter().chain(self.term.take_urls()).collect();
-        for u in printed {
+        let printed: Vec<(String, Option<Lang>)> = std::mem::take(&mut *self.printed_urls.lock().unwrap()).into_iter().map(|(u, l)| (u, Some(l))).chain(self.term.take_urls().into_iter().map(|u| (u, None))).collect();
+        for (u, from) in printed {
             if let Some(addr) = api::port_address(&u) {
+                self.view.from.insert(addr.clone(), from);
                 if !self.view.servers.contains(&addr) {
                     self.view.servers.push(addr.clone());
                     self.show_view(addr);
@@ -4233,6 +4239,10 @@ impl Ide {
         let renders = api::renders(&self.docs[self.cur].path);
         let can_run = self.docs[self.cur].runnable();
         let rendering = self.render.lock().unwrap().running;
+        // The app this file starts, if any (project/appfile.rs): named in the
+        // bar, and Run App in place of Source.
+        let appfile = if self.docs[self.cur].untitled() { None } else { crate::project::appfile::of(&self.docs[self.cur].path, &self.docs[self.cur].text) };
+        let mut run_file_app = false;
         theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(4.0);
             save |= theme::tool(ui, "Save", "save the file · Ctrl+S").clicked();
@@ -4261,11 +4271,17 @@ impl Ide {
                     // Shiny app object and drops it (operator, 2026-11-17: "when
                     // I try to hit Source to start the app ... its not doing
                     // anything"). Every language's entry the same way.
-                    if self.is_app_entry() {
+                    let entry = self.is_app_entry();
+                    if entry {
                         let up = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.running);
-                        if ui.add(theme::primary_button(if up { "↻ Restart App" } else { "▶ Run App" })).on_hover_text("start the project's app (.cove/up.sh) and show it in App").clicked() {
-                            run_app = true;
-                        }
+                        let c = if up { ctl::RESTART_APP.tip("stop the project's app (.cove/down.sh), start it again (.cove/up.sh) and show it in App") } else { ctl::RUN_APP.tip("start the project's app (.cove/up.sh) and show it in App") };
+                        run_app |= bar::button(ui, &c, bar::Weight::Primary).clicked();
+                    } else if let Some(run) = appfile.and_then(|a| a.run(&self.docs[self.cur].path)) {
+                        let tip = match run {
+                            crate::project::appfile::Run::R(_) => "save it and run it in the R console with shiny::runApp; it shows in the Viewer",
+                            crate::project::appfile::Run::Terminal(_) => "save it and run it in the Terminal; it shows in the Viewer",
+                        };
+                        run_file_app |= bar::button(ui, &ctl::RUN_APP.tip(tip), bar::Weight::Primary).clicked();
                     }
                     // A compiled file: built in the Terminal, run or under gdb.
                     if let Some(kind) = compiled_kind(&self.docs[self.cur].path).filter(|_| !self.docs[self.cur].untitled()) {
@@ -4273,7 +4289,7 @@ impl Ide {
                         if theme::tool(ui, "Debug", &format!("build it with debug symbols and run it under {} in the Terminal: it stops at each breakpoint", if kind == "Rust" { "rust-gdb" } else { "gdb" })).clicked() {
                             self.build_in_terminal(ctx, &path, true);
                         }
-                        if ui.add(theme::primary_button("▶ Build & Run")).on_hover_text(format!("build it with the stack's {kind} (the Cargo crate it is in, if any) and run it in the Terminal · Ctrl+Shift+Enter")).clicked() {
+                        if bar::button(ui, &ctl::BUILD_RUN, bar::Weight::Primary).clicked() {
                             self.build_in_terminal(ctx, &path, false);
                         }
                     } else {
@@ -4281,7 +4297,11 @@ impl Ide {
                     if cells {
                         run_cell |= theme::tool_if(ui, can_run, "Run Cell", "the # %% cell at the cursor, then on to the next · Ctrl+Shift+Enter").clicked();
                     }
-                    run_all |= theme::tool_if(ui, can_run, "Source", if cells { "run the whole file" } else { "run the whole file · Ctrl+Shift+Enter" }).clicked();
+                    // An app's file is started, not sourced: Run App stands in
+                    // for Source (RStudio does the same).
+                    if !entry && appfile.and_then(|a| a.run("")).is_none() {
+                        run_all |= theme::tool_if(ui, can_run, "Source", if cells { "run the whole file" } else { "run the whole file · Ctrl+Shift+Enter" }).clicked();
+                    }
                     run_line |= theme::tool_if(ui, can_run, "▶ Run", "run the line or selection · Ctrl+Enter").clicked();
                     }
                 }
@@ -4291,17 +4311,20 @@ impl Ide {
                     return;
                 }
                 theme::tool_sep(ui);
-                if theme::tool(ui, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition").clicked() {
+                if bar::button(ui, &ctl::OUTLINE, bar::Weight::Icon).clicked() {
                     self.symbols = Some(SymbolPicker { focus: true, ..Default::default() });
                 }
-                // Soft wrap, said in words so its state never rests on a
-                // colour (operator, 2026-12-04: "cove needs wrap text toggle",
-                // a script's table rows ran off the right of the pane).
+                // Soft wrap (operator, 2026-12-04: "cove needs wrap text
+                // toggle"): a switch, its state in the tip and lit behind the
+                // glyph, never a colour alone.
                 let wrap = editor_wrap(ctx);
-                if theme::tool(ui, if wrap { "Wrap: on" } else { "Wrap: off" }, "wrap long lines to the pane's width · Alt+Z").clicked() {
+                let wrap_ctl = ctl::WRAP.tip(if wrap { "Wrap lines: on - long lines wrap to the pane's width · Alt+Z" } else { "Wrap lines: off - long lines run on past the pane · Alt+Z" });
+                if bar::toggle(ui, &wrap_ctl, wrap, bar::Weight::Icon).clicked() {
                     set_editor_wrap(ctx, !wrap);
                 }
-                let kind = if document {
+                let kind = if let Some(a) = appfile {
+                    a.label()
+                } else if document {
                     if self.docs[self.cur].path.to_ascii_lowercase().ends_with(".qmd") { "Quarto" } else { "R Markdown" }
                 } else {
                     lang.map(|l| l.word()).or_else(|| file_kind(&self.docs[self.cur]).map(crate::ui::editor::syntax::Kind::label)).unwrap_or("Text")
@@ -4575,6 +4598,18 @@ impl Ide {
         self.editor_intel(ctx, look, caret);
         if save {
             self.save(ctx);
+        }
+        if run_file_app {
+            let path = self.docs[self.cur].path.clone();
+            if let Some(run) = appfile.and_then(|a| a.run(&path)) {
+                if self.docs[self.cur].dirty() {
+                    self.save_current(ctx);
+                }
+                match run {
+                    crate::project::appfile::Run::R(code) => self.send(Lang::R, code, ctx),
+                    crate::project::appfile::Run::Terminal(line) => self.run_in_terminal(&line),
+                }
+            }
         }
         if run_app {
             let up = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.running);
@@ -6175,6 +6210,14 @@ impl Ide {
             }
             submit = !accept && take_key(ui, Key::Enter, |m| !m.shift);
             stop = !listing && take_key(ui, Key::Escape, |_| true);
+            // Ctrl+C with nothing selected stops what runs, as in a terminal
+            // and R's console (operator, 2026-12-04: a Shiny app run from the
+            // console kept going; "ctrl c ... didnt work"). With a selection
+            // it copies. A browser sends it as Copy, the desktop as a key.
+            let selected = egui::text_edit::TextEditState::load(ctx, input_id).and_then(|st| st.cursor.char_range()).is_some_and(|r| r.primary.index != r.secondary.index);
+            if !selected {
+                stop |= ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy) || matches!(e, egui::Event::Key { key: Key::C, pressed: true, modifiers, .. } if modifiers.command && !modifiers.shift)));
+            }
             // Ctrl+↑: the history, searched from what is typed (RStudio).
             // Not Ctrl+R: in a browser that reloads the page.
             if take_key(ui, Key::ArrowUp, |m| m.command) {
@@ -11188,7 +11231,8 @@ impl Ide {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
-                clear = theme::tool_if(ui, !self.view.cur.is_empty(), "✕", "clear the Viewer").clicked();
+                let serving = self.view.from.contains_key(&self.view.cur);
+                clear = theme::tool_if(ui, !self.view.cur.is_empty(), "✕", if serving { "close the page and stop the app serving it, as Ctrl+C or Esc in its console" } else { "clear the Viewer" }).clicked();
                 open = theme::out_button(ui, !self.view.cur.is_empty(), "open in a browser tab").clicked();
                 again = theme::tool_if(ui, can_render, "Render", "render the open file again · Ctrl+Shift+K").clicked();
                 if !self.view.servers.is_empty() {
@@ -11232,6 +11276,19 @@ impl Ide {
             crate::ui::kit::links::new_tab(ctx, self.backend.viewer_url(&self.view.cur));
         }
         if clear {
+            // A server's page closed: its program stops too (operator,
+            // 2026-12-04: "app is closed but the console for the app is still
+            // running, terminating an app in the viewer should terminate the
+            // command like ctrl c does"), as RStudio's Viewer stop does.
+            if let Some(from) = self.view.from.remove(&self.view.cur) {
+                let addr = self.view.cur.clone();
+                self.view.servers.retain(|s| *s != addr);
+                match from {
+                    Some(lang) if self.consoles[ix(lang.session())].view.lock().unwrap().busy => self.interrupt(lang.session(), ctx),
+                    Some(_) => {}
+                    None => self.term.ctrl_c(),
+                }
+            }
             self.view.cur.clear();
             self.view.back.clear();
             self.view.fwd.clear();

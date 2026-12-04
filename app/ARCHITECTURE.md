@@ -32,7 +32,8 @@ src/
                    versions (several versions of a project at once, each at
                    <label>--<ver>.<domain>, promoted with no 502: docs/replace-ndexr-repo.md step 3)
   desktop/       the desktop window's native pieces: webview, desk (hand-over)
-  project/       what a project is, both sides: dotcove (.cove/), starters, find
+  project/       what a project is, both sides: dotcove (.cove/), starters, find,
+                 appfile (the app a file starts: Shiny, Streamlit, Dash)
     diff/          its diffs as data: patch (parse, write), words, model (rows,
                    hunks, folds, pairings)
   catalog/       what the stack holds, both sides: manifest, names, source
