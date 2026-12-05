@@ -9005,6 +9005,25 @@ impl Ide {
             // covered it (operator's iPhone, 2026-11-30). The status bar is 30 px
             // (app.rs rs-status); the mode bar is a bar of bar::metrics' height.
             let lift = 30.0 + crate::ui::kit::bar::metrics(ctx).h + 12.0;
+            // On a phone it covered the message box above that bar (operator's
+            // iPhone, 2026-12-05: "this is covering the useful stuff"): there it
+            // sits in the top bar, in the room left of Cove's mark, one short line.
+            if crate::ui::app::compact(ctx) {
+                egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-50.0, 7.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+                    egui::Frame::new().fill(theme::surface_hi()).corner_radius(13).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                        let r = ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(11.0));
+                            ui.label(RichText::new(format!("going live · {secs} s")).size(12.5).color(theme::text_strong()));
+                        });
+                        open = r.response.interact(egui::Sense::click()).clicked();
+                    });
+                });
+                if open {
+                    l.expanded = true;
+                }
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+                return;
+            }
             egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -lift)).order(egui::Order::Foreground).show(ctx, |ui| {
                 egui::Frame::window(&ctx.global_style()).fill(theme::surface_hi().gamma_multiply(0.9)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     let r = ui.horizontal(|ui| {

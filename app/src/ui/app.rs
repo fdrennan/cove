@@ -3539,7 +3539,7 @@ fn inside_cove() -> bool {
     false
 }
 
-fn compact(ctx: &egui::Context) -> bool {
+pub(crate) fn compact(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < COMPACT_W
 }
 

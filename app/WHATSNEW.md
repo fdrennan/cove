@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-05T14:51Z · On a phone, a new site going live is a small "going live · 7 s" in the top bar instead of a note over the message box; tap it for the steps. The desktop keeps its corner note.
 - 2026-12-05T01:48Z · Jobs: ask for GPUs where the partition has them (the form shows how many a node holds), and each job keeps the commit it ran from, "with changes not yet committed" when files had changed, above its log.
 - 2026-12-05T00:45Z · The agent can run on open models from your own model server (llama.cpp, vLLM, Ollama or any server speaking the OpenAI API): set its address in Settings, or COVE_MODELS_URL for the whole server, and its models appear in the model picker under "Your model server", run by the open-source OpenCode agent. Prepaid credit is now called institutional credit.
 - 2026-12-04T20:55Z · Running Cove on your own server inside a company network: the installer takes your own certificate (--cert, --key) for names Let's Encrypt cannot issue for, and your proxy (--proxy) for the stack, Cove and every person's session. It installs the CernVM-FS client from CERN's packages after asking, waits until HTTPS answers, and ends with the address to open and what to do next. The whole install is at ndexr.io/server-guide.md.
