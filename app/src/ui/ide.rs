@@ -1889,9 +1889,6 @@ pub struct Ide {
     debug_seen: Option<(String, usize)>,
     /// The person's own domain has been opened for a first visit (once).
     own_opened: bool,
-    /// Each start opens on home, the person's own domain, before the last
-    /// one opened (app.rs `start_last` off). Without a home: the last.
-    pub home_first: bool,
     /// A first visit in a browser (app.rs): when the person's own site opens
     /// and still holds the page signup laid, it becomes a React site.
     pub first_site: bool,
@@ -2450,7 +2447,6 @@ impl Ide {
             debug_mark: None,
             debug_seen: None,
             own_opened: false,
-            home_first: true,
             first_site: false,
             own_new_asked: false,
             start_fresh: None,
@@ -3194,12 +3190,13 @@ impl Ide {
                 }
             }
         }
-        // Home: the person's own domain, <username>.ndexr.io, open at once -
-        // on a first visit (operator, 2026-10-19: "their domain should open
-        // up immediately") and on every start unless they chose the last
-        // project (2026-11-26: "should be a home domain where its where we
-        // go each time we start back up"). Without one, the last project.
-        if self.own_new_done && (self.restore.is_none() || self.home_first) && self.domain.is_none() && !self.own_opened {
+        // Home: the person's own domain, <username>.ndexr.io, on a first
+        // visit only (operator, 2026-10-19: "their domain should open up
+        // immediately"). Every later start opens the tab that was in front
+        // when Cove closed (2026-12-05: "we want the last open tab to always
+        // be what opens not the top subdomain for the user"); the Home/Last
+        // opened choice of 2026-11-26 is gone with it.
+        if self.own_new_done && self.restore.is_none() && self.domain.is_none() && !self.own_opened {
             self.ask_domains(ctx);
             let own = match self.domains.lock().unwrap().as_ref() {
                 Some(Ok(v)) => Some(own_domain(v)),

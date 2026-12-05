@@ -1026,7 +1026,28 @@ fn app_access_read(host: &str) -> Result<crate::api::AppAccessView, String> {
     let level = String::from_utf8_lossy(&out).trim().to_owned();
     let level = if ["public", "login", "owner", "admin"].contains(&level.as_str()) { level } else { "public".to_owned() };
     let vhost = std::fs::read_to_string(format!("/home/ubuntu/ndexr/nginx/sites-enabled/{host}")).unwrap_or_default();
-    Ok(crate::api::AppAccessView { level, port: vhost.contains("# ndexr-target: port:"), said: String::new() })
+    let port = vhost_on_port(&vhost);
+    // An app on its own port is gated by its vhost, not the registry: say the
+    // gate nginx enforces. The registry alone said "everyone" while
+    // heads.ndexr.io sent every visitor to sign in (2026-12-05).
+    let level = if port { vhost_gate(&vhost).to_owned() } else { level };
+    Ok(crate::api::AppAccessView { level, port, said: String::new() })
+}
+
+/// A vhost whose site is its own process: it proxies to a local port. Marker
+/// or not - site_provision.r writes owner-gated vhosts without
+/// `# ndexr-target:`, and 74 of them read as Shiny modules (2026-12-05).
+fn vhost_on_port(vhost: &str) -> bool {
+    vhost.contains("# ndexr-target: port:") || vhost.lines().any(|l| l.contains("proxy_pass") && l.contains("http://127.0.0.1:"))
+}
+
+/// The registry level a port app's vhost enforces (target.r's gates):
+/// /__admin_check admin, /__owner_check owner, /__auth_check login, and
+/// none or a page password public.
+fn vhost_gate(vhost: &str) -> &'static str {
+    let auth: Vec<&str> = vhost.lines().filter(|l| l.contains("auth_request ") && !l.trim_start().starts_with('#')).collect();
+    let has = |g: &str| auth.iter().any(|l| l.contains(g));
+    if has("/__admin_check") { "admin" } else if has("/__owner_check") { "owner" } else if has("/__auth_check") { "login" } else { "public" }
 }
 
 /// A page password, as route.ndexr.io sets one (src/r/users/site_password.r):
@@ -1101,8 +1122,11 @@ fn app_access_set(host: &str, level: &str) -> Result<String, String> {
     // anything (the stack, R, then 4 s of box::use), so the choice sat
     // greyed out (operator, 2026-11-17). An app on its own port also has its
     // vhost's gate rewritten and nginx reloaded: that keeps the R writer below.
+    // A module vhost that happens to proxy one path locally takes the R route
+    // below, which asks target.r and still only sets the registry: slower,
+    // never wrong.
     let vhost = std::fs::read_to_string(format!("/home/ubuntu/ndexr/nginx/sites-enabled/{host}")).unwrap_or_default();
-    if !vhost.contains("# ndexr-target: port:") {
+    if !vhost_on_port(&vhost) {
         let out = crate::host::platform_psql_vars(
             "update domain_registry set access_level = :'lvl' where domain = :'host' \
                and (:'lvl' <> 'owner' \

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-05T15:01Z · Cove opens on the tab you had in front when it closed, every time; your own site opens first only on a first visit, and the Home / Last opened choice is gone. The "<project>: Shell in <modules>" note shows when you switch projects, not at every start.
 - 2026-12-05T14:51Z · On a phone, a new site going live is a small "going live · 7 s" in the top bar instead of a note over the message box; tap it for the steps. The desktop keeps its corner note.
 - 2026-12-05T01:48Z · Jobs: ask for GPUs where the partition has them (the form shows how many a node holds), and each job keeps the commit it ran from, "with changes not yet committed" when files had changed, above its log.
 - 2026-12-05T00:45Z · The agent can run on open models from your own model server (llama.cpp, vLLM, Ollama or any server speaking the OpenAI API): set its address in Settings, or COVE_MODELS_URL for the whole server, and its models appear in the model picker under "Your model server", run by the open-source OpenCode agent. Prepaid credit is now called institutional credit.
