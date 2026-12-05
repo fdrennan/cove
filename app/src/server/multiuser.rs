@@ -1042,12 +1042,12 @@ fn vhost_on_port(vhost: &str) -> bool {
 }
 
 /// The registry level a port app's vhost enforces (target.r's gates):
-/// /__admin_check admin, /__owner_check owner, /__auth_check login, and
-/// none or a page password public.
+/// /__admin_check admin, /__owner_check or /__customer_owner_check owner,
+/// /__auth_check login, and none or a page password public.
 fn vhost_gate(vhost: &str) -> &'static str {
     let auth: Vec<&str> = vhost.lines().filter(|l| l.contains("auth_request ") && !l.trim_start().starts_with('#')).collect();
     let has = |g: &str| auth.iter().any(|l| l.contains(g));
-    if has("/__admin_check") { "admin" } else if has("/__owner_check") { "owner" } else if has("/__auth_check") { "login" } else { "public" }
+    if has("/__admin_check") { "admin" } else if has("/__owner_check") || has("/__customer_owner_check") { "owner" } else if has("/__auth_check") { "login" } else { "public" }
 }
 
 /// A page password, as route.ndexr.io sets one (src/r/users/site_password.r):
@@ -4021,5 +4021,25 @@ mod tests {
         assert_eq!(dechunk(&wire), big);
         // A truncated stream keeps what fully arrived.
         assert_eq!(dechunk(b"3\r\nabc\r\n9\r\nde"), b"abc");
+    }
+}
+
+#[cfg(test)]
+mod vhost_access_tests {
+    use super::{vhost_gate, vhost_on_port};
+
+    #[test]
+    fn vhost_gate_reads_what_nginx_enforces() {
+        // heads.ndexr.io as site_provision.r wrote it: no marker, owner gate.
+        let heads = "server {\n  include conf.d/site_password.conf;\n  location / {\n    auth_request      /__owner_check;\n    proxy_pass http://127.0.0.1:11030;\n  }\n}\n";
+        assert!(vhost_on_port(heads), "a vhost proxying to a local port is a port app, marker or not");
+        assert_eq!(vhost_gate(heads), "owner");
+        let module = "server {\n  location / {\n    proxy_pass http://ndexr_app/;\n  }\n}\n";
+        assert!(!vhost_on_port(module));
+        assert_eq!(vhost_gate("  auth_request /__customer_owner_check;\n"), "owner");
+        assert_eq!(vhost_gate("  auth_request /__admin_check;\n"), "admin");
+        assert_eq!(vhost_gate("  auth_request /__auth_check;\n"), "login");
+        assert_eq!(vhost_gate("  auth_request /__site_password_check;\n"), "public");
+        assert_eq!(vhost_gate("  # auth_request /__admin_check;\n"), "public", "a commented line gates nothing");
     }
 }
