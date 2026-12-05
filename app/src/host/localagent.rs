@@ -14,6 +14,10 @@
 
 /// The agent on OpenAI's Codex, for the gpt-* models (codex.rs).
 pub mod codex;
+/// Models on the deployment's own model server (models.rs), run on OpenCode
+/// (opencode.rs).
+pub mod models;
+pub mod opencode;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -130,13 +134,12 @@ pub fn answer(q: &Query) -> Option<Result<Value, String>> {
 pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
     let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
     // Claude or Codex: either one ready here is enough for the agent.
-    if !mine || !(usable() || codex::usable()) {
+    if !mine || !(usable() || codex::usable() || opencode::usable()) {
         return None;
     }
     let v = |r: Result<Value, String>| Some(r);
     match q {
-        Query::AgentRun { model, .. } if codex::is_codex(model) && !codex::usable() => v(Err(codex::why_not())),
-        Query::AgentRun { model, .. } if !codex::is_codex(model) && !usable() => v(Err(why_not())),
+        Query::AgentRun { model, .. } if !agent_usable(model) => v(Err(agent_why_not(model))),
         Query::AgentRun { domain, prompt, model, cwd, mode, fresh } => v(run(domain, prompt, model, cwd.as_deref(), mode.as_deref(), *fresh).map(Value::from)),
         Query::AgentPoll { id, offset } => v(poll(id, *offset).and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string()))),
         Query::AgentStop { id } => v(stop(id).map(Value::from)),
@@ -162,11 +165,11 @@ pub fn answer_own(q: &Query) -> Option<Result<Value, String>> {
         Query::ClaudeStatus => j(Ok(own_status())),
         Query::ClaudeConnect { token } => j(connect(token)),
         Query::ClaudeForget => j(forget().map(|_| own_status())),
-        Query::AgentHistory { .. } if !usable() && !codex::usable() => Some(Ok(Value::Array(Vec::new()))),
-        Query::AgentBusy { .. } if !usable() && !codex::usable() => Some(Ok(Value::Object(Default::default()))),
-        // A GPT model runs on OpenAI's Codex (codex.rs), anything else on Claude.
-        Query::AgentRun { model, .. } if codex::is_codex(model) && !codex::usable() => Some(Err(codex::why_not())),
-        Query::AgentRun { model, .. } if !codex::is_codex(model) && !usable() => Some(Err(why_not())),
+        Query::AgentHistory { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Array(Vec::new()))),
+        Query::AgentBusy { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Object(Default::default()))),
+        // A GPT model runs on OpenAI's Codex (codex.rs), a model on the
+        // deployment's server on OpenCode (opencode.rs), anything else on Claude.
+        Query::AgentRun { model, .. } if !agent_usable(model) => Some(Err(agent_why_not(model))),
         // Messages are ndexr's: a Cove on its own has none, and says nothing
         // about them - not an error on the first page a new server shows
         // (operator, 2026-11-27: "this cannot be seen on first login, this
@@ -375,7 +378,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     }
     let dir = cwd.map(str::trim).filter(|c| Path::new(c).is_dir()).map(str::to_owned).unwrap_or_else(|| crate::host::project_dir(&crate::host::saved_settings()));
     std::fs::create_dir_all(&runs).and_then(|_| std::fs::create_dir_all(&td)).map_err(|e| e.to_string())?;
-    let on_codex = codex::is_codex(model);
+    let agent = agent_of(model);
     let bedrock = model.strip_prefix("bedrock:");
     // Its AWS sign-in first: a turn that cannot reach Bedrock says so now,
     // not as an empty run.
@@ -384,20 +387,22 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         None => Vec::new(),
     };
     // `fresh`: a saved thread brought back "as it was" starts a new session.
-    let resume = if fresh { None } else { last_session(&td, &runs, on_codex) };
+    let resume = if fresh { None } else { last_session(&td, &runs, agent) };
     let id = new_id();
     let f = |ext: &str| runs.join(format!("{id}.{ext}"));
     std::fs::write(f("prompt"), prompt).map_err(|e| e.to_string())?;
     std::fs::write(td.join(format!("{id}.prompt")), prompt).map_err(|e| e.to_string())?;
     let q = |p: PathBuf| crate::api::shell_quote(&p.display().to_string());
     // Which agent ran it, so its thread carries on in that agent's session.
-    if on_codex {
-        std::fs::write(f("agent"), "codex").map_err(|e| e.to_string())?;
+    if agent != "claude" {
+        std::fs::write(f("agent"), agent).map_err(|e| e.to_string())?;
     }
-    let script = if on_codex {
+    let (p, st, e, d) = (f("prompt"), f("stream"), f("err"), f("done"));
+    let script = if agent == "codex" {
         let bin = codex::bin().ok_or_else(codex::why_not)?;
-        let (p, st, e, d) = (f("prompt"), f("stream"), f("err"), f("done"));
         codex::script(&bin, &codex::Turn { dir: &dir, model, mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d })
+    } else if agent == "opencode" {
+        opencode::script(&opencode::Turn { dir: &dir, model: models::id(model), mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d })?
     } else {
     let claude = claude_bin().ok_or("no claude here - install Claude Code, then claude login")?;
     format!(
@@ -421,8 +426,13 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     if let Some((name, value)) = saved_token() {
         cmd.env(name, value);
     }
-    if let Some(k) = codex::saved_key().filter(|_| on_codex) {
+    if let Some(k) = codex::saved_key().filter(|_| agent == "codex") {
         cmd.env("CODEX_API_KEY", k);
+    }
+    // OpenCode's whole configuration for the turn: the model server as its
+    // only provider, the mode's permissions, nothing fetched or updated.
+    if agent == "opencode" {
+        cmd.envs(opencode::env(models::id(model), mode)?);
     }
     // What the person keeps in their AWS Secrets Manager, and Bedrock: after
     // the files, so a key kept there wins. A turn picked on Bedrock gets its
@@ -457,7 +467,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         // Its own group, so Stop ends claude and everything it started.
         cmd.process_group(0);
     }
-    let child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", if on_codex { "codex" } else { "claude" }))?;
+    let child = cmd.spawn().map_err(|e| format!("could not start {agent}: {e}"))?;
     std::fs::write(f("pid"), child.id().to_string()).map_err(|e| e.to_string())?;
     // Reaped on a thread of its own: no zombie for the poll to mistake.
     std::thread::spawn(move || {
@@ -468,21 +478,52 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
 }
 
 /// The claude session of the thread's newest finished turn, to carry on.
-fn last_session(td: &Path, runs: &Path, on_codex: bool) -> Option<String> {
+fn last_session(td: &Path, runs: &Path, agent: &str) -> Option<String> {
     let mut ids = prompts(td);
     ids.reverse();
-    ids.iter().filter(|id| runs.join(format!("{id}.done")).is_file() && ran_codex(runs, id) == on_codex).find_map(|id| {
+    ids.iter().filter(|id| runs.join(format!("{id}.done")).is_file() && ran(runs, id) == agent).find_map(|id| {
         let text = std::fs::read_to_string(runs.join(format!("{id}.stream"))).ok()?;
-        if on_codex {
-            return codex::session_of(&text);
+        match agent {
+            "codex" => codex::session_of(&text),
+            "opencode" => opencode::session_of(&text),
+            _ => text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok()?["session_id"].as_str().map(str::to_owned)),
         }
-        text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok()?["session_id"].as_str().map(str::to_owned))
     })
 }
 
-/// The turn ran on Codex (run wrote `<id>.agent`), not Claude.
-fn ran_codex(runs: &Path, id: &str) -> bool {
-    std::fs::read_to_string(runs.join(format!("{id}.agent"))).is_ok_and(|a| a.trim() == "codex")
+/// Which agent runs a model: OpenAI's Codex for gpt-*, OpenCode for a model
+/// on the deployment's model server, Claude Code for the rest.
+pub fn agent_of(model: &str) -> &'static str {
+    if codex::is_codex(model) {
+        "codex"
+    } else if models::is_local(model) {
+        "opencode"
+    } else {
+        "claude"
+    }
+}
+
+/// The agent for `model` can run here.
+fn agent_usable(model: &str) -> bool {
+    match agent_of(model) {
+        "codex" => codex::usable(),
+        "opencode" => opencode::usable(),
+        _ => usable(),
+    }
+}
+
+/// Why the agent for `model` cannot run here, in words for the person.
+fn agent_why_not(model: &str) -> String {
+    match agent_of(model) {
+        "codex" => codex::why_not(),
+        "opencode" => opencode::why_not(),
+        _ => why_not(),
+    }
+}
+
+/// Which agent ran a turn (run wrote `<id>.agent`; none is Claude).
+pub fn ran(runs: &Path, id: &str) -> String {
+    std::fs::read_to_string(runs.join(format!("{id}.agent"))).map(|a| a.trim().to_owned()).ok().filter(|a| !a.is_empty()).unwrap_or_else(|| "claude".to_owned())
 }
 
 /// A thread's turns, oldest first.
@@ -526,12 +567,16 @@ fn poll(id: &str, offset: u64) -> Result<AgentChunk, String> {
     if chunk.done && offset == chunk.offset {
         let rc = done.as_deref().map(str::trim).unwrap_or("");
         let stream = std::fs::read_to_string(runs.join(format!("{id}.stream"))).unwrap_or_default();
-        let on_codex = ran_codex(&runs, id);
-        let said = stream.contains("\"type\":\"result\"") || (on_codex && codex::answered(&stream));
+        let agent = ran(&runs, id);
+        let said = match agent.as_str() {
+            "codex" => codex::answered(&stream),
+            "opencode" => opencode::answered(&stream),
+            _ => stream.contains("\"type\":\"result\""),
+        };
         if gone || (rc != "0" && !said) {
             let err = std::fs::read_to_string(runs.join(format!("{id}.err"))).unwrap_or_default();
             let tail: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).rev().take(4).collect();
-            let why = if tail.is_empty() { format!("{} ended without an answer (exit {})", if on_codex { "codex" } else { "claude" }, if rc.is_empty() { "?" } else { rc }) } else { tail.into_iter().rev().collect::<Vec<_>>().join("\n") };
+            let why = if tail.is_empty() { format!("{agent} ended without an answer (exit {})", if rc.is_empty() { "?" } else { rc }) } else { tail.into_iter().rev().collect::<Vec<_>>().join("\n") };
             chunk.events.push(AgentEvent { kind: "error".into(), text: why });
         }
     }

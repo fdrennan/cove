@@ -246,6 +246,14 @@ impl JobsPane {
                 ui.add(egui::DragValue::new(&mut self.form.cpus).range(1..=256));
                 ui.label("Memory");
                 ui.add(egui::DragValue::new(&mut self.form.mem_gb).range(0..=2048).suffix(" GB"));
+                // GPUs where the partition has them, never more than a node holds.
+                let gpus = v.partitions.iter().find(|p| p.name == self.form.partition).map_or(0, |p| p.gpus);
+                if gpus > 0 {
+                    ui.label("GPUs");
+                    ui.add(egui::DragValue::new(&mut self.form.gpus).range(0..=gpus));
+                } else {
+                    self.form.gpus = 0;
+                }
                 ui.label("Time");
                 ui.add(egui::DragValue::new(&mut self.form.minutes).range(0..=100_000).suffix(" min"));
                 ui.label("Name");
@@ -254,7 +262,8 @@ impl JobsPane {
             if let Some(p) = v.partitions.iter().find(|p| p.name == self.form.partition) {
                 let limit = if p.time_limit == "infinite" { "no time limit".to_owned() } else { format!("up to {}", p.time_limit) };
                 let free = if p.up { format!("{} of {} nodes free", p.free_nodes, p.nodes) } else { "down".to_owned() };
-                ui.label(RichText::new(format!("{}: {free} · nodes of {} CPUs and {} GB · {limit}", p.name, p.cpus, p.mem_mb / 1024)).size(12.0).color(theme::text()));
+                let gpus = if p.gpus > 0 { format!(", {} GPU{}", p.gpus, if p.gpus == 1 { "" } else { "s" }) } else { String::new() };
+                ui.label(RichText::new(format!("{}: {free} · nodes of {} CPUs and {} GB{gpus} · {limit}", p.name, p.cpus, p.mem_mb / 1024)).size(12.0).color(theme::text()));
             }
             ui.horizontal(|ui| {
                 let ready = !self.form.command.trim().is_empty() && !self.sending;
@@ -355,7 +364,8 @@ impl JobsPane {
                 }
                 let mods = if j.rec.spec.modules.is_empty() { lang_modules(&j.rec.spec.lang) } else { j.rec.spec.modules.as_str() };
                 let mods = if mods.is_empty() { "no modules" } else { mods };
-                ui.label(RichText::new(format!("{} CPU · {} · {} · {mods}", j.rec.spec.cpus, if j.rec.spec.mem_gb > 0 { format!("{} GB", j.rec.spec.mem_gb) } else { "default memory".into() }, j.rec.spec.partition)).size(12.0).color(theme::text()));
+                let gpus = if j.rec.spec.gpus > 0 { format!(" · {} GPU", j.rec.spec.gpus) } else { String::new() };
+                ui.label(RichText::new(format!("{} CPU{gpus} · {} · {} · {mods}", j.rec.spec.cpus, if j.rec.spec.mem_gb > 0 { format!("{} GB", j.rec.spec.mem_gb) } else { "default memory".into() }, j.rec.spec.partition)).size(12.0).color(theme::text()));
                 if matches!(st, State::Active | State::Attention) {
                     if ui.small_button("Cancel").clicked() {
                         cancel = Some(j.rec.id.clone());
@@ -403,6 +413,13 @@ impl JobsPane {
         egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::moss())).corner_radius(6).inner_margin(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&j.rec.spec.command).monospace().size(12.0).color(theme::text_strong()));
+            // What it ran from (docs/vision.md §11): the commit, and whether
+            // files had changed since it.
+            if !j.rec.commit.is_empty() {
+                let (c, dirty) = j.rec.commit.split_once('+').map_or((j.rec.commit.as_str(), false), |(c, _)| (c, true));
+                let words = if dirty { format!("from commit {c}, with changes not yet committed") } else { format!("from commit {c}") };
+                ui.label(RichText::new(words).monospace().size(11.5).color(theme::text())).on_hover_text("the project's git commit when this job was submitted");
+            }
             match got {
                 None => {
                     ui.spinner();

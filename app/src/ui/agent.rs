@@ -85,10 +85,10 @@ const MODELS: [(&str, &str); 28] = [
     // person bought, with nothing of their own connected. The platform strips
     // `credit:` and meters every call (src/r/host.r on_credit). Haiku first:
     // it is the suggested one and makes the credit last longest.
-    ("credit:haiku", "Haiku 5.5, suggested · Cove credit"),
-    ("credit:sonnet", "Sonnet 5.5 · Cove credit"),
-    ("credit:opus", "Opus 5.5 · Cove credit"),
-    ("credit:fable", "Fable 5.1 · Cove credit"),
+    ("credit:haiku", "Haiku 5.5, suggested · institutional credit"),
+    ("credit:sonnet", "Sonnet 5.5 · institutional credit"),
+    ("credit:opus", "Opus 5.5 · institutional credit"),
+    ("credit:fable", "Fable 5.1 · institutional credit"),
 ];
 
 /// Cove credit the signed-in person has, in dollars, as the platform last
@@ -113,6 +113,32 @@ fn credit_text(text: &str, funded: bool) -> RichText {
     if funded { t.color(theme::ok()).strong() } else { t }
 }
 
+/// The deployment's model server and its models (host/localagent/models.rs),
+/// as the host last listed them, and when they were asked for (ui time).
+/// Never set where the deployment names no model server: the picker then has
+/// no such group.
+static LOCAL: std::sync::Mutex<(f64, Option<crate::api::LocalModelsView>)> = std::sync::Mutex::new((f64::NEG_INFINITY, None));
+
+/// Ask the host for the model server's list, at most once a minute.
+fn refresh_local(backend: &Backend, ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
+    {
+        let mut l = LOCAL.lock().unwrap();
+        if now - l.0 < 60.0 {
+            return;
+        }
+        l.0 = now;
+    }
+    backend.query(Query::LocalModels, ctx, |r: Result<crate::api::LocalModelsView, String>| {
+        LOCAL.lock().unwrap().1 = r.ok().filter(|v| !v.url.is_empty());
+    });
+}
+
+/// "qwen · your model server": how a `local:` model is named in the picker.
+fn local_label(model: &str) -> Option<String> {
+    model.strip_prefix("local:").map(|id| format!("{id} · your model server"))
+}
+
 /// The model picker's list: subscription models, then API ones, a heading
 /// over each.
 fn model_menu(ui: &mut egui::Ui, model: &mut String) {
@@ -122,8 +148,8 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
     let credit = credit_left();
     let funded = credit.is_some_and(|c| c >= 0.05);
     let credit_head = match credit {
-        Some(c) if funded => format!("Cove credit · ${c:.2} left"),
-        _ => "Cove credit · none left".to_owned(),
+        Some(c) if funded => format!("Institutional credit · ${c:.2} left"),
+        _ => "Institutional credit · none left".to_owned(),
     };
     let heads = [credit_head.as_str(), "Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"];
     for (g, head) in heads.into_iter().enumerate() {
@@ -140,8 +166,21 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
             let row = if g == 0 { credit_text(name, funded) } else { RichText::new(name) };
             let r = ui.selectable_value(model, (*m).to_owned(), row);
             if g == 0 && !funded {
-                r.on_hover_text("no Cove credit left: add some (the credit chip in the toolbar) or ask your admin for more");
+                r.on_hover_text("no institutional credit left: add some (the credit chip in the toolbar) or ask your admin for more");
             }
+        }
+    }
+    // The deployment's own model server, last: open models run on OpenCode,
+    // with nothing of Anthropic's or OpenAI's in the turn.
+    if let Some(v) = LOCAL.lock().unwrap().1.clone() {
+        ui.separator();
+        let host = v.url.split("://").nth(1).unwrap_or(&v.url).to_owned();
+        ui.label(RichText::new(format!("Your model server · {host}")).size(10.5).strong().color(theme::hush()));
+        if v.models.is_empty() {
+            ui.label(RichText::new(v.error.as_deref().unwrap_or("it lists no models")).size(11.0));
+        }
+        for id in &v.models {
+            ui.selectable_value(model, format!("local:{id}"), RichText::new(id));
         }
     }
 }
@@ -1189,6 +1228,7 @@ impl AgentPane {
     /// The tab's body: the thread, live, and the prompt. Returns the code to
     /// run in a console: a ▶ clicked under a reply, or what auto-run took.
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, domain: Option<&DomainInfo>, console_tail: &str) -> Vec<(Lang, String)> {
+        refresh_local(backend, ctx);
         let Some(d) = domain else {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| ui.label(RichText::new("Open a domain in App - its agent works here, in that domain's thread.").color(theme::hush())));
@@ -1958,7 +1998,8 @@ impl AgentPane {
     /// message, so they sit apart from what is typed, and the top strip gives
     /// their room to the thread. It folds to one line on a phone.
     fn exec_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
-        let model = MODELS.iter().find(|(m, _)| *m == self.model).map_or(self.model.as_str(), |(_, l)| l);
+        let local = local_label(&self.model);
+        let model = MODELS.iter().find(|(m, _)| *m == self.model).map_or(local.as_deref().unwrap_or(self.model.as_str()), |(_, l)| l);
         let model = if narrow { model.split(" · ").next().unwrap_or(model) } else { model }.to_owned();
         let model = model.as_str();
         let (_, mode, tip) = MODES.iter().find(|(m, _, _)| *m == self.mode).copied().unwrap_or(MODES[0]);
@@ -2046,7 +2087,7 @@ impl AgentPane {
             // bubble and only while Claude is the agent - not a line under the
             // composer on every turn (operator, 2026-11-22: "maybe in a help
             // bubble and not when other agents are used").
-            let claude = !["gpt-", "opencode"].iter().any(|p| self.model.starts_with(p));
+            let claude = !["gpt-", "opencode", "local:"].iter().any(|p| self.model.starts_with(p));
             picked.on_hover_text(if claude {
                 "the model the agent runs on. It is Claude, an AI: check its work before you rely on it"
             } else {

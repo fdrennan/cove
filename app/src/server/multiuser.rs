@@ -748,6 +748,9 @@ fn port_free(p: u16) -> bool {
 }
 
 /// The outbound proxy settings a session inherits from the server.
+/// The model server every session's agent may use (localagent/models.rs).
+pub const MODEL_VARS: [&str; 2] = ["COVE_MODELS_URL", "COVE_MODELS_KEY"];
+
 pub const PROXY_VARS: [&str; 6] = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"];
 
 fn now_utc() -> String {
@@ -1961,6 +1964,10 @@ fn start_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str
         // multiuser.env): the session's agent, git and package installs go
         // out through it as the server does. Without it they had no way out.
         .envs(PROXY_VARS.iter().filter_map(|k| std::env::var(k).ok().map(|v| (*k, v))))
+        // The deployment's own model server (multiuser.env, or the unit):
+        // the session's agent reads it (localagent/models.rs). Cleared with
+        // the rest, the "Your model server" models never appeared in a session.
+        .envs(MODEL_VARS.iter().filter_map(|k| std::env::var(k).ok().map(|v| (*k, v))))
         .current_dir(&home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

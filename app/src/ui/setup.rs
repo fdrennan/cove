@@ -1735,7 +1735,7 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
             crate::ui::agent::suggest_model("credit:haiku");
             let hours = v.credit_hours.clone().unwrap_or_default();
             let c = if usd < 1.0 { theme::warn() } else { theme::ok() };
-            let r = credit_chip(ui, c, &format!("Cove credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model. Any model can spend it: pick one under Cove credit in a thread's model list. Click to add credit"));
+            let r = credit_chip(ui, c, &format!("Institutional credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model. Any model can spend it: pick one under Cove credit in a thread's model list. Click to add credit"));
             if r {
                 crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
             }
@@ -1748,7 +1748,7 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
             (theme::alt(), "Connect Claude".to_owned(), v.detail.clone())
         }
         Some(Ok(v)) if v.kind == "none" && !v.seat_allowed.unwrap_or(false) => {
-            if credit_chip(ui, theme::alt(), "Add Cove credit", "pay ahead and build at once, on Haiku or any model - or connect your own Claude in setup") {
+            if credit_chip(ui, theme::alt(), "Add institutional credit", "pay ahead and build at once, on Haiku or any model - or connect your own Claude in setup") {
                 crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
             }
             return false;

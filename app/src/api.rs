@@ -184,6 +184,10 @@ pub enum Query {
     /// well"): OpenAI's Codex CLI installed for them, their API key kept for
     /// them, or Codex's own ChatGPT sign-in. Answered by the person's session.
     OpenAiStatus,
+    /// The models on the model server the deployment names (Settings
+    /// .models_url, else COVE_MODELS_URL; host/localagent/models.rs): offered
+    /// in the agent's picker as `local:<id>` and run on OpenCode.
+    LocalModels,
     OpenAiConnect { key: String },
     OpenAiForget,
     CodexInstall,
@@ -1250,6 +1254,9 @@ pub struct JobSpec {
     pub cpus: u32,
     pub mem_gb: u32,
     pub minutes: u32,
+    /// GPUs asked for (`--gres=gpu:<n>`); 0: none.
+    #[serde(default)]
+    pub gpus: u32,
 }
 
 /// A submitted job as `.cove/run/jobs/<id>.json` keeps it.
@@ -1259,6 +1266,11 @@ pub struct JobRecord {
     pub spec: JobSpec,
     /// Unix seconds.
     pub submitted: u64,
+    /// The project's commit when it was submitted, "+dirty" when files had
+    /// changed since: what the result came from (docs/vision.md §11). Empty
+    /// for a project that is not a git repository, and for older records.
+    #[serde(default)]
+    pub commit: String,
 }
 
 /// A job as the Jobs tab shows it.
@@ -1290,6 +1302,9 @@ pub struct Partition {
     /// The largest node's CPUs and memory.
     pub cpus: u32,
     pub mem_mb: u64,
+    /// GPUs on its largest node (sinfo's `gpu:<n>` resource); 0: none.
+    #[serde(default)]
+    pub gpus: u32,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -1420,6 +1435,11 @@ pub struct Settings {
     /// telemetry.rs). Never sent in airgap mode.
     #[serde(default)]
     pub report: Option<bool>,
+    /// A model server that speaks the OpenAI API (llama-server, vLLM,
+    /// Ollama ...), its base URL: its models join the agent's picker
+    /// (host/localagent/models.rs). Empty: the server's COVE_MODELS_URL.
+    #[serde(default)]
+    pub models_url: String,
     /// Read from settings saved before the one module, never written: the
     /// first of them that is set becomes `module` (`one_module`).
     #[serde(default, skip_serializing)]
@@ -3522,6 +3542,19 @@ pub struct PositDeployment {
     pub url: String,
     #[serde(default)]
     pub account: String,
+}
+
+/// The deployment's model server and what it lists (Query::LocalModels).
+/// Empty `url`: no model server is set here, and the picker shows none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LocalModelsView {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Why the list is empty when the server did not answer.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// Where the person's OpenAI stands for the agent (Query::OpenAiStatus).

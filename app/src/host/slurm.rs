@@ -106,7 +106,7 @@ pub fn submit(dir: &str, spec: &JobSpec) -> Result<Submitted, String> {
             spec.cpus = got;
         }
     }
-    let rec = JobRecord { id: id.clone(), spec, submitted: stamp };
+    let rec = JobRecord { id: id.clone(), spec, submitted: stamp, commit: commit_of(&root) };
     let json = serde_json::to_string_pretty(&rec).map_err(|e| e.to_string())?;
     std::fs::write(jobs.join(format!("{id}.json")), json).map_err(|e| e.to_string())?;
     Ok(Submitted { id, note: said })
@@ -172,6 +172,9 @@ fn script(root: &Path, spec: &JobSpec) -> String {
     if spec.minutes > 0 {
         s += &format!("#SBATCH --time={}\n", spec.minutes);
     }
+    if spec.gpus > 0 {
+        s += &format!("#SBATCH --gres=gpu:{}\n", spec.gpus);
+    }
     // Picked modules win; a spec without them (older Cove, older records)
     // loads its language's stack as before.
     let mods = modules(&spec.modules);
@@ -234,6 +237,15 @@ exit "$code"
 /// be shell or an option of ml's.
 fn modules(list: &str) -> Vec<&str> {
     list.split_whitespace().filter(|m| m.starts_with(|c: char| c.is_ascii_alphanumeric()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c))).collect()
+}
+
+/// The project's commit, "+dirty" when its files differ from it; empty when
+/// it is not a git repository or has no commit yet.
+fn commit_of(root: &Path) -> String {
+    let git = |args: &[&str]| Command::new("git").arg("-C").arg(root).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    let Some(head) = git(&["rev-parse", "--short=12", "HEAD"]).filter(|h| !h.is_empty()) else { return String::new() };
+    let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    if dirty { format!("{head}+dirty") } else { head }
 }
 
 fn sh_quote(s: &str) -> String {
@@ -316,7 +328,7 @@ fn remembered(id: &str) -> Option<String> {
 
 /// The partitions, or None when there is no Slurm to ask.
 fn partitions() -> Option<Vec<Partition>> {
-    let o = Command::new("sinfo").args(["-h", "-o", "%P|%a|%l|%D|%c|%m|%t"]).output().ok().filter(|o| o.status.success())?;
+    let o = Command::new("sinfo").args(["-h", "-o", "%P|%a|%l|%D|%c|%m|%t|%G"]).output().ok().filter(|o| o.status.success())?;
     Some(parse_partitions(&String::from_utf8_lossy(&o.stdout)))
 }
 
@@ -325,9 +337,11 @@ fn parse_partitions(text: &str) -> Vec<Partition> {
     let mut out: Vec<Partition> = Vec::new();
     for l in text.lines() {
         let f: Vec<&str> = l.split('|').collect();
-        if f.len() != 7 {
+        if f.len() < 7 {
             continue;
         }
+        // %G: "gpu:1(S:0)", "gpu:a100:2,shard:8", "(null)".
+        let gpus: u32 = f.get(7).map_or(0, |g| g.split(',').filter(|r| r.starts_with("gpu")).filter_map(|r| r.split('(').next()?.rsplit(':').next()?.parse::<u32>().ok()).sum());
         let default = f[0].ends_with('*');
         let name = f[0].trim_end_matches('*').to_owned();
         let nodes: u32 = f[3].trim().parse().unwrap_or(0);
@@ -340,8 +354,9 @@ fn parse_partitions(text: &str) -> Vec<Partition> {
                 p.free_nodes += idle;
                 p.cpus = p.cpus.max(cpus);
                 p.mem_mb = p.mem_mb.max(mem_mb);
+                p.gpus = p.gpus.max(gpus);
             }
-            None => out.push(Partition { name, default, up: f[1] == "up", time_limit: f[2].into(), nodes, free_nodes: idle, cpus, mem_mb }),
+            None => out.push(Partition { name, default, up: f[1] == "up", time_limit: f[2].into(), nodes, free_nodes: idle, cpus, mem_mb, gpus }),
         }
     }
     out
@@ -382,6 +397,19 @@ mod slurm_live {
         assert_eq!((j.state.as_str(), j.exit), ("COMPLETED", Some(0)), "{out}");
         assert!(out.contains("python 3.") && out.contains("cpus=2") && out.contains("exited 0"), "{out}");
 
+        // A GPU where the partition has one, and the commit the job ran from.
+        if view(&dir).unwrap().partitions.iter().any(|p| p.gpus > 0) {
+            let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&root).args(a).output().unwrap().status.success(), "git {a:?}");
+            git(&["init", "-q"]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "t"]);
+            let g = submit(&dir, &JobSpec { command: "echo \"gpus=${CUDA_VISIBLE_DEVICES:-none} ${SLURM_JOB_GPUS:-}\"".into(), gpus: 1, ..Default::default() }).expect("submitted");
+            let j = wait_end(&dir, &g.id);
+            let out = log(&dir, &g.id).unwrap().text;
+            assert_eq!((j.state.as_str(), j.exit), ("COMPLETED", Some(0)), "{out}");
+            assert!(!out.contains("gpus=none"), "no GPU given: {out}");
+            assert!(j.rec.commit.split('+').next().is_some_and(|c| c.len() == 12), "commit: {:?}", j.rec.commit);
+        }
+
         // Picked modules load in turn; one that does not stops the job before its command.
         let picked = submit(&dir, &JobSpec { command: "Rscript -e 'cat(R.version.string, \"\\n\")'".into(), modules: "env/r4.6_py3.13-release".into(), ..Default::default() }).expect("submitted");
         let j = wait_end(&dir, &picked.id);
@@ -413,6 +441,9 @@ mod tests {
     #[test]
     fn sinfo_and_squeue_rows_read_back() {
         let p = parse_partitions("debug*|up|infinite|1|24|30900|idle\ngpu|up|2-00:00:00|2|16|64000|alloc\ngpu|up|2-00:00:00|1|16|64000|idle\n");
+        let g = parse_partitions("debug*|up|infinite|1|24|30900|idle|gpu:1(S:0)\na100|up|infinite|1|64|500000|mix|gpu:a100:4,shard:8\ncpu|up|infinite|1|8|1000|idle|(null)\n");
+        assert_eq!(g.iter().map(|p| p.gpus).collect::<Vec<_>>(), [1, 4, 0]);
+        assert!(script(Path::new("/srv/p"), &JobSpec { command: "nvidia-smi".into(), gpus: 1, ..Default::default() }).contains("#SBATCH --gres=gpu:1\n"));
         assert_eq!(p.len(), 2);
         assert!(p[0].default && p[0].up && p[0].name == "debug" && p[0].cpus == 24 && p[0].free_nodes == 1);
         assert_eq!((p[1].nodes, p[1].free_nodes, p[1].time_limit.as_str()), (3, 1, "2-00:00:00"));

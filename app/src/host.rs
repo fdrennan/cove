@@ -215,6 +215,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::ClaudeConnect { token } => serde_json::to_value(claude_as(&session_owner(), "connect", token)?),
         Query::ClaudeForget => serde_json::to_value(claude_as(&session_owner(), "forget", "")?),
         Query::OpenAiStatus => serde_json::to_value(localagent::codex::view()),
+        Query::LocalModels => serde_json::to_value(localagent::models::view()),
         Query::OpenAiConnect { key } => {
             localagent::codex::connect(key)?;
             serde_json::to_value(localagent::codex::view())
@@ -3897,10 +3898,13 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
     // account, into the same thread (localagent.rs run_bedrock); the
     // platform's runner has no Bedrock (referral #963). Never as root: that
     // would be no one's AWS.
-    if model.starts_with("bedrock:") {
+    // A model on the deployment's own model server (localagent/models.rs)
+    // the same way: OpenCode runs it here, as this account, against the
+    // server this Cove was given - the platform's runner knows nothing of it.
+    if model.starts_with("bedrock:") || localagent::models::is_local(model) {
         #[cfg(unix)]
         if is_root() {
-            return Err("Bedrock turns run in your own session: open Cove from your own sign-in".into());
+            return Err("this model runs in your own session: open Cove from your own sign-in".into());
         }
         let id = localagent::run_bedrock(Path::new(HOST_RUNS).to_path_buf(), thread_dir_as(owner, &domain)?, &domain, &prompt, model, (!cwd.is_empty()).then_some(cwd.as_str()), Some(mode))?;
         if let Ok(td) = thread_dir_as(owner, &domain) {
@@ -4803,8 +4807,9 @@ pub(crate) fn agent_events(line: &str, chunk: &mut crate::api::AgentChunk) {
     let (out, cost) = (&mut chunk.events, &mut chunk.cost);
     let ev = |kind: &str, text: String| crate::api::AgentEvent { kind: kind.into(), text };
     let Ok(v) = serde_json::from_str::<Value>(line) else { return };
-    // A turn on OpenAI's Codex (localagent/codex.rs): its own event names.
-    if localagent::codex::events(&v, out) {
+    // A turn on OpenAI's Codex (localagent/codex.rs) or OpenCode
+    // (localagent/opencode.rs): their own event names.
+    if localagent::codex::events(&v, out) || localagent::opencode::events(&v, out) {
         return;
     }
     match v["type"].as_str() {
@@ -4894,7 +4899,7 @@ fn run_gone(runs: &Path, id: &str) -> bool {
     match std::fs::read(format!("/proc/{pid}/cmdline")) {
         Ok(cmd) => {
             let cmd = String::from_utf8_lossy(&cmd);
-            !(cmd.contains("ndexr-claude-run") || cmd.contains("claude"))
+            !(cmd.contains("ndexr-claude-run") || cmd.contains("claude") || cmd.contains("opencode"))
         }
         Err(_) => true,
     }
@@ -5735,7 +5740,9 @@ mod tests {
         let env = get("app.env").expect("app.env");
         assert!(env.contains("APP_LANGUAGE=python") && env.contains("APP_KIND=port") && env.contains("APP_HEALTH=/health"), "{env}");
         let port: u16 = env.lines().find_map(|l| l.strip_prefix("APP_PORT=")).unwrap().parse().expect("a numeric port");
-        assert!((8830..=8999).contains(&port));
+        // Either range app_port hands out: 8830-8999 is full on a busy server
+        // (f6043f22), and this test runs on one.
+        assert!((8830..=8999).contains(&port) || (11000..=11999).contains(&port), "{port}");
         for v in ["build.sh", "up.sh", "down.sh", "env.sh", "run.sh"] {
             assert!(get(v).is_some(), "python-ml lacks {v}");
         }
@@ -5745,7 +5752,7 @@ mod tests {
         let env = ue.iter().find(|(p, _)| p == "app.env").unwrap().1.clone();
         let num = |k: &str| env.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.parse::<u16>().ok()).unwrap_or_else(|| panic!("{k} {env}"));
         let ports = [num("APP_PORT="), num("APP_STREAMER_PORT="), num("APP_SFU_PORT=")];
-        assert!(ports.iter().all(|p| (8830..=8999).contains(p)), "{env}");
+        assert!(ports.iter().all(|p| (8830..=8999).contains(p) || (11000..=11999).contains(p)), "{env}");
         assert!(ports[0] != ports[1] && ports[1] != ports[2] && ports[0] != ports[2], "{env}");
         assert!(env.contains("APP_LANGUAGE=unreal") && !env.contains("__"), "{env}");
         // A Shiny module on the platform: app.env says module, no port; build.sh only.
