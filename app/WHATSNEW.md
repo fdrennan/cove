@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-05T15:18Z · Access now changes the site for every app on its own port: "Everyone" used to update only the setting on about 70 sites and leave the sign-in page up. The menu also shows the gate the site really has.
 - 2026-12-05T15:01Z · Cove opens on the tab you had in front when it closed, every time; your own site opens first only on a first visit, and the Home / Last opened choice is gone. The "<project>: Shell in <modules>" note shows when you switch projects, not at every start.
 - 2026-12-05T14:51Z · On a phone, a new site going live is a small "going live · 7 s" in the top bar instead of a note over the message box; tap it for the steps. The desktop keeps its corner note.
 - 2026-12-05T01:48Z · Jobs: ask for GPUs where the partition has them (the form shows how many a node holds), and each job keeps the commit it ran from, "with changes not yet committed" when files had changed, above its log.
