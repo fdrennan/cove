@@ -1045,7 +1045,26 @@ fn vhost_on_port(vhost: &str) -> bool {
 /// /__admin_check admin, /__owner_check or /__customer_owner_check owner,
 /// /__auth_check login, and none or a page password public.
 fn vhost_gate(vhost: &str) -> &'static str {
-    let auth: Vec<&str> = vhost.lines().filter(|l| l.contains("auth_request ") && !l.trim_start().starts_with('#')).collect();
+    // Only `location /` (its own block, brace-matched): ndexr.io gates
+    // /glances/ for admins and is open at /.
+    let mut root: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    for l in vhost.lines() {
+        let code = l.split('#').next().unwrap_or("");
+        if depth == 0 && code.trim_start().starts_with("location / ") && code.contains('{') {
+            depth = 1;
+            continue;
+        }
+        if depth > 0 {
+            depth += code.matches('{').count() as i32 - code.matches('}').count() as i32;
+            if depth <= 0 {
+                depth = 0;
+                continue;
+            }
+            root.push(code);
+        }
+    }
+    let auth: Vec<&str> = root.into_iter().filter(|l| l.contains("auth_request ")).collect();
     let has = |g: &str| auth.iter().any(|l| l.contains(g));
     if has("/__admin_check") { "admin" } else if has("/__owner_check") || has("/__customer_owner_check") { "owner" } else if has("/__auth_check") { "login" } else { "public" }
 }
@@ -4036,10 +4055,14 @@ mod vhost_access_tests {
         assert_eq!(vhost_gate(heads), "owner");
         let module = "server {\n  location / {\n    proxy_pass http://ndexr_app/;\n  }\n}\n";
         assert!(!vhost_on_port(module));
-        assert_eq!(vhost_gate("  auth_request /__customer_owner_check;\n"), "owner");
-        assert_eq!(vhost_gate("  auth_request /__admin_check;\n"), "admin");
-        assert_eq!(vhost_gate("  auth_request /__auth_check;\n"), "login");
-        assert_eq!(vhost_gate("  auth_request /__site_password_check;\n"), "public");
-        assert_eq!(vhost_gate("  # auth_request /__admin_check;\n"), "public", "a commented line gates nothing");
+        let root = |g: &str| format!("server {{\n  location / {{\n    {g}\n    proxy_pass http://127.0.0.1:9;\n  }}\n}}\n");
+        assert_eq!(vhost_gate(&root("auth_request /__customer_owner_check;")), "owner");
+        assert_eq!(vhost_gate(&root("auth_request /__admin_check;")), "admin");
+        assert_eq!(vhost_gate(&root("auth_request /__auth_check;")), "login");
+        assert_eq!(vhost_gate(&root("auth_request /__site_password_check;")), "public");
+        assert_eq!(vhost_gate(&root("# auth_request /__admin_check;")), "public", "a commented line gates nothing");
+        // ndexr.io: admin gate on a side path, open at the root.
+        let side = "server {\n  location /glances/ {\n    auth_request /__admin_check;\n  }\n  location / {\n    location ~ x { proxy_pass http://127.0.0.1:1; }\n    proxy_pass http://127.0.0.1:2;\n  }\n}\n";
+        assert_eq!(vhost_gate(side), "public");
     }
 }
