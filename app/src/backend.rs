@@ -152,8 +152,8 @@ impl Backend {
         }
     }
 
-    /// Put `bytes` in folder `dir` on the machine as `name` (never over an
-    /// existing file - host.rs `upload`). `cb` gets the path it landed at.
+    /// Put `bytes` in folder `dir` on the machine as `name`; a file already
+    /// there is kept in .cove/run/replaced/ (host.rs `upload`). `cb` gets the path it landed at.
     pub fn upload(&self, dir: &str, name: &str, bytes: Vec<u8>, ctx: &egui::Context, cb: impl FnOnce(Result<String, String>) + Send + 'static) {
         let ctx = ctx.clone();
         let done = move |r| {

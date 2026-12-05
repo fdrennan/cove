@@ -1374,7 +1374,8 @@ impl Inbox {
     }
 
     /// Save to <domain>: fetch the file sent in Chat and put it in the domain
-    /// open here (never over a file already there - host.rs `upload`).
+    /// open here under its own name (one already there is kept in
+    /// .cove/run/replaced/ - host.rs `upload`).
     fn save_file(&self, backend: &Backend, ctx: &egui::Context, id: i64, name: String) {
         let Some((_, dir)) = self.here.clone() else { return };
         let (b, slot, c) = (backend.clone(), self.sent.clone(), ctx.clone());

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-05T16:18Z · Uploads keep their names: a file uploaded again under the same name replaces the old one instead of arriving as "data (1).csv", so code that reads it sees the new version. The earlier copy is kept in the project's .cove/run/replaced/, and uploading the same bytes twice makes no copy.
 - 2026-12-05T15:18Z · Access now changes the site for every app on its own port: "Everyone" used to update only the setting on about 70 sites and leave the sign-in page up. The menu also shows the gate the site really has.
 - 2026-12-05T15:01Z · Cove opens on the tab you had in front when it closed, every time; your own site opens first only on a first visit, and the Home / Last opened choice is gone. The "<project>: Shell in <modules>" note shows when you switch projects, not at every start.
 - 2026-12-05T14:51Z · On a phone, a new site going live is a small "going live · 7 s" in the top bar instead of a note over the message box; tap it for the steps. The desktop keeps its corner note.

@@ -2199,14 +2199,10 @@ pub fn upload(dir: &str, name: &str, body: impl std::io::Read) -> Result<String,
     if !d.is_dir() {
         return Err(format!("{}: not a folder", d.display()));
     }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
-        _ => (name.to_owned(), String::new()),
-    };
-    let target = (0..1000)
-        .map(|i| d.join(if i == 0 { name.to_owned() } else { format!("{stem} ({i}){ext}") }))
-        .find(|p| !p.exists())
-        .ok_or_else(|| format!("{name}: too many copies already"))?;
+    let target = d.join(name);
+    if target.is_dir() {
+        return Err(format!("{}: a folder of that name is there", target.display()));
+    }
     let tmp = d.join(format!(".{name}.ndexr-upload-{}", std::process::id()));
     let written = std::fs::File::create(&tmp)
         .and_then(|mut f| std::io::copy(&mut body.take(TRANSFER_MAX + 1), &mut f))
@@ -2218,11 +2214,36 @@ pub fn upload(dir: &str, name: &str, body: impl std::io::Read) -> Result<String,
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("{name} is more than one upload carries ({} MB)", TRANSFER_MAX >> 20));
     }
+    if target.is_file() {
+        // The same bytes again: nothing to do, and no second copy.
+        if std::fs::read(&target).ok() == std::fs::read(&tmp).ok() {
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(target.display().to_string());
+        }
+        // A new version keeps the name: code that reads data.csv reads the new
+        // one (operator, 2026-12-05: "keep the file names consistent when
+        // uploading" - a second upload used to land as "data (1).csv"). The
+        // one it replaces is kept, out of git, in the project's
+        // .cove/run/replaced/.
+        let keep = replaced_dir(&d).join(format!("{}-{name}", crate::ui::software::now_secs()));
+        let moved = std::fs::create_dir_all(keep.parent().unwrap_or(&d)).and_then(|_| std::fs::rename(&target, &keep));
+        if let Err(e) = moved {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("{}: could not keep the earlier copy: {e}", target.display()));
+        }
+    }
     std::fs::rename(&tmp, &target).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {e}", target.display())
     })?;
     Ok(target.display().to_string())
+}
+
+/// Where an upload puts the file it replaces: the nearest project's
+/// .cove/run/replaced/ (git ignores .cove/run/), or a .replaced/ beside it
+/// outside any project.
+fn replaced_dir(d: &Path) -> PathBuf {
+    d.ancestors().find(|a| a.join(".cove").is_dir()).map_or_else(|| d.join(".replaced"), |p| p.join(".cove/run/replaced"))
 }
 
 // ── domains: what a session starts in ───────────────────────────────────────
@@ -6267,14 +6288,21 @@ mod tests {
     }
 
     #[test]
-    fn uploads_never_clobber_and_take_only_names() {
+    fn uploads_keep_their_names_and_the_earlier_copy() {
         let d = std::env::temp_dir().join(format!("cove-up-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let dir = d.display().to_string();
+        std::fs::create_dir_all(d.join(".cove")).unwrap();
         let a = upload(&dir, "data.csv", &b"1,2"[..]).unwrap();
+        assert_eq!(upload(&dir, "data.csv", &b"1,2"[..]).unwrap(), a, "the same bytes again: no copy");
         let b = upload(&dir, "data.csv", &b"3,4"[..]).unwrap();
-        assert!(a.ends_with("/data.csv") && b.ends_with("/data (1).csv"), "{a} {b}");
-        assert_eq!(std::fs::read(&a).unwrap(), b"1,2", "the first stays as it was");
+        assert_eq!(a, b, "a new version keeps the name");
+        assert_eq!(std::fs::read(&b).unwrap(), b"3,4");
+        let kept: Vec<_> = std::fs::read_dir(d.join(".cove/run/replaced")).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1, "the earlier one is kept");
+        assert_eq!(std::fs::read(kept[0].path()).unwrap(), b"1,2");
+        assert!(kept[0].file_name().to_string_lossy().ends_with("-data.csv"));
+        std::fs::write(&a, b"1,2").unwrap();
         for bad in ["../x", "a/b", "", "..", "._junk", ".DS_Store"] {
             assert!(upload(&dir, bad, &b""[..]).is_err(), "{bad:?}");
         }
