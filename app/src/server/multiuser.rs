@@ -944,6 +944,29 @@ fn person_domains(user: &str, a: &Account) -> Vec<(String, String)> {
     out
 }
 
+/// Where domain `h` is, for something only its owner may do: one of the
+/// person's own, or, for an admin, any domain the platform keeps (operator,
+/// 2026-12-06: Up on ndexr.io in his own session said "not routed: ndexr.io
+/// is not one of your domains" - an admin owns every domain).
+fn domain_for(owner: &str, a: &Account, h: &str) -> Option<String> {
+    if let Some((_, p)) = person_domains(owner, a).into_iter().find(|(x, _)| x == h) {
+        return Some(p);
+    }
+    if !crate::host::is_host_name(h) || !ndexr_admin_cached(owner) {
+        return None;
+    }
+    let root = Path::new(crate::host::PLATFORM_DOMAINS);
+    std::iter::once(root.join(h))
+        .chain(std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path().join(h)))
+        .find_map(|p| crate::host::domain_at(&p))
+        .map(|d| d.path)
+}
+
+/// Why a domain-owner action was refused, in words that say whose it is.
+fn not_yours(h: &str) -> String {
+    format!("{h} belongs to another account - only its owner or an admin can do that")
+}
+
 /// The folders a person's domains are in (`person_domains`).
 fn person_roots(user: &str, a: &Account) -> Vec<PathBuf> {
     let home = Path::new(&a.home);
@@ -1590,9 +1613,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // never run from the repo, which the ndexr group can write.
         Query::DeployApp { host } => {
             let h = host.trim().to_ascii_lowercase();
-            match person_domains(owner, &account).into_iter().find(|(x, _)| *x == h) {
-                None => Err(format!("{h} is not one of your domains")),
-                Some((_, path)) => {
+            match domain_for(owner, &account, &h) {
+                None => Err(not_yours(&h)),
+                Some(path) => {
                     let r = deploy_app(&h, &account.name, &path);
                     audit(ctx, owner, "deploy-app", &format!("{h} {}", if r.is_ok() { "started" } else { "refused" }));
                     r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
@@ -1603,11 +1626,11 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // repositories the autosave service keeps; only the person's own.
         Query::Versions { host } | Query::VersionRestore { host, .. } | Query::GitChanges { host, .. } | Query::GitDiff { host, .. } | Query::GitStatus { host } | Query::GitPatch { host, .. } | Query::GitFileAt { host, .. } => {
             let h = host.trim().to_ascii_lowercase();
-            match person_domains(owner, &account).into_iter().find(|(x, _)| *x == h) {
-                None => Err(format!("{h} is not one of your domains")),
+            match domain_for(owner, &account, &h) {
+                None => Err(not_yours(&h)),
                 // Run as the platform account, which cannot enter their home:
                 // the same folder by its platform path.
-                Some((_, path)) => match (&q, crate::host::platform_paths(owner, &path)) {
+                Some(path) => match (&q, crate::host::platform_paths(owner, &path)) {
                     (Query::VersionRestore { sha, .. }, path) => {
                         let r = crate::host::version_restore_at(Path::new(&path), sha, owner);
                         audit(ctx, owner, "version-restore", &format!("{h} {sha} {}", if r.is_ok() { "done" } else { "refused" }));
@@ -1632,8 +1655,8 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // addresses - and hands back only the person's own site's lines.
         Query::SiteRequests { host } => {
             let h = host.trim().to_ascii_lowercase();
-            match person_domains(owner, &account).into_iter().find(|(x, _)| *x == h) {
-                None => Err(format!("{h} is not one of your domains")),
+            match domain_for(owner, &account, &h) {
+                None => Err(not_yours(&h)),
                 Some(_) => crate::host::site_requests(&h).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
             }
         }
@@ -1642,9 +1665,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // for the person's own domains only - the same check as Versions.
         Query::Image { host, verb } => {
             let h = host.trim().to_ascii_lowercase();
-            match person_domains(owner, &account).into_iter().find(|(x, _)| *x == h) {
-                None => Err(format!("{h} is not one of your domains")),
-                Some((_, path)) => {
+            match domain_for(owner, &account, &h) {
+                None => Err(not_yours(&h)),
+                Some(path) => {
                     let r = crate::host::image_at(owner, Path::new(&crate::host::platform_paths(owner, &path)), &h, verb);
                     if verb == "build" || verb == "pull" {
                         audit(ctx, owner, &format!("image-{verb}"), &format!("{h} {}", if r.is_ok() { "done" } else { "refused" }));
@@ -1658,8 +1681,8 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // account, one per person at a time (archive_kind).
         Query::Archive { host } => {
             let h = host.trim().to_ascii_lowercase();
-            if !person_domains(owner, &account).iter().any(|(x, _)| *x == h) && !ndexr_admin_cached(owner) {
-                Err(format!("{h} is not one of your domains"))
+            if domain_for(owner, &account, &h).is_none() {
+                Err(not_yours(&h))
             } else {
                 let r = crate::host::archive_cmd(&h).and_then(|cmd| {
                     let q = crate::api::shell_quote(&cmd);
@@ -1680,9 +1703,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         Query::AppRoute { host } => {
             let h = host.trim().to_ascii_lowercase();
-            match person_domains(owner, &account).into_iter().find(|(x, _)| *x == h) {
-                None => Err(format!("{h} is not one of your domains")),
-                Some((_, path)) => {
+            match domain_for(owner, &account, &h) {
+                None => Err(not_yours(&h)),
+                Some(path) => {
                     let r = route_app(&h, &account.name, &path);
                     audit(ctx, owner, "app-route", &format!("{h} {}", if r.is_ok() { "routed" } else { "refused" }));
                     r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
@@ -1697,8 +1720,8 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             let admin = ndexr_admin_cached(owner);
             let lvl = level.trim();
             let manages = crate::host::shares::role_of(Path::new(&account.home), &h).as_deref() == Some("manage");
-            if !admin && !manages && !person_domains(owner, &account).iter().any(|(x, _)| *x == h) {
-                Err(format!("{h} is not one of your domains"))
+            if !manages && domain_for(owner, &account, &h).is_none() {
+                Err(not_yours(&h))
             } else if !lvl.is_empty() && !["public", "login", "owner"].contains(&lvl) && !(admin && lvl == "admin") {
                 Err(format!("{lvl}: not a level you can choose"))
             } else if lvl.is_empty() {
@@ -1735,10 +1758,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         Query::SitePassword { host, password } => {
             let h = host.trim().to_ascii_lowercase();
-            let admin = ndexr_admin_cached(owner);
             let manages = crate::host::shares::role_of(Path::new(&account.home), &h).as_deref() == Some("manage");
-            if !admin && !manages && !person_domains(owner, &account).iter().any(|(x, _)| *x == h) {
-                Err(format!("{h} is not one of your domains"))
+            if !manages && domain_for(owner, &account, &h).is_none() {
+                Err(not_yours(&h))
             } else {
                 let r = site_password(&h, password, owner);
                 // Whether it was set or removed - never the password.
@@ -1748,10 +1770,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         Query::AppViewer { host, on } => {
             let h = host.trim().to_ascii_lowercase();
-            let admin = ndexr_admin_cached(owner);
             let manages = crate::host::shares::role_of(Path::new(&account.home), &h).as_deref() == Some("manage");
-            if !admin && !manages && !person_domains(owner, &account).iter().any(|(x, _)| *x == h) {
-                Err(format!("{h} is not one of your domains"))
+            if !manages && domain_for(owner, &account, &h).is_none() {
+                Err(not_yours(&h))
             } else {
                 let r = crate::host::app_viewer(&h, *on);
                 if let Some(v) = on {
@@ -1762,10 +1783,10 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         }
         Query::DeployJob { host } => {
             let h = host.trim().to_ascii_lowercase();
-            if person_domains(owner, &account).iter().any(|(x, _)| *x == h) {
+            if domain_for(owner, &account, &h).is_some() {
                 serde_json::to_value(crate::host::stack::jobs::view(deploy_kind(&h))).map_err(|e| e.to_string())
             } else {
-                Err(format!("{h} is not one of your domains"))
+                Err(not_yours(&h))
             }
         }
         Query::DomainRestore { host } => crate::host::restore_as(owner, host).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
@@ -1807,7 +1828,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             let d = domain.trim().to_ascii_lowercase();
             let theirs = d == "exec.ndexr.io" || is_admin(ctx, owner) || workable_domains(owner, &account).iter().any(|(h, _)| *h == d);
             if !theirs {
-                Err(format!("{d} is not one of your domains"))
+                Err(not_yours(&d))
             } else {
                 crate::host::agent_history_as(owner, &d).map(|turns| {
                     started_runs().lock().unwrap().extend(turns.iter().map(|t| (t.id.clone(), owner.to_owned())));

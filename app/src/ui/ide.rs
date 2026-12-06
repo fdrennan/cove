@@ -3021,7 +3021,7 @@ impl Ide {
             match hit {
                 Some(d) if self.domain.as_ref().is_none_or(|c| c.host != d.host) => self.open_domain(d, ctx),
                 Some(_) => {}
-                None => Ide::fail(&self.errors, format!("{host} is not one of your domains here")),
+                None => Ide::fail(&self.errors, format!("{host} is not among this session's projects")),
             }
         }
         // The agent's runs are followed here too: the Inputs page sends to it.

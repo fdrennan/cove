@@ -48,7 +48,14 @@ fn bring() -> Result<String, String> {
     if on_path() {
         return Ok(String::new());
     }
-    crate::host::envs::prefix(MODULE)
+    // The stack's own words ("could not load module OpenCode through
+    // /opt/ndexr/stack/use.sh") reached the thread as a 500 (2026-12-06):
+    // say which program is missing and what it is for.
+    crate::host::envs::prefix(MODULE).map_err(|e| format!("{} ({e})", missing()))
+}
+
+fn missing() -> String {
+    "the local models run on OpenCode, and this computer's stack does not have it yet: once the stack publishes OpenCode (ml OpenCode) they work, or pick a Claude or Codex model meanwhile".into()
 }
 
 /// It can run here: a model server is set, and OpenCode is on PATH or in the
@@ -61,7 +68,7 @@ pub fn why_not() -> String {
     if super::models::url().is_none() {
         return "no model server is set for this Cove: set COVE_MODELS_URL for the server, or a model server in Settings".into();
     }
-    "OpenCode is not on this computer: load it from the stack (ml OpenCode) or put opencode on PATH".into()
+    missing()
 }
 
 pub fn script(t: &Turn) -> Result<String, String> {
