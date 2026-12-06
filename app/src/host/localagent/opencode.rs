@@ -58,10 +58,12 @@ fn missing() -> String {
     "the local models run on OpenCode, and this computer's stack does not have it yet: once the stack publishes OpenCode (ml OpenCode) they work, or pick a Claude or Codex model meanwhile".into()
 }
 
-/// It can run here: a model server is set, and OpenCode is on PATH or in the
-/// stack.
+/// It can run here: a model server is set, and OpenCode is on PATH or its
+/// module loads. A non-empty `bring()` is not enough: envs::prefix falls back
+/// to the bare load line when resolving fails, and that line then failed at
+/// run time with a 500 (2026-12-06), so the module must actually resolve.
 pub fn usable() -> bool {
-    super::models::url().is_some() && (on_path() || bring().is_ok_and(|p| !p.is_empty()))
+    super::models::url().is_some() && (on_path() || crate::host::envs::resolve(MODULE).is_ok())
 }
 
 pub fn why_not() -> String {
