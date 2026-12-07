@@ -174,13 +174,24 @@ pub struct Prefs {
     pub provider: String,
     /// How much the agent may do on its own: "manual", "supervised" or "autonomous".
     pub autonomy: String,
+    /// The model every new thread starts on, on every site (operator,
+    /// 2026-12-07: "users can decide which is the standard default across
+    /// sites"); "" is automatic - the internal models first, then the
+    /// person's own Claude or OpenAI (agent.rs default_model).
+    pub model: String,
 }
 
 impl Prefs {
     /// Put the chosen defaults in effect for every agent pane made from now
     /// on (agent.rs set_defaults).
     pub fn apply(&self) {
-        let model = if self.provider == "openai" { "gpt-5.5" } else { "" };
+        let model = if !self.model.is_empty() {
+            self.model.as_str()
+        } else if self.provider == "openai" {
+            "gpt-5.5"
+        } else {
+            ""
+        };
         let mode = match self.autonomy.as_str() {
             "manual" => "plan",
             "supervised" => "supervised",
@@ -863,7 +874,19 @@ impl Setup {
     }
 
     fn default_provider(&mut self, ui: &mut egui::Ui, env: &mut Env<'_>) {
-        ui.label(RichText::new("What a new agent session starts on. The model picker beside the message box changes it any time.").size(12.5).color(theme::text()));
+        ui.label(RichText::new("What a new agent session starts on, on every site. Automatic uses the internal models first, then your own Claude or OpenAI. The model picker beside the message box changes one thread at any time.").size(12.5).color(theme::text()));
+        crate::ui::agent::want_local(env.backend, ui.ctx());
+        let was = env.prefs.model.clone();
+        egui::ComboBox::from_id_salt("default-model")
+            .width(340.0)
+            .height(480.0)
+            .selected_text(RichText::new(crate::ui::agent::model_name(&env.prefs.model)).size(13.5))
+            .show_ui(ui, |ui| crate::ui::agent::default_model_menu(ui, &mut env.prefs.model));
+        if env.prefs.model != was {
+            env.prefs.apply();
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("With Automatic, which of yours comes after the internal models:").size(12.5).color(theme::text()));
         ui.horizontal(|ui| {
             for (key, word) in [("claude", "Claude"), ("openai", "OpenAI")] {
                 let on = env.prefs.provider == key || (env.prefs.provider.is_empty() && key == "claude");
@@ -1720,38 +1743,14 @@ fn next_card(ui: &mut egui::Ui, w: f32, lead: bool, title: &str, what: &str) -> 
 /// The toolbar's chip: which Claude the agent runs on, at a glance; a click
 /// opens setup on the Claude step.
 pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bool {
-    // The thread's model picker colours its Cove credit group from this.
-    if let Some(Ok(v)) = &status {
-        crate::ui::agent::note_credit(v.credit_usd);
-    }
     let (c, text, tip) = match &status {
         None => (theme::hush(), "Claude …".to_owned(), "checking which Claude your agent runs on".to_owned()),
         Some(Err(e)) => (theme::warn(), "Claude ?".to_owned(), e.clone()),
-        // Cove credit, when the agent runs on ndexr's Claude: the balance, and
-        // a click goes to buy more (billing.ndexr.io), then back.
-        Some(Ok(v)) if !matches!(v.kind.as_str(), "own" | "operator") && v.credit_usd.is_some_and(|c| c > 0.0) => {
-            let usd = v.credit_usd.unwrap_or(0.0);
-            // On credit, a new thread starts on Haiku unless setup chose a model.
-            crate::ui::agent::suggest_model("credit:haiku");
-            let hours = v.credit_hours.clone().unwrap_or_default();
-            let c = if usd < 1.0 { theme::warn() } else { theme::ok() };
-            let r = credit_chip(ui, c, &format!("Institutional credit · ${usd:.2}"), &format!("{hours} of building on Haiku, the suggested model. Any model can spend it: pick one under Cove credit in a thread's model list. Click to add credit"));
-            if r {
-                crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
-            }
-            return false;
-        }
         // A server of its own (localagent::own_status marks it "local") sells
         // no credit: the click opens setup's Claude step. It sent people to
         // billing.ndexr.io, which cannot help there (2026-11-27, ndexrtesting.com).
         Some(Ok(v)) if v.kind == "none" && v.cred_kind.as_deref() == Some("local") => {
             (theme::alt(), "Connect Claude".to_owned(), v.detail.clone())
-        }
-        Some(Ok(v)) if v.kind == "none" && !v.seat_allowed.unwrap_or(false) => {
-            if credit_chip(ui, theme::alt(), "Add institutional credit", "pay ahead and build at once, on Haiku or any model - or connect your own Claude in setup") {
-                crate::ui::kit::links::new_tab(ui.ctx(), crate::api::CREDIT_URL);
-            }
-            return false;
         }
         Some(Ok(v)) => match v.kind.as_str() {
             "own" => (theme::ok(), "Claude · yours".to_owned(), v.label.clone()),
@@ -1766,18 +1765,6 @@ pub fn chip(ui: &mut egui::Ui, status: Option<Result<ClaudeView, String>>) -> bo
         },
     };
     let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), theme::text());
-    let size = egui::vec2(galley.size().x + 26.0, 20.0);
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if resp.hovered() { theme::surface_hi() } else { theme::surface() };
-    ui.painter().rect(r, 99.0, fill, Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Inside);
-    ui.painter().circle_filled(egui::pos2(r.left() + 10.0, r.center().y), 3.5, c);
-    ui.painter().galley(egui::pos2(r.left() + 18.0, r.center().y - galley.size().y / 2.0), galley, theme::text());
-    resp.on_hover_text(tip).clicked()
-}
-
-/// A chip like `chip`'s, drawn the same way; true when clicked.
-fn credit_chip(ui: &mut egui::Ui, c: Color32, text: &str, tip: &str) -> bool {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.5), theme::text());
     let size = egui::vec2(galley.size().x + 26.0, 20.0);
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let fill = if resp.hovered() { theme::surface_hi() } else { theme::surface() };

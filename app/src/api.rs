@@ -3212,17 +3212,7 @@ pub struct ClaudeView {
     pub seat_message: Option<String>,
     #[serde(default)]
     pub seat_resets: Option<String>,
-    /// Cove credit available, in dollars (billing.ndexr.io; spent per model
-    /// call by ndexr's gateway when the agent runs on ndexr's Claude).
-    #[serde(default)]
-    pub credit_usd: Option<f64>,
-    /// The estimate in words: "about 2.8 hours (1.4-5.6)" on Sonnet.
-    #[serde(default)]
-    pub credit_hours: Option<String>,
 }
-
-/// Where Cove credit is bought; `?return_to=` brings the person back.
-pub const CREDIT_URL: &str = "https://billing.ndexr.io/";
 
 /// Agent mode in a console (`Query::Assist`) found no OpenAI key: the console
 /// answers with the ways forward (Connect OpenAI, the domain's agent, run as

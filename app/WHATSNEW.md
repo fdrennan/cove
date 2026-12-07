@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-07T20:57Z · New threads start on the internal models first. With nothing chosen, an agent thread uses the first model on this Cove's own model server, then your own Claude or OpenAI, and institutional credit only after those. Settings › AI providers has a Default model menu: pick any model there and every site's new threads start on it. The picker beside the message box still changes one thread.
 - 2026-12-07T20:34Z · A working tab no longer looks selected: it glows softly, breathing about every second and a half, in the working colour (the Agents tab's busy light) with an outline round the whole tab. The tab in front keeps its plain fill and the bar at its edge.
 - 2026-12-07T20:23Z · A project tab whose agent is working now has a faint wash of the running dot's colour over the whole tab, in the sidebar and along the top, so it shows at a glance. The dot stays.
 - 2026-12-07T19:07Z · Selecting text scrolls with you: drag a selection past the top or bottom of the editor, the console or an agent's thread, and the pane scrolls that way, faster the further out you go, so the selection reaches what was hidden. The logs already did this.

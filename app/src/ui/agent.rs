@@ -47,7 +47,7 @@ const PRESENTING: &str = "(Presenting: a live talk is going on. Keep what is on 
 /// wrapper strips `sub-` and runs the alias on OAuth (ndexr-claude-run).
 /// The first two stay sub-opus and sub-sonnet: the agent's and file-ask's
 /// defaults are indexes into this list.
-const MODELS: [(&str, &str); 28] = [
+const MODELS: [(&str, &str); 24] = [
     ("sub-opus", "Opus 5.5 · subscription"),
     ("sub-sonnet", "Sonnet 5.5 · subscription"),
     ("sub-fable", "Fable 5.1 · subscription"),
@@ -80,38 +80,7 @@ const MODELS: [(&str, &str); 28] = [
     ("bedrock:global.anthropic.claude-haiku-5-5", "Haiku 5.5 · your Bedrock"),
     // Amazon's open model, through Cove's own gateway (secrets/gateway.rs).
     ("bedrock:us.amazon.ergo-1.0", "Ergo 1.0 (Amazon) · your Bedrock"),
-    // Cove credit, its own choice apart from Bedrock and the API (operator,
-    // 2026-12-04): ndexr's Claude, paid from the dollars an admin gave or the
-    // person bought, with nothing of their own connected. The platform strips
-    // `credit:` and meters every call (src/r/host.r on_credit). Haiku first:
-    // it is the suggested one and makes the credit last longest.
-    ("credit:haiku", "Haiku 5.5, suggested · institutional credit"),
-    ("credit:sonnet", "Sonnet 5.5 · institutional credit"),
-    ("credit:opus", "Opus 5.5 · institutional credit"),
-    ("credit:fable", "Fable 5.1 · institutional credit"),
 ];
-
-/// Cove credit the signed-in person has, in dollars, as the platform last
-/// said (setup.rs `chip`, every frame the toolbar draws): None where no
-/// credit is sold (a server of Cove's own), and the picker then leaves the
-/// Cove credit group out.
-static CREDIT: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
-
-pub fn note_credit(usd: Option<f64>) {
-    *CREDIT.lock().unwrap() = usd;
-}
-
-fn credit_left() -> Option<f64> {
-    *CREDIT.lock().unwrap()
-}
-
-/// A Cove credit model, in the funded colour while there is money on it. The
-/// colour is never alone (the operator is colour blind): the heading says how
-/// much is left in words, and the rows are bold.
-fn credit_text(text: &str, funded: bool) -> RichText {
-    let t = RichText::new(text);
-    if funded { t.color(theme::ok()).strong() } else { t }
-}
 
 /// The deployment's model server and its models (host/localagent/models.rs),
 /// as the host last listed them, and when they were asked for (ui time).
@@ -142,38 +111,12 @@ fn local_label(model: &str) -> Option<String> {
 /// The model picker's list: subscription models, then API ones, a heading
 /// over each.
 fn model_menu(ui: &mut egui::Ui, model: &mut String) {
-    // Cove credit first, where it is sold, then Anthropic on a subscription,
-    // Anthropic on the API, OpenAI and Bedrock.
-    let group = |m: &str| if m.starts_with("credit:") { 0 } else if m.starts_with("sub-") { 1 } else if m.starts_with("gpt-") { 3 } else if m.starts_with("bedrock:") { 4 } else { 2 };
-    let credit = credit_left();
-    let funded = credit.is_some_and(|c| c >= 0.05);
-    let credit_head = match credit {
-        Some(c) if funded => format!("Institutional credit · ${c:.2} left"),
-        _ => "Institutional credit · none left".to_owned(),
-    };
-    let heads = [credit_head.as_str(), "Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"];
-    for (g, head) in heads.into_iter().enumerate() {
-        if g == 0 && credit.is_none() {
-            continue;
-        }
-        if g > usize::from(credit.is_none()) {
-            ui.separator();
-        }
-        let head = RichText::new(head).size(10.5).strong();
-        ui.label(if g == 0 && funded { head.color(theme::ok()) } else { head.color(theme::hush()) });
-        for (m, l) in MODELS.iter().filter(|(m, _)| group(m) == g) {
-            let name = l.split(" · ").next().unwrap_or(l);
-            let row = if g == 0 { credit_text(name, funded) } else { RichText::new(name) };
-            let r = ui.selectable_value(model, (*m).to_owned(), row);
-            if g == 0 && !funded {
-                r.on_hover_text("no institutional credit left: add some (the credit chip in the toolbar) or ask your admin for more");
-            }
-        }
-    }
-    // The deployment's own model server, last: open models run on OpenCode,
-    // with nothing of Anthropic's or OpenAI's in the turn.
-    if let Some(v) = LOCAL.lock().unwrap().1.clone() {
-        ui.separator();
+    // The deployment's own model server first (operator, 2026-12-07: the
+    // internal models come first; Cove credit is gone): open models run on
+    // OpenCode, with nothing of Anthropic's or OpenAI's in the turn. Then
+    // Anthropic on a subscription, Anthropic on the API, OpenAI and Bedrock.
+    let internal = LOCAL.lock().unwrap().1.clone();
+    if let Some(v) = &internal {
         let host = v.url.split("://").nth(1).unwrap_or(&v.url).to_owned();
         ui.label(RichText::new(format!("Your model server · {host}")).size(10.5).strong().color(theme::hush()));
         if v.models.is_empty() {
@@ -181,6 +124,18 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
         }
         for id in &v.models {
             ui.selectable_value(model, format!("local:{id}"), RichText::new(id));
+        }
+    }
+    let group = |m: &str| if m.starts_with("sub-") { 0 } else if m.starts_with("gpt-") { 2 } else if m.starts_with("bedrock:") { 3 } else { 1 };
+    let heads = ["Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"];
+    for (g, head) in heads.into_iter().enumerate() {
+        if g > 0 || internal.is_some() {
+            ui.separator();
+        }
+        ui.label(RichText::new(head).size(10.5).strong().color(theme::hush()));
+        for (m, l) in MODELS.iter().filter(|(m, _)| group(m) == g) {
+            let name = l.split(" · ").next().unwrap_or(l);
+            ui.selectable_value(model, (*m).to_owned(), RichText::new(name));
         }
     }
 }
@@ -456,6 +411,10 @@ pub struct AgentPane {
     open_reports: HashSet<String>,
     input: String,
     model: String,
+    /// The person picked this pane's model; until then it follows
+    /// `default_model`, which settles as the model server and the person's
+    /// Claude answer.
+    picked: bool,
     /// How the next turn may act (`MODES`).
     mode: &'static str,
     asked: f64,
@@ -607,13 +566,19 @@ fn with_attachments(prompt: &str, paths: &[String]) -> String {
     format!("{prompt}\n\nAttached to this message (uploaded into the domain's supporting_docs/) - read them before you answer; an image is a screenshot of what I mean, so look at it (Read shows images):{list}")
 }
 
-/// The model and mode a new agent session starts on, as setup chose them
-/// (setup.rs Prefs::apply); "" leaves the built-in default.
+/// The model and mode a new agent session starts on, as the person chose
+/// them in setup or Settings (setup.rs Prefs::apply); "" leaves the model to
+/// `default_model`'s order.
 static DEFAULTS: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
+/// A model the picker can name: one of MODELS, or one on the model server.
+fn known(model: &str) -> bool {
+    MODELS.iter().any(|(m, _)| *m == model) || (model.starts_with("local:") && model.len() > "local:".len())
+}
 
 pub fn set_defaults(model: &str, mode: &str) {
     let mut d = DEFAULTS.lock().unwrap();
-    if model.is_empty() || MODELS.iter().any(|(m, _)| *m == model) {
+    if model.is_empty() || known(model) {
         d.0 = model.to_owned();
     }
     if mode.is_empty() || MODES.iter().any(|(m, _, _)| *m == mode) {
@@ -621,20 +586,47 @@ pub fn set_defaults(model: &str, mode: &str) {
     }
 }
 
-/// A default for someone who has not picked one in setup: Cove credit on
-/// ndexr's Claude suggests Haiku 5.5 (operator, 2026-12-04: "we say haiku (we
-/// suggest they use it) they can select the others"). A choice made in setup,
-/// or in the picker, is never overridden.
-pub fn suggest_model(model: &str) {
-    let mut d = DEFAULTS.lock().unwrap();
-    if d.0.is_empty() && MODELS.iter().any(|(m, _)| *m == model) {
-        d.0 = model.to_owned();
-    }
+/// The model a new thread starts on (operator, 2026-12-07: "internal models
+/// come first, then anything they have set up, then paid models with their
+/// setup - users can decide which is the standard default across sites"):
+///   1. the default the person chose (setup, Settings), on every site;
+///   2. the deployment's own model server, its first model;
+///   3. what they have connected: their Claude (MODELS[0]).
+/// Cove credit, the paid third step, was removed the same day ("we can
+/// remove cove credit from the codebase given we have a local model set up").
+pub(crate) fn default_model() -> String {
+    let chosen = DEFAULTS.lock().unwrap().0.clone();
+    let internal = LOCAL.lock().unwrap().1.as_ref().and_then(|v| v.models.first().map(|id| format!("local:{id}")));
+    pick_default(&chosen, internal)
 }
 
-pub(crate) fn default_model() -> String {
-    let d = DEFAULTS.lock().unwrap();
-    if d.0.is_empty() { MODELS[0].0.into() } else { d.0.clone() }
+fn pick_default(chosen: &str, internal: Option<String>) -> String {
+    if !chosen.is_empty() {
+        return chosen.to_owned();
+    }
+    internal.unwrap_or_else(|| MODELS[0].0.into())
+}
+
+/// The model menu for a default (setup and Settings): "Automatic" - the
+/// order above - and every model the picker offers.
+pub fn default_model_menu(ui: &mut egui::Ui, model: &mut String) {
+    ui.selectable_value(model, String::new(), RichText::new("Automatic · internal models first, then yours").strong());
+    ui.separator();
+    model_menu(ui, model);
+}
+
+/// The default's name, for its menu's button.
+pub fn model_name(model: &str) -> String {
+    if model.is_empty() {
+        return "Automatic · internal models first".to_owned();
+    }
+    MODELS.iter().find(|(m, _)| *m == model).map_or_else(|| local_label(model).unwrap_or_else(|| model.to_owned()), |(_, l)| (*l).to_owned())
+}
+
+/// Ask for the model server's list from anywhere that draws (setup's default
+/// menu, the agent pane).
+pub fn want_local(backend: &Backend, ctx: &egui::Context) {
+    refresh_local(backend, ctx);
 }
 
 fn default_mode() -> &'static str {
@@ -651,6 +643,7 @@ impl Default for AgentPane {
             open_reports: HashSet::new(),
             input: String::new(),
             model: default_model(),
+            picked: false,
             mode: default_mode(),
             asked: f64::NEG_INFINITY,
             sent: 0,
@@ -1999,6 +1992,9 @@ impl AgentPane {
     /// message, so they sit apart from what is typed, and the top strip gives
     /// their room to the thread. It folds to one line on a phone.
     fn exec_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
+        if !self.picked {
+            self.model = default_model();
+        }
         let local = local_label(&self.model);
         let model = MODELS.iter().find(|(m, _)| *m == self.model).map_or(local.as_deref().unwrap_or(self.model.as_str()), |(_, l)| l);
         let model = if narrow { model.split(" · ").next().unwrap_or(model) } else { model }.to_owned();
@@ -2080,8 +2076,14 @@ impl AgentPane {
             let picked = egui::ComboBox::from_id_salt(("agent-model", self.ns()))
                 .width(if narrow { 76.0 } else { 200.0 })
                 .height(480.0)
-                .selected_text(if self.model.starts_with("credit:") { credit_text(model, credit_left().is_some_and(|c| c >= 0.05)) } else { RichText::new(model) }.size(11.5))
-                .show_ui(ui, |ui| model_menu(ui, &mut self.model))
+                .selected_text(RichText::new(model).size(11.5))
+                .show_ui(ui, |ui| {
+                    let was = self.model.clone();
+                    model_menu(ui, &mut self.model);
+                    if self.model != was {
+                        self.picked = true;
+                    }
+                })
                 .response;
             // Anthropic's Commercial Terms D.3 (tell people Claude's factual
             // claims are not to be relied on unchecked), in the picker's help
@@ -2851,6 +2853,7 @@ mod tests {
         let p = AgentPane::default();
         assert_eq!((p.model.as_str(), p.mode), (MODELS[0].0, "plan"), "Manual proposes and changes nothing");
         set_defaults("", "");
+        assert!(known("local:qwen3.5-9b") && !known("local:"));
     }
     use super::*;
 
@@ -2987,3 +2990,18 @@ mod paste_words_tests {
         assert_eq!(super::paste_words("boom"), "Paste: boom");
     }
 }
+
+#[cfg(test)]
+mod default_order_tests {
+    use super::pick_default;
+
+    #[test]
+    fn internal_then_their_own_and_a_choice_wins() {
+        let q = || Some("local:qwen".to_owned());
+        assert_eq!(pick_default("", q()), "local:qwen", "internal first");
+        assert_eq!(pick_default("", None), super::MODELS[0].0, "their own Claude");
+        assert_eq!(pick_default("gpt-5.5", q()), "gpt-5.5", "the person's default wins everywhere");
+        assert!(!super::known("credit:haiku"), "Cove credit is gone: an old saved default falls back to Automatic");
+    }
+}
+

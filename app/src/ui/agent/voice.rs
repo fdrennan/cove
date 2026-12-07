@@ -537,7 +537,11 @@ pub fn piece_field(ui: &mut egui::Ui, secs: &mut u32, left: Option<u32>) {
 /// The model a Presenting turn runs on: Sonnet, on the same plan
 /// (subscription or API) as the agent's own pick.
 pub fn present_model(current: &str) -> String {
-    if current.starts_with("sub-") { "sub-sonnet" } else if current.starts_with("credit:") { "credit:sonnet" } else { "sonnet" }.to_owned()
+    // A model on the deployment's own server stays on it.
+    if current.starts_with("local:") {
+        return current.to_owned();
+    }
+    if current.starts_with("sub-") { "sub-sonnet" } else { "sonnet" }.to_owned()
 }
 
 #[cfg(target_arch = "wasm32")]
