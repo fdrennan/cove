@@ -79,8 +79,18 @@ pub fn script(t: &Turn) -> Result<String, String> {
     let resume = t.resume.map(|s| format!(" --session {}", q(s))).unwrap_or_default();
     // Plan and Ask read and answer: OpenCode's own read-only agent.
     let agent = if matches!(t.mode, Some("plan" | "ask")) { " --agent plan" } else { "" };
+    // A SMALL MODEL SAYS IT WILL ACT AND STOPS (2026-12-07). gemma-4-e4b and
+    // qwen3.5-9b ended turns on "I am running this search now." with no tool
+    // call, and the thread showed it as an answer. When the last step stopped
+    // on such a line, not a question, the turn carries on in the same session,
+    // twice at most, with a note in the thread saying so.
     Ok(format!(
-        "{bring}cd {dir} || exit 1; opencode run --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; echo $? > {done}",
+        "{bring}cd {dir} || exit 1; opencode run --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
+         n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ] && {stalled}; do n=$((n+1)); \
+           sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); [ -n \"$sid\" ] || break; \
+           printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model said what it would do next and stopped without doing it, so Cove asked it to carry on (%s of 2).\"}}}}\\n' \"$sid\" \"$n\" >> {stream}; \
+           opencode run --format json --model {model}{agent} --session \"$sid\" {nudge} < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
+         echo $rc > {done}",
         bring = bring()?,
         dir = q(t.dir),
         model = q(&format!("{PROVIDER}/{}", t.model)),
@@ -88,8 +98,24 @@ pub fn script(t: &Turn) -> Result<String, String> {
         stream = p(t.stream),
         err = p(t.err),
         done = p(t.done),
+        stalled = stalled_check(&p(t.stream)),
+        nudge = q("Carry on: do what you just said you would, now, with your tools. If you need something from me first, ask me in one question."),
     ))
 }
+
+/// Shell test, true when the stream's last step stopped (no tool calls) on
+/// a text that announces an action and does not ask the person anything.
+fn stalled_check(stream: &str) -> String {
+    format!(
+        "tail -n 3 {stream} | grep -q '\"reason\":\"stop\"' \
+         && last=$(grep '\"type\":\"text\"' {stream} | tail -n 1) \
+         && ! printf '%s' \"$last\" | grep -qE '\\?[^a-zA-Z]*\"[,}}]' \
+         && printf '%s' \"$last\" | grep -qiE \"{INTENT}\""
+    )
+}
+
+/// The words a model uses when it announces a step instead of taking it.
+const INTENT: &str = "(I will|I.ll|I am going to|I am now|I.m now|let me|next,? I) (now |immediately |first |then )?(run|search|start|execute|read|look|check|proceed|begin|create|write|edit|grep|list|scan|map|open|use|call|find|inspect|go)|I am (now )?(running|searching|starting|executing|reading|checking|scanning|listing|mapping)";
 
 /// The turn's environment: OpenCode's whole configuration in
 /// OPENCODE_CONFIG_CONTENT - the model server as its one provider, the mode's
@@ -200,6 +226,27 @@ mod tests {
         let c = config("http://h", Some("k"), "m", Some("plan"));
         assert_eq!(c["permission"]["edit"], "deny");
         assert_eq!(c["provider"]["cove"]["options"]["apiKey"], "k");
+    }
+
+    #[test]
+    fn a_turn_that_announces_and_stops_is_stalled_and_others_are_not() {
+        let dir = std::env::temp_dir().join(format!("opencode-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s");
+        let run = |text: &str, reason: &str| -> bool {
+            let t = serde_json::json!({"type": "text", "sessionID": "ses_1", "part": {"type": "text", "text": text, "time": {"end": 1}}});
+            let e = serde_json::json!({"type": "step_finish", "sessionID": "ses_1", "part": {"type": "step-finish", "reason": reason}});
+            std::fs::write(&f, format!("{t}\n{e}\n")).unwrap();
+            let sh = stalled_check(&crate::api::shell_quote(&f.display().to_string()));
+            std::process::Command::new("sh").args(["-c", &sh]).status().unwrap().success()
+        };
+        // Measured 2026-12-07, gemma-4-e4b and qwen3.5-9b:
+        assert!(run("I will now search all R files in src/r/ for every box::use(...) statement.\n\nI am running this search now.", "stop"));
+        assert!(run("To overcome this I will change tactics. I will start by listing the relevant files.", "stop"));
+        assert!(!run("Do you approve this comprehensive, staged plan?", "stop"), "a question waits for the person");
+        assert!(!run("app_file() is used in 12 places: src/r/app.r:37, ...", "stop"), "an answer is an answer");
+        assert!(!run("I will now search.", "tool-calls"), "mid-turn is not stalled");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
