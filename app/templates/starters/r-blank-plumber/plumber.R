@@ -19,7 +19,7 @@ function(req) {
 #* @serializer html
 function() {
   paste0(
-    "<!doctype html><title>__HOST__</title>",
+    "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><title>__HOST__</title>",
     "<main style='max-width:40rem;margin:3rem auto;font-family:system-ui,sans-serif'>",
     "<h1>__HOST__</h1><p>A blank Plumber API, running. Save a file and it restarts.</p>",
     "<p><a href='__docs__/'>The API's docs</a> · <a href='summary?x=1,2,3,4,10'>summary?x=1,2,3,4,10</a></p></main>"

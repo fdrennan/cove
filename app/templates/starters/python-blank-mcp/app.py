@@ -109,9 +109,9 @@ def health():
 def home():
     rows = "".join(f"<li><b>{n}</b> - {t['description']}</li>" for n, t in TOOLS.items())
     return (
-        "<!doctype html><title>__HOST__</title>"
-        "<main style='max-width:40rem;margin:3rem auto;font-family:system-ui,sans-serif'>"
+        "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><title>__HOST__</title>"
+        "<main style='max-width:40rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif'>"
         "<h1>__HOST__</h1><p>A blank MCP server, running. An agent connects at <code>/mcp</code>:</p>"
-        "<pre>claude mcp add --transport http __HOST__ https://__HOST__/mcp</pre>"
+        "<pre style='overflow-x:auto'>claude mcp add --transport http __HOST__ https://__HOST__/mcp</pre>"
         f"<p>Its tools:</p><ul>{rows}</ul></main>"
     )
