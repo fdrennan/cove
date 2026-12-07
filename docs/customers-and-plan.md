@@ -46,7 +46,7 @@ A third source is needed, and the house one changes from commands to dollars. Th
 | source | who it suits | how | status |
 |---|---|---|---|
 | **Their own** Claude subscription or API key | Anyone who has one; free accounts | `--claude-source client` | Built |
-| **Through ndexr**: Cove credit | People who would rather not deal with Anthropic | Prepaid in dollars at billing.ndexr.io ($10, $25, $50, $100 or any amount). Credit = what was paid, less Stripe's fee, divided by 1.07. ndexr's gateway (the cell agent's house-key proxy) charges every model call at Anthropic's list price: a hold before the call, the exact token cost after, keyed on Anthropic's message id. A failed call costs nothing, and the next call is refused when the credit can't cover it. Hours are shown as an estimate, measured from Cove's own runs: Sonnet 5.5 about $8 an active hour, Opus 5.5 about $18 | **Built 2026-11-22, in Stripe test mode** (`pricing$CLAUDE_CREDIT$live`). Subscribers keep their weekly commands; credit is spent after them |
+| **Internal models** (replaced Cove credit, 2026-12-07) | Everyone, by default | Open models on the deployment's own model server, run on OpenCode from the stack; nothing of Anthropic's or OpenAI's, nothing to buy. Cove credit was removed from Cove the same day (operator: "we can remove cove credit from the codebase given we have a local model set up") | **Default for new threads** (agent.rs default_model): internal first, then the person's own Claude or OpenAI |
 | **Their own Amazon Bedrock** | Regeneron, and any company with AWS terms already in place | Claude Code runs on Bedrock as it is: `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, their AWS credentials (or `AWS_BEARER_TOKEN_BEDROCK`), and models by their Bedrock IDs (`anthropic.`-prefixed). The installed CLI (2.1.330) knows these variables | **Not built**: add `--claude-source bedrock` to `ndexr-claude-run`, which passes those through and never stores them in ndexr. Add a Settings › AI provider row in Cove. Confirm with Regeneron which models their account has enabled |
 
 ## Every place money moves (managed servers)
@@ -73,7 +73,7 @@ A third source is needed, and the house one changes from commands to dollars. Th
 
 **Next:**
 1. **Sell managed servers**: flip `pricing$MANAGED$live` once the operator has paid through a test checkout in a browser. Then cancel from billing, and email the owner when their server stops for a failed payment.
-2. **Sell Cove credit**: flip `pricing$CLAUDE_CREDIT$live` once these four are done:
+2. ~~**Sell Cove credit**~~ - dropped 2026-12-07: the internal models are the default instead. What follows is kept as the record of why it never went live:
    - ndexr's Anthropic account is funded, with auto-reload on. On 2026-11-22 it was **out of credit**, and every house run failed;
    - Anthropic has confirmed in writing that metered Cove credit is not resale under Commercial Terms D.4(a);
    - tax and refund terms for prepaid credit are decided;
