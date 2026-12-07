@@ -302,7 +302,7 @@ fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: boo
         ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, fill);
     }
     if going > 0 {
-        ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::working_tint());
+        theme::working_glow(ui, ui.painter(), rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
     }
     let p = ui.painter_at(rect);
     let mut x = rect.left() + 8.0;

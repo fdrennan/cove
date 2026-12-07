@@ -177,7 +177,7 @@ impl Ide {
                     p.rect_filled(rect, 8.0, theme::surface_hi());
                 }
                 if going > 0 {
-                    p.rect_filled(rect, 8.0, theme::working_tint());
+                    theme::working_glow(ui, &p, rect, egui::CornerRadius::same(8));
                 }
                 let icon = egui::Rect::from_center_size(egui::pos2(if wide { rect.left() + 22.0 } else { rect.center().x }, rect.center().y), egui::vec2(18.0, 18.0));
                 // The site's own icon first, its framework as a small badge on

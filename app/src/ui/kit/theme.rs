@@ -135,12 +135,20 @@ pub fn amber() -> Color32 {
 pub fn ok() -> Color32 {
     vision_color(Role::Ok).unwrap_or_else(|| rgb(pal().ok))
 }
-/// The wash over a tab whose agent is at work: the running dot's colour,
-/// faint, so a working project shows from across the screen (operator,
-/// 2026-12-07: "a theme appropriate slight color to the whole tab"). The dot
-/// stays, so the state is a mark as well as a shade.
-pub fn working_tint() -> Color32 {
-    ok().gamma_multiply(0.16)
+/// A tab whose agent is at work: a soft glow that breathes, in the working
+/// colour (warn, as the Agents tab's light while a turn runs), with an outline
+/// round the whole tab - a shape the tab in front never has (its mark is a
+/// bar at one edge). Operator, 2026-12-07: a still wash "looks too much like
+/// its selected, it should lightly pulse or glow and be an obviously
+/// different color". The running dot stays as well.
+pub fn working_glow(ui: &egui::Ui, p: &egui::Painter, rect: egui::Rect, corners: egui::CornerRadius) {
+    let t = ui.input(|i| i.time);
+    // 0..1 and back over 1.6 s.
+    let k = ((t * std::f64::consts::TAU / 1.6).sin() as f32) * 0.5 + 0.5;
+    let c = warn();
+    p.rect_filled(rect, corners, c.gamma_multiply(0.08 + 0.14 * k));
+    p.rect_stroke(rect.shrink(1.0), corners, egui::Stroke::new(1.5, c.gamma_multiply(0.45 + 0.45 * k)), egui::StrokeKind::Inside);
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
 }
 pub fn warn() -> Color32 {
     vision_color(Role::Warn).unwrap_or_else(|| rgb(pal().warn))
