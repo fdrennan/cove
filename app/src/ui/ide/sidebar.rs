@@ -176,6 +176,9 @@ impl Ide {
                 } else if hovered {
                     p.rect_filled(rect, 8.0, theme::surface_hi());
                 }
+                if going > 0 {
+                    p.rect_filled(rect, 8.0, theme::working_tint());
+                }
                 let icon = egui::Rect::from_center_size(egui::pos2(if wide { rect.left() + 22.0 } else { rect.center().x }, rect.center().y), egui::vec2(18.0, 18.0));
                 // The site's own icon first, its framework as a small badge on
                 // it (2026-11-30: "less framework and more whatever the site is

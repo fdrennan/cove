@@ -301,6 +301,9 @@ fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: boo
         let fill = theme::lift(theme::ground(), if hovered { 0.12 } else { 0.06 });
         ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, fill);
     }
+    if going > 0 {
+        ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::working_tint());
+    }
     let p = ui.painter_at(rect);
     let mut x = rect.left() + 8.0;
     let mark = info.map_or("", |d| d.framework.as_str());

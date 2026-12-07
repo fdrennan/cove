@@ -135,6 +135,13 @@ pub fn amber() -> Color32 {
 pub fn ok() -> Color32 {
     vision_color(Role::Ok).unwrap_or_else(|| rgb(pal().ok))
 }
+/// The wash over a tab whose agent is at work: the running dot's colour,
+/// faint, so a working project shows from across the screen (operator,
+/// 2026-12-07: "a theme appropriate slight color to the whole tab"). The dot
+/// stays, so the state is a mark as well as a shade.
+pub fn working_tint() -> Color32 {
+    ok().gamma_multiply(0.16)
+}
 pub fn warn() -> Color32 {
     vision_color(Role::Warn).unwrap_or_else(|| rgb(pal().warn))
 }
