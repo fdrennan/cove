@@ -5428,9 +5428,15 @@ impl eframe::App for App {
         // window or Find in files. A modal is open, or a window, menu or
         // dropdown sits on the foreground - one big enough to be one; a toast
         // is smaller and leaves the site showing.
+        // The notes that float without covering anything (a toast, the
+        // launch pill, the own-site tab) are named, so the size bar can be low:
+        // at 200x150 a dialog still loading - Credentials' title and spinner -
+        // was under it and the site was drawn over the dialog (operator,
+        // 2026-12-07: "things still seem to show up behind this").
+        let notes = [egui::Id::new("toast"), egui::Id::new("launch-note"), egui::Id::new("own-tab")];
         let floating = ctx.memory(|m| {
             m.top_modal_layer().is_some()
-                || m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.width() >= 200.0 && r.height() >= 150.0))
+                || m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && !notes.contains(&l.id) && m.area_rect(l.id).is_some_and(|r| r.width() >= 120.0 && r.height() >= 60.0))
         });
         // What opened this frame goes in front of everything already open
         // (operator, 2026-11-21: "clicking on something opens window behind

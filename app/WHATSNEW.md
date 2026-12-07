@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-07T22:05Z · Credentials and connections opens in front of the App pane's site, including while it loads. It keeps a fixed height instead of shrinking to its spinner, and any dialog, menu or dropdown over the site now hides the site. Toasts and the launch note still leave it showing.
 - 2026-12-07T21:09Z · Institutional credit is gone from Cove. The model list starts with the internal models, then Anthropic, OpenAI and Bedrock. The toolbar no longer shows a credit balance, and Automatic means the internal models, then your own Claude or OpenAI.
 - 2026-12-07T20:57Z · New threads start on the internal models first. With nothing chosen, an agent thread uses the first model on this Cove's own model server, then your own Claude or OpenAI, and institutional credit only after those. Settings › AI providers has a Default model menu: pick any model there and every site's new threads start on it. The picker beside the message box still changes one thread.
 - 2026-12-07T20:34Z · A working tab no longer looks selected: it glows softly, breathing about every second and a half, in the working colour (the Agents tab's busy light) with an outline round the whole tab. The tab in front keeps its plain fill and the bar at its edge.

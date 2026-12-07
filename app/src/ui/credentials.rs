@@ -94,8 +94,14 @@ impl Credentials {
             .frame(egui::Frame::window(&ctx.global_style()).fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 // Never shrunk to its spinner: the same size loading and loaded.
-                let h = (ctx.content_rect().height() - 140.0).max(240.0);
-                egui::ScrollArea::vertical().max_height(h).min_scrolled_height(h.min(560.0)).auto_shrink([false, true]).show(ui, |ui| {
+                // auto_shrink kept the height to the content, so while it loaded
+                // it was a title and a spinner, too small for app.rs to count as
+                // a dialog, and the App pane's site was drawn over it (operator
+                // screenshot, 2026-12-07: "things still seem to show up behind
+                // this"). A fixed height, whatever is in it.
+                let h = (ctx.content_rect().height() - 140.0).clamp(240.0, 640.0);
+                ui.set_min_height(h);
+                egui::ScrollArea::vertical().max_height(h).auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_width(ui.available_width().min(600.0));
                     self.body(ui, ctx, backend);
                 });
