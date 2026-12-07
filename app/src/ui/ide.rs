@@ -1971,9 +1971,6 @@ pub struct Ide {
     git: crate::ui::ide::gitview::GitView,
     /// Completion in the editor (edcomplete.rs): the list at the cursor.
     edc: crate::ui::editor::edcomplete::EdComplete,
-    /// On a phone, Files shows the tree or the open file, not both: whether
-    /// the tree is the one showing.
-    phone_tree: bool,
     /// A snippet being filled in (an Emmet expansion): its file's editor id
     /// and placeholders, which Tab and Shift+Tab walk (editkeys.rs).
     snippet: Option<(egui::Id, crate::ui::editor::editkeys::Snippet)>,
@@ -2289,6 +2286,10 @@ pub enum Tab {
     Logs,
     /// The project's jobs on the machine's Slurm cluster (jobs.rs, 2026-12-04).
     Jobs,
+    /// The open files, each in its own tab, apart from Files' tree (operator,
+    /// 2026-12-07: "those two sections to be separate tabs so we can better
+    /// organize our screen"). Files is the tree alone since.
+    Editor,
 }
 
 impl Tab {
@@ -2304,7 +2305,7 @@ impl Tab {
     /// Manifests. Install went too (operator, 2026-12-03: "We can remove the
     /// install tab entirely"); its variant stays so a saved layout still
     /// loads, and Grid::mend drops it.
-    pub const ALL: [Tab; 10] = [Tab::Agents, Tab::Console, Tab::Files, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
+    pub const ALL: [Tab; 11] = [Tab::Agents, Tab::Console, Tab::Files, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -2326,6 +2327,7 @@ impl Tab {
             Tab::Account => "Settings",
             Tab::Logs => "Logs",
             Tab::Jobs => "Jobs",
+            Tab::Editor => "Editor",
         }
     }
 
@@ -2341,7 +2343,7 @@ impl Tab {
             Lower::App => Tab::App,
             Lower::Plots => Tab::Plots,
             Lower::Viewer => Tab::Viewer,
-            Lower::Files => Tab::Files,
+            Lower::Files => Tab::Editor,
             Lower::Data => Tab::Data,
         }
     }
@@ -2484,7 +2486,6 @@ impl Ide {
             version_said: Default::default(),
             git: Default::default(),
             edc: Default::default(),
-            phone_tree: false,
             snippet: None,
             app_verb: String::new(),
             app_then: None,
@@ -3389,10 +3390,6 @@ impl Ide {
         }
         // Files read for the editor become tabs.
         let opened: Vec<FileText> = std::mem::take(&mut *self.opened.lock().unwrap());
-        // A file opened on a phone is shown, not the tree it was picked in.
-        if !opened.is_empty() {
-            self.phone_tree = false;
-        }
         for f in opened {
             match self.docs.iter().position(|d| d.path == f.path) {
                 Some(i) => self.cur = i,
@@ -4133,10 +4130,7 @@ impl Ide {
 
     /// The Source pane, file tabs included. Returns true when its zoom
     /// control was clicked.
-    /// `back`: a phone's files tab, where the tree and the file take turns -
-    /// a "‹" at the start of the tab row goes back to the tree (it had a row
-    /// of its own, "← files": operator screenshot, 2026-11-07).
-    pub fn source(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, zoomed: bool, back: bool) -> bool {
+    pub fn source(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, zoomed: bool) -> bool {
         let (mut zoom, mut pick, mut close, mut new, mut new_doc) = (false, None, None, None, None);
         // The open files scroll sideways when they outrun the strip, the one
         // in front kept in view; + and zoom stay pinned at the right. A
@@ -4147,9 +4141,6 @@ impl Ide {
         let follow = self.tab_follow != Some(cur);
         self.tab_follow = Some(cur);
         theme::strip(ui, theme::TAB_H, theme::pane_hdr(), |ui| {
-            if back && ui.add(egui::Button::new(RichText::new("‹").size(18.0)).min_size(egui::vec2(32.0, 0.0))).on_hover_text("the files").clicked() {
-                self.phone_tree = true;
-            }
             let room = (ui.available_width() - 56.0).max(40.0);
             egui::ScrollArea::horizontal().id_salt("file-tabs").max_width(room).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -5121,11 +5112,11 @@ impl Ide {
         self.chunks.clear();
     }
 
-    /// The right window's Files tab, with its unsaved count.
+    /// The Editor tab's name, with its unsaved count.
     pub fn files_label(&self) -> String {
         match self.docs.iter().filter(|d| d.dirty()).count() {
-            0 => "Files".to_owned(),
-            n => format!("Files · {n} unsaved"),
+            0 => "Editor".to_owned(),
+            n => format!("Editor · {n} unsaved"),
         }
     }
 
@@ -5136,58 +5127,29 @@ impl Ide {
         }
     }
 
-    /// The Files tab: the browser on the left of the tab, the
-    /// editor (and its ask bar) beside it. True when its zoom was clicked.
-    pub fn files_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, zoomed: bool) -> bool {
-        // Three sections: the tree, the open file, and the agent the full
-        // width under both (request #166, 2026-11-01: "takes up full width
-        // under the file names and the file itself ... more space and the
-        // context"). Reserved first, so the tree and the file fill the rest.
-        // No composer of its own: the Agents tab's, with its Focus menu
-        // (whole site, this file, this folder), is the one place to ask.
-        let w = ui.available_width();
-        // A phone (operator, 2026-11-01, screenshot: the tree took 40% and
-        // every line of the file was cut): the tree or the file, each the
-        // whole width; opening a file shows it, the tab row's "‹" goes back.
-        if w < 600.0 {
-            let mut zoom = false;
-            if self.phone_tree || self.docs.is_empty() {
-                let mut made = None;
-                let tree = egui::CentralPanel::no_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if !self.docs.is_empty() && ui.add(egui::Button::new(RichText::new(format!("{} →", self.docs[self.cur].name())).size(14.0)).min_size(egui::vec2(0.0, 32.0))).on_hover_text("back to the open file").clicked() {
-                            self.phone_tree = false;
-                        }
-                        // The editor's + is not on screen with the tree.
-                        made = new_file_menu(ui, RichText::new("+ New file").size(14.0));
-                    });
-                    self.files(ui, ctx);
-                });
-                match made {
-                    Some(NewFile::Script(l)) => self.new_script(l),
-                    Some(NewFile::Document(quarto)) => self.new_document(quarto),
-                    None => {}
-                }
-                if made.is_some() {
-                    self.phone_tree = false;
-                }
-                crate::ui::tour::mark_at(ctx, "files-tree", tree.response.rect);
-            } else {
-                let ed = egui::CentralPanel::no_frame().show(ui, |ui| zoom = self.source(ui, ctx, zoomed, true));
-                crate::ui::tour::mark_at(ctx, "editor", ed.response.rect);
-            }
-            return zoom;
+    /// The Files tab: the project's tree, with a new file at its top. What is
+    /// opened from it shows in Editor, its own tab since 2026-12-07.
+    fn tree_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut made = None;
+        let tree = egui::CentralPanel::no_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                made = new_file_menu(ui, RichText::new("+ New file").size(14.0));
+            });
+            self.files(ui, ctx);
+        });
+        match made {
+            Some(NewFile::Script(l)) => self.new_script(l),
+            Some(NewFile::Document(quarto)) => self.new_document(quarto),
+            None => {}
         }
-        let tree = egui::Panel::left("right-files-tree")
-            .resizable(true)
-            .show_separator_line(true)
-            .default_size((w * 0.3).clamp(160.0, 320.0))
-            .size_range(120.0..=(w - 200.0).max(121.0))
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.files(ui, ctx));
         crate::ui::tour::mark_at(ctx, "files-tree", tree.response.rect);
+    }
+
+    /// The Editor tab: the open files and the one in front. True when its
+    /// zoom was clicked.
+    pub fn editor_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, zoomed: bool) -> bool {
         let mut zoom = false;
-        let ed = egui::CentralPanel::no_frame().show(ui, |ui| zoom = self.source(ui, ctx, zoomed, false));
+        let ed = egui::CentralPanel::no_frame().show(ui, |ui| zoom = self.source(ui, ctx, zoomed));
         crate::ui::tour::mark_at(ctx, "editor", ed.response.rect);
         zoom
     }
@@ -5365,7 +5327,7 @@ impl Ide {
                 Some(if self.exec.busy() { theme::warn() } else { theme::primary() }),
                 "your executive agent - every domain you own, in one thread; Agents stays this domain's".to_owned(),
             ),
-            Tab::Files => {
+            Tab::Editor => {
                 let unsaved = self.docs.iter().any(|d| d.dirty());
                 (self.files_label(), unsaved.then_some(theme::amber()), if unsaved { "files with edits not saved".to_owned() } else { String::new() })
             }
@@ -5439,7 +5401,8 @@ impl Ide {
             Tab::Terminal => self.lang_body(ui, ctx, Lang::Shell),
             Tab::Agents => self.agents_tab(ui, ctx),
             Tab::Exec => self.exec_tab(ui, ctx),
-            Tab::Files => return self.files_tab(ui, ctx, zoomed),
+            Tab::Files => self.tree_tab(ui, ctx),
+            Tab::Editor => return self.editor_tab(ui, ctx, zoomed),
             Tab::App => self.app(ui, ctx),
             Tab::Environment => self.environment(ui, ctx),
             Tab::Software => self.software(ui, ctx, 0),
@@ -6941,7 +6904,7 @@ impl Ide {
 
     pub fn open_folder(&mut self, path: &str, ctx: &egui::Context) {
         self.set_folder(path, ctx);
-        self.show_lower(Lower::Files);
+        self.focus.push((Tab::Files, false));
     }
 
     /// Files lists `path`, wherever Files is: nothing comes forward.
@@ -7273,11 +7236,13 @@ impl Ide {
                         go = Some(dir.to_owned());
                     }
                     self.open(f.clone(), ctx);
+                    self.show_lower(Lower::Files);
                 }
             });
         }
         // Both ways: a long name widens its column and the listing shifts
         // sideways to it, instead of cutting it off (operator, 2026-10-15).
+        let mut picked = false;
         let open_paths: std::collections::HashSet<&str> = self.docs.iter().map(|d| d.path.as_str()).collect();
         let dirty_paths: std::collections::HashSet<&str> = self.docs.iter().filter(|d| d.dirty()).map(|d| d.path.as_str()).collect();
         egui::ScrollArea::both().id_salt("files").auto_shrink([false, false]).show(ui, |ui| match &current {
@@ -7380,6 +7345,7 @@ impl Ide {
                             go = Some(full.clone());
                         } else {
                             self.open(full.clone(), ctx);
+                            picked = true;
                         }
                     }
                     i += 1;
@@ -7391,6 +7357,10 @@ impl Ide {
         });
         if let Some((p, f)) = download {
             self.download(p, f, ctx);
+        }
+        // A file clicked here shows in Editor, wherever that tab is.
+        if picked {
+            self.show_lower(Lower::Files);
         }
         if let Some(p) = go {
             self.list(&p, ctx);

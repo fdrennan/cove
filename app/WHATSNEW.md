@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-07T16:35Z · Files and the open file are two tabs now: Files holds the project's tree, and Editor holds the open files. Drag either to its own window to lay out the screen. Clicking a file in Files brings Editor forward, and Ctrl+Shift+1 zooms Editor.
 - 2026-12-06T01:54Z · A local model picked before this computer's stack has OpenCode now says so, in words: the local models run on OpenCode, and Claude or Codex work meanwhile. It used to be a bare "500 could not load module OpenCode".
 - 2026-12-06T01:47Z · An admin can route, deploy and see the versions of any domain the platform keeps, ndexr.io included: Up on ndexr.io no longer stops at "not routed: ndexr.io is not one of your domains". When someone else's domain is refused, the message says whose it is.
 - 2026-12-05T16:18Z · Uploads keep their names: a file uploaded again under the same name replaces the old one instead of arriving as "data (1).csv", so code that reads it sees the new version. The earlier copy is kept in the project's .cove/run/replaced/, and uploading the same bytes twice makes no copy.

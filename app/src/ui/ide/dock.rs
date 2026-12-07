@@ -69,7 +69,7 @@ impl Default for Grid {
     /// start with agents"); the domain's site, its environment, the stack,
     /// plots, the Viewer and the account on the right.
     fn default() -> Self {
-        let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files], front: Some(Tab::Agents) };
+        let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files, Tab::Editor], front: Some(Tab::Agents) };
         let right = Win {
             tabs: vec![Tab::App, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account],
             front: Some(Tab::App),
@@ -284,7 +284,7 @@ impl Grid {
     /// layout saved earlier kept opening on Files and CONTEXT.md (operator,
     /// 2026-10-18).
     pub fn agents_first(&mut self) {
-        const FIRST: [Tab; 3] = [Tab::Agents, Tab::Console, Tab::Files];
+        const FIRST: [Tab; 4] = [Tab::Agents, Tab::Console, Tab::Files, Tab::Editor];
         let home = self.find(Tab::Console).unwrap_or((0, 0));
         for col in &mut self.cols {
             for w in col.iter_mut() {

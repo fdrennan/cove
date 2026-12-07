@@ -1358,7 +1358,7 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let cs = Modifiers::COMMAND | Modifiers::SHIFT;
         let hit = |k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(cs, k)));
-        for (k, t) in [(Key::Num1, Tab::Files), (Key::Num2, Tab::Console), (Key::Num3, Tab::App), (Key::Num4, Tab::App)] {
+        for (k, t) in [(Key::Num1, Tab::Editor), (Key::Num2, Tab::Console), (Key::Num3, Tab::App), (Key::Num4, Tab::App)] {
             if hit(k) {
                 self.zoom(t);
             }
@@ -3505,7 +3505,7 @@ const COMPACT_W: f32 = 760.0;
 
 /// A phone's one tab strip (pane): the agent first, then the code, the app
 /// and what it makes, then settings. Tabs not listed follow in window order.
-const PHONE_TAB_ORDER: [Tab; 13] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
+const PHONE_TAB_ORDER: [Tab; 14] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
 
 /// This page is a frame inside a page of the same site - Cove shown in
 /// Cove's own App pane. A frame inside another site cannot read that site's
