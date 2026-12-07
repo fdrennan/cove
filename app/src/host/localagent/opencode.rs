@@ -74,6 +74,10 @@ pub fn why_not() -> String {
 }
 
 pub fn script(t: &Turn) -> Result<String, String> {
+    Ok(script_with(&bring()?, t))
+}
+
+fn script_with(bring: &str, t: &Turn) -> String {
     let q = |s: &str| crate::api::shell_quote(s);
     let p = |p: &Path| q(&p.display().to_string());
     let resume = t.resume.map(|s| format!(" --session {}", q(s))).unwrap_or_default();
@@ -84,14 +88,13 @@ pub fn script(t: &Turn) -> Result<String, String> {
     // call, and the thread showed it as an answer. When the last step stopped
     // on such a line, not a question, the turn carries on in the same session,
     // twice at most, with a note in the thread saying so.
-    Ok(format!(
+    format!(
         "{bring}cd {dir} || exit 1; opencode run --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
          n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ] && {stalled}; do n=$((n+1)); \
            sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); [ -n \"$sid\" ] || break; \
            printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model said what it would do next and stopped without doing it, so Cove asked it to carry on (%s of 2).\"}}}}\\n' \"$sid\" \"$n\" >> {stream}; \
            opencode run --format json --model {model}{agent} --session \"$sid\" {nudge} < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
          echo $rc > {done}",
-        bring = bring()?,
         dir = q(t.dir),
         model = q(&format!("{PROVIDER}/{}", t.model)),
         prompt = p(t.prompt),
@@ -100,7 +103,7 @@ pub fn script(t: &Turn) -> Result<String, String> {
         done = p(t.done),
         stalled = stalled_check(&p(t.stream)),
         nudge = q("Carry on: do what you just said you would, now, with your tools. If you need something from me first, ask me in one question."),
-    ))
+    )
 }
 
 /// Shell test, true when the stream's last step stopped (no tool calls) on
@@ -246,6 +249,36 @@ mod tests {
         assert!(!run("Do you approve this comprehensive, staged plan?", "stop"), "a question waits for the person");
         assert!(!run("app_file() is used in 12 places: src/r/app.r:37, ...", "stop"), "an answer is an answer");
         assert!(!run("I will now search.", "tool-calls"), "mid-turn is not stalled");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stalled_turn_carries_on_in_its_session_with_a_note() {
+        let dir = std::env::temp_dir().join(format!("opencode-loop-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // A stand-in opencode: the first run announces and stops, a resumed one answers.
+        std::fs::write(bin.join("opencode"), "#!/bin/sh\ncase \"$*\" in *--session*) echo \"$*\" > \"$OC_ARGS\"; t='Found 12 calls.';; *) t='I am running this search now.';; esac\n\
+            printf '{\"type\":\"text\",\"sessionID\":\"ses_7\",\"part\":{\"type\":\"text\",\"text\":\"%s\"}}\\n{\"type\":\"step_finish\",\"sessionID\":\"ses_7\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\\n' \"$t\"\n").unwrap();
+        std::process::Command::new("chmod").args(["+x", &bin.join("opencode").display().to_string()]).status().unwrap();
+        let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
+        std::fs::write(&pr, "map it").unwrap();
+        let d = dir.display().to_string();
+        let t = Turn { dir: &d, model: "m", mode: Some("plan"), resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        let sh = script_with("", &t);
+        let ok = std::process::Command::new("sh").args(["-c", &sh])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_ARGS", dir.join("args")).status().unwrap().success();
+        assert!(ok);
+        let s = std::fs::read_to_string(&st).unwrap();
+        assert!(s.contains("Cove: the model said what it would do next"), "{s}");
+        assert!(s.contains("Found 12 calls."), "carried on once and answered: {s}");
+        assert_eq!(s.matches("Cove: the model").count(), 1, "stops nudging once it answers");
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("--session ses_7") && args.contains("--agent plan"), "{args}");
+        assert_eq!(std::fs::read_to_string(&dn).unwrap().trim(), "0");
+        // Every line still parses for the Agents tab.
+        assert!(s.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "{s}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
