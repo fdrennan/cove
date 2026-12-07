@@ -553,20 +553,57 @@ pub fn selectable_job(ui: &mut egui::Ui, job: egui::text::LayoutJob, wrap: bool)
 /// caller's ScrollArea (its id, height, stick-to-bottom).
 pub fn log_scroll<R>(area: egui::ScrollArea, ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let out = area.scroll_source(egui::scroll_area::ScrollSource { scroll_bar: true, mouse_wheel: true, drag: egui::scroll_area::DragScroll::Never }).show(ui, body);
-    let r = out.inner_rect;
-    let (down, at, from) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.press_origin()));
-    if let (true, Some(at), Some(from)) = (down, at, from) {
-        if r.contains(from) {
-            let dy = if at.y < r.top() { at.y - r.top() } else if at.y > r.bottom() { at.y - r.bottom() } else { 0.0 };
-            if dy != 0.0 {
-                let mut st = out.state;
-                st.offset.y = (st.offset.y + dy.clamp(-40.0, 40.0) * 0.5).clamp(0.0, (out.content_size.y - r.height()).max(0.0));
-                st.store(ui.ctx(), out.id);
-                ui.ctx().request_repaint();
-            }
-        }
-    }
+    follow_selection(ui, &out);
     out.inner
+}
+
+/// While a drag that began inside a scroll area (a text selection) is held
+/// past its top or bottom edge, or in the 10 px just inside it, the area
+/// scrolls that way, faster the further out, so the selection reaches what
+/// was hidden. The log panes had it since 2026-11-19; every pane with text
+/// does since 2026-12-07 (operator: "select text and then have it scroll up
+/// with me across the app"). Call it with the area's output, after `show`.
+/// A touch drag scrolls the area itself, and a drag carrying something (a
+/// tab, a file) is left alone.
+pub fn follow_selection<R>(ui: &egui::Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
+    let r = out.inner_rect;
+    let (down, at, from, touch) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.press_origin(), i.any_touches()));
+    let (true, false, Some(at), Some(from)) = (down, touch, at, from) else { return };
+    if !r.contains(from) || egui::DragAndDrop::has_any_payload(ui.ctx()) {
+        return;
+    }
+    // The scroll bar's own drag is egui's.
+    if from.x > r.right() - 12.0 {
+        return;
+    }
+    let dy = edge_overrun(r.top(), r.bottom(), at.y);
+    if dy == 0.0 {
+        return;
+    }
+    let max = (out.content_size.y - r.height()).max(0.0);
+    let mut st = out.state;
+    let to = (st.offset.y + dy.clamp(-60.0, 60.0) * 0.5).clamp(0.0, max);
+    if to != st.offset.y {
+        st.offset.y = to;
+        st.store(ui.ctx(), out.id);
+    }
+    ui.ctx().request_repaint();
+}
+
+/// How far `y` is past the band 10 px inside `top`..`bottom`: negative above,
+/// positive below, 0 inside.
+fn edge_overrun(top: f32, bottom: f32, y: f32) -> f32 {
+    const BAND: f32 = 10.0;
+    if bottom - top < 4.0 * BAND {
+        return if y < top { y - top } else if y > bottom { y - bottom } else { 0.0 };
+    }
+    if y < top + BAND {
+        y - (top + BAND)
+    } else if y > bottom - BAND {
+        y - (bottom - BAND)
+    } else {
+        0.0
+    }
 }
 
 /// `lines` in one ink, as `selectable_job`.
@@ -905,3 +942,17 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod follow_tests {
+    #[test]
+    fn a_drag_past_an_edge_scrolls_that_way_faster_further_out() {
+        let e = super::edge_overrun;
+        assert_eq!(e(100.0, 500.0, 300.0), 0.0);
+        assert!(e(100.0, 500.0, 105.0) < 0.0, "inside the top band: up");
+        assert!(e(100.0, 500.0, 40.0) < e(100.0, 500.0, 90.0), "further out, faster");
+        assert!(e(100.0, 500.0, 520.0) > 0.0, "below: down");
+        assert_eq!(e(100.0, 120.0, 105.0), 0.0, "a short area has no band");
+    }
+}
+

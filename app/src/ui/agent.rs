@@ -1727,6 +1727,7 @@ impl AgentPane {
                 self.jump_bottom = false;
                 ctx.request_repaint();
             }
+            crate::ui::kit::theme::follow_selection(ui, &out);
             self.thread_rect = out.inner_rect;
             self.thread_off = out.state.offset.y;
         });

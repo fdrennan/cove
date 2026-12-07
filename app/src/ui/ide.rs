@@ -4454,7 +4454,7 @@ impl Ide {
         egui::Frame::new().fill(ace::bg()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
-            scroll.id_salt(("editor", doc.id)).auto_shrink([false, false]).show(ui, |ui| {
+            let followed = scroll.id_salt(("editor", doc.id)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     // Wrapped, the numbers are painted after the text is laid
@@ -4611,6 +4611,7 @@ impl Ide {
                     }
                 });
             });
+            crate::ui::kit::theme::follow_selection(ui, &followed);
         });
 
         self.editor_intel(ctx, look, caret);
@@ -6169,6 +6170,7 @@ impl Ide {
                     }
                 }
             });
+            crate::ui::kit::theme::follow_selection(ui, &out);
             self.console_rect = Some(out.inner_rect);
             // A click on the page (not a drag to select) puts the cursor in
             // the input, as RStudio's console does: it was hard to know where
