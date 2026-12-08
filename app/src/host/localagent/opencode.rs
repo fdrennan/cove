@@ -182,10 +182,20 @@ pub fn write_look(at: &Path) -> Option<std::path::PathBuf> {
     std::fs::create_dir_all(&bin).ok()?;
     let cmd = bin.join("look");
     std::fs::write(&cmd, script).ok()?;
+    // Beside it, `tools`: Cove's toolchain manager (host/toolchain), so the
+    // model formats, checks and tests with the same tools the editor uses
+    // instead of guessing which formatter or linter this project has. A
+    // release replaces the binary under a running server: /proc then names
+    // the old one "(deleted)", and the new one sits at the same path.
+    let cove = std::env::current_exe().ok()?.display().to_string().trim_end_matches(" (deleted)").to_owned();
+    let tools = bin.join("tools");
+    std::fs::write(&tools, format!("#!/usr/bin/env bash\n# tools format|check|test|which FILE-OR-DIR: format, diagnose or test with the stack's tools.\nexec {} tools \"$@\"\n", crate::api::shell_quote(&cove))).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o755)).ok()?;
+        for f in [&cmd, &tools] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).ok()?;
+        }
     }
     Some(cmd)
 }
@@ -193,11 +203,11 @@ pub fn write_look(at: &Path) -> Option<std::path::PathBuf> {
 /// Shell test, true when a file the person would call theirs changed since
 /// `stamp` (what builds write, the app's logs and git are left out).
 fn changed_check(stamp: &str) -> String {
-    format!(
-        "[ -n \"$(find . -newer {stamp} -type f -not -path './.git/*' -not -path './.cove/run/*' -not -path '*/node_modules/*' \
-         -not -path './static/js/*' -not -path './target/*' -not -path './supporting_docs/*' 2>/dev/null | head -n 1)\" ]"
-    )
+    format!("[ -n \"$(find . -newer {stamp} -type f {SKIP} 2>/dev/null | head -n 1)\" ]")
 }
+
+/// `find` tests that leave out what builds write, the app's logs and git.
+const SKIP: &str = "-not -path './.git/*' -not -path './.cove/run/*' -not -path '*/node_modules/*' -not -path './static/js/*' -not -path './target/*' -not -path './supporting_docs/*'";
 
 /// Shell functions `site` and `check`. `site` reads .cove/app.env for where
 /// the app is seen: an app on a port at its loopback address, a Shiny module
@@ -212,13 +222,18 @@ fn changed_check(stamp: &str) -> String {
 /// app.env is read only when it exists: in sh (dash), `.` on a missing file
 /// ends the whole script, and `site` runs in every project, Plan included.
 fn check_fn(stamp: &str, look: &str) -> String {
+    let skip = SKIP;
     format!(
         "site() {{ APP_KIND=; APP_PORT=; APP_HEALTH=; url=; again=; [ -f .cove/app.env ] && . ./.cove/app.env; \
            if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ]; then url=\"http://127.0.0.1:$APP_PORT/\"; \
            elif [ \"$APP_KIND\" = module ]; then h=$(basename \"$PWD\"); case \"$h\" in *.*) url=\"https://$h/\"; \
              curl -sk -o /dev/null --max-time 5 --resolve \"$h:443:127.0.0.1\" \"$url\" && export LOOK_RESOLVE=\"MAP $h 127.0.0.1\";; esac; fi; \
            [ -n \"{look}\" ] && [ -n \"$url\" ] && again=\"look $url\"; return 0; }}; \
-         check() {{ touch {stamp}; [ -x .cove/build.sh ] || return 2; site; \
+         check() {{ errs=; tools=; [ -n \"{look}\" ] && tools=\"$(dirname {look})/tools\"; \
+           if [ -n \"$tools\" ] && [ -x \"$tools\" ]; then for f in $(find . -newer {stamp} -type f {skip} 2>/dev/null | head -n 12); do \
+             e=$(\"$tools\" check \"$f\" 2>&1); [ $? -eq 1 ] && errs=$(printf '%s\\n%s' \"$errs\" \"$(printf '%s\\n' \"$e\" | grep ': error:' | head -n 15)\"); done; fi; \
+           touch {stamp}; if [ -n \"$errs\" ]; then fail=$(printf 'The language tools found errors in the files you changed:\\n%s' \"$errs\"); return 1; fi; \
+           [ -x .cove/build.sh ] || return 2; site; \
            out=$(timeout 600 .cove/build.sh 2>&1) || {{ fail=$(printf '%s\\n' \"$out\" | tail -n 40); return 1; }}; \
            if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && [ -x .cove/up.sh ]; then \
              {{ [ -x .cove/down.sh ] && .cove/down.sh; .cove/up.sh; }} > /dev/null 2>&1 < /dev/null; i=0; \
@@ -311,8 +326,10 @@ pub fn rules(mode: Option<&str>, dir: &Path, look: Option<&Path>) -> String {
          {project}\n\
          ## Tools on this computer\n\n\
          - Programs come from the software stack: load and use one in the same shell command (`ml R && Rscript x.R`). \"command not found\" means not loaded.\n\
+         {tools}\
          - Icons and pictures, saved with where they came from: `ndexr-media icon \"<what>\"` (SVG icons from open sets), `ndexr-media generate \"<prompt>\" --name <file>`, `ndexr-media fetch <url> --licence \"<licence>\"`. Files go to images/. The site's own icon: `ndexr-media --dir .cove/site icon \"<subject>\"`, then set \"icon\" in .cove/site/site.json to the file it wrote.\n",
         project = project_brief(dir, look),
+        tools = if look.is_some() { "- Format, check and test with the project's own tools: `tools format FILE`, `tools check FILE` (errors as file:line:col), `tools test`. Run `tools check` on every file you change before you say you are done; Cove runs it after your turn too.\n" } else { "" },
     )
 }
 
@@ -630,6 +647,39 @@ mod tests {
             .env("OC_ARGS", dir.join("args")).status().unwrap();
         assert!(!std::fs::read_to_string(&st).unwrap().contains("Cove: "), "plan is not built");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn errors_the_language_tools_find_in_changed_files_go_back_to_the_model() {
+        // No build script: before Cove's toolchain, a Python project's turn
+        // was never checked at all.
+        let dir = std::env::temp_dir().join(format!("opencode-tools-{}", std::process::id()));
+        let (bin, proj) = (dir.join("bin"), dir.join("proj"));
+        for d in [bin.clone(), proj.join("src")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(dir.join("look"), "#!/bin/sh\nexit 2\n").unwrap();
+        // `tools check` as cove prints it: file:line:col: severity: message [code].
+        std::fs::write(dir.join("tools"), "#!/bin/sh\nif grep -q '\"a\"' \"$2\"; then echo \"$2:2:16: error: Unsupported operand types for + (\\\"int\\\" and \\\"str\\\") [operator]\"; echo \"$2:1:1: warning: style\"; exit 1; fi; echo 'no problems'\n").unwrap();
+        std::fs::write(bin.join("opencode"), "#!/bin/sh\ncase \"$*\" in *--session*) echo \"$*\" >> \"$OC_ARGS\"; printf 'def f(x: int) -> int:\\n    return x + 1\\n' > src/a.py; t='Fixed the type.';; *) printf 'def f(x: int) -> int:\\n    return x + \"a\"\\n' > src/a.py; t='Done.';; esac\n\
+            printf '{\"type\":\"text\",\"sessionID\":\"ses_t\",\"part\":{\"type\":\"text\",\"text\":\"%s\"}}\\n{\"type\":\"step_finish\",\"sessionID\":\"ses_t\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\\n' \"$t\"\n").unwrap();
+        for f in [bin.join("opencode"), dir.join("look"), dir.join("tools")] {
+            std::process::Command::new("chmod").args(["+x", &f.display().to_string()]).status().unwrap();
+        }
+        let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
+        std::fs::write(&pr, "add f").unwrap();
+        let (d, look) = (proj.display().to_string(), dir.join("look"));
+        let t = Turn { dir: &d, model: "m", mode: None, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn, look: Some(&look) };
+        assert!(std::process::Command::new("sh").args(["-c", &script_with("", &t)])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_ARGS", dir.join("args")).status().unwrap().success());
+        let s = std::fs::read_to_string(&st).unwrap();
+        let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.contains("Cove: the app failed its build or check after the changes") && s.contains("Fixed the type."), "{s}");
+        assert!(args.contains("src/a.py:2:16: error: Unsupported operand types"), "the model gets the error: {args}");
+        assert!(!args.contains("warning: style"), "warnings are not sent back as failures: {args}");
+        assert_eq!(s.matches("(1 of 3)").count(), 1, "fixed once, not asked again: {s}");
     }
 
     #[test]

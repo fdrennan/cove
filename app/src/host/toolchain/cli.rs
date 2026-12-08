@@ -28,10 +28,8 @@ fn print_run(r: &ToolRun) -> i32 {
 pub fn cli(args: &[String]) -> i32 {
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let flag = |f: &str| args.iter().any(|x| x == f);
-    let path = |i: usize| {
-        let p = a(i);
-        std::path::absolute(if p.is_empty() || p.starts_with("--") { "." } else { p }).unwrap_or_default()
-    };
+    // The first argument after the verb that is not a flag; flags go anywhere.
+    let path = |_: usize| std::path::absolute(args.iter().skip(1).find(|x| !x.starts_with("--")).map_or(".", String::as_str)).unwrap_or_default();
     let r: Result<i32, String> = (|| match a(0) {
         "registry" => {
             println!("{}", super::registry_json());

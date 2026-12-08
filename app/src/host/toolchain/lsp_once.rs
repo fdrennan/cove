@@ -78,7 +78,8 @@ impl Session {
                 "completion": { "completionItem": { "snippetSupport": false } },
                 "hover": { "contentFormat": ["markdown", "plaintext"] },
                 "formatting": {}, "rangeFormatting": {},
-                "publishDiagnostics": { "relatedInformation": false }
+                "publishDiagnostics": { "relatedInformation": false },
+                "diagnostic": { "dynamicRegistration": false }
             },
             "workspace": { "configuration": true, "workspaceFolders": true }
         });
@@ -95,7 +96,12 @@ impl Session {
     /// like) as it waits: VS Code's servers stop and wait on them.
     fn answer(&mut self, m: &Value) -> Result<(), String> {
         let result = match m["method"].as_str() {
-            Some("workspace/configuration") => Value::Array(vec![Value::Null; m["params"]["items"].as_array().map_or(1, Vec::len)]),
+            // VS Code's CSS server lints only with settings in hand; null
+            // reads as "validation off" and it answers with nothing.
+            Some("workspace/configuration") => m["params"]["items"].as_array().map(|items| items.iter().map(|i| match i["section"].as_str() {
+                Some("css" | "scss" | "less") => json!({ "validate": true, "lint": {} }),
+                _ => Value::Null,
+            }).collect()).unwrap_or(json!([null])),
             _ => Value::Null,
         };
         send(&mut self.stdin, &json!({ "jsonrpc": "2.0", "id": m["id"], "result": result }))

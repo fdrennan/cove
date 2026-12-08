@@ -164,12 +164,13 @@
         },
         "test": {
           "tool": "pytest",
-          "run": "python3 -m pytest -q",
+          "run": "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q",
           "input": "project",
           "needs_any": [
             "tests",
             "pyproject.toml"
-          ]
+          ],
+          "why": "The env's site library carries hundreds of packages, and pytest imports every plugin they register: 84 s before the first test, against 3 s with autoload off (2026-12-08). A project that needs a plugin names it: addopts = \"-p pytest_cov\"."
         },
         "debug": {
           "tool": "debugpy",
