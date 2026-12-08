@@ -12,6 +12,11 @@
 //   over D-Bus ("Socket name too long" here) before its first request, and
 //   every http page hung blank (--dump-dom, screenshots) from 2026-12-04.
 // - Page.navigate is sent, not awaited: its reply can lag the load event.
+//
+// LOOK_RESOLVE (Chrome's --host-resolver-rules, "MAP host 127.0.0.1") opens a
+// site by its own name through this computer's nginx: what a visitor gets,
+// nginx and its gate included, without the public tunnel (4.0 s against
+// 21.7 s for geyser-lab.apps.ndexr.io, 2026-12-08).
 import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -26,7 +31,8 @@ const profile = mkdtempSync(join(tmpdir(), "look-profile-"))
 const port = 9400 + Math.floor(Math.random() * 2000)
 const chrome = spawn("chrome-headless-shell", [
   "--no-sandbox", "--disable-gpu", "--password-store=basic", "--use-mock-keychain",
-  `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--window-size=1280,900", "about:blank",
+  `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--window-size=1280,900",
+  ...(process.env.LOOK_RESOLVE ? [`--host-resolver-rules=${process.env.LOOK_RESOLVE}`] : []), "about:blank",
 ], { stdio: "ignore" })
 // Chrome writes into its profile until it has exited, so the profile is
 // removed after that, and a removal that still fails is ignored: on
@@ -94,6 +100,15 @@ const text = ((await send("Runtime.evaluate", { expression: "document.body ? doc
 const shot = await send("Page.captureScreenshot", { format: "png" })
 if (shot.data) mkdirSync(dirname(resolve(png)), { recursive: true }), writeFileSync(png, Buffer.from(shot.data, "base64"))
 
+// A page that sent the browser to another site (a sign-in) is not this
+// site's page: say so and exit 2, nothing looked at, rather than have a model
+// "fix" a login form.
+const at = (await send("Runtime.evaluate", { expression: "location.href", returnByValue: true })).result?.value ?? url
+if (new URL(at).host !== new URL(url).host) {
+  console.log(`look: ${url} sent the browser to ${at} (it needs a sign-in), so its page was not looked at`)
+  quit(2)
+  await new Promise(() => {})
+}
 const lines = text.split("\n").map((l) => l.trim()).filter(Boolean)
 const unique = [...new Set(errors)]
 console.log(`Page: ${url} (status ${status ?? "none"}, loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s)`)

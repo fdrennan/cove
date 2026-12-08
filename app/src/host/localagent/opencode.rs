@@ -120,18 +120,17 @@ fn script_with(bring: &str, t: &Turn) -> String {
     let look = t.look.map(|l| p(l)).unwrap_or_default();
     let on_path = t.look.and_then(|l| l.parent()).map(|b| format!("export PATH={}:\"$PATH\"; ", p(b))).unwrap_or_default();
     format!(
-        "{bring}{on_path}cd {dir} || exit 1; touch {stamp}; \
+        "{bring}{on_path}cd {dir} || exit 1; touch {stamp}; {check_fn} site; \
          opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
          sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); \
          note() {{ printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: %s\"}}}}\\n' \"$sid\" \"$1\" >> {stream}; }}; \
-         {check_fn} \
          ok=; n=0; while [ $rc -eq 0 ] && [ -n \"$sid\" ]; do why=; seen=; \
            if {doing} && {changed}; then check; c=$?; if [ $c -eq 0 ]; then ok=1; \
              if [ -n \"$seen\" ]; then why='opened the app and asked the model whether the page shows what was asked'; \
                say=$(printf 'Cove built the app and opened it in a browser. This is what the live page shows:\\n\\n%s\\n\\nOpen the screenshot with your read tool and look at it. Compare it with what I asked for:\\n\\n%s\\n\\nIf anything I asked for is missing or wrong on the page, fix it now, then look again with: %s\\n\\nIf it is all there, say so in one line and name what you saw.' \"$seen\" \"$(head -c 1200 {prompt})\" \"$again\"); fi; \
              elif [ $c -eq 1 ]; then ok=0; \
              why='the app failed its build or check after the changes, so Cove gave the model the error'; \
-             say=$(printf 'Cove built and checked the app after your changes, and it failed:\\n\\n%s\\n\\nFix this now with your tools. Then run .cove/build.sh yourself until it passes.%s' \"$fail\" \"${{again:+ Then restart the app and see the page with: $again}}\"); fi; fi; \
+             say=$(printf 'Cove built and checked the app after your changes, and it failed:\\n\\n%s\\n\\nFix this now with your tools. Then run .cove/build.sh yourself until it passes.%s' \"$fail\" \"${{again:+ Then see the page with: $again}}\"); fi; fi; \
            if [ -z \"$why\" ]; then \
              if {stalled}; then why='the model said what it would do next and stopped without doing it, so Cove asked it to carry on'; say={nudge}; \
              elif {handed}; then why='the model gave you commands to run instead of doing the work itself, so Cove asked it to do it'; say={hands}; fi; fi; \
@@ -200,25 +199,36 @@ fn changed_check(stamp: &str) -> String {
     )
 }
 
-/// A shell function `check`: build the project, and for an app on a port
-/// restart it, wait for its health URL and open its page with `look`. On
-/// failure `$fail` holds what to tell the model; on a pass `$seen` holds
-/// what the page shows. A project with no .cove/build.sh returns 2: nothing
-/// to check. `look` exits 2 where there is no browser, and is then skipped.
+/// Shell functions `site` and `check`. `site` reads .cove/app.env for where
+/// the app is seen: an app on a port at its loopback address, a Shiny module
+/// at https://<its folder's name>/ - served by the platform, which hot-reloads
+/// it, so there is nothing to restart - through this computer's nginx when
+/// that serves the name (LOOK_RESOLVE, exported so the model's own `look` uses
+/// it too). `check` builds the project, restarts an app on a port and waits
+/// for its health URL, and opens the page with `look`. On failure `$fail`
+/// holds what to tell the model; on a pass `$seen` holds what the page shows.
+/// A project with no .cove/build.sh returns 2: nothing to check. `look` exits
+/// 2 where there is no browser or the page needs a sign-in, and is skipped.
+/// app.env is read only when it exists: in sh (dash), `.` on a missing file
+/// ends the whole script, and `site` runs in every project, Plan included.
 fn check_fn(stamp: &str, look: &str) -> String {
     format!(
-        "check() {{ touch {stamp}; [ -x .cove/build.sh ] || return 2; \
-           APP_KIND=; APP_PORT=; APP_HEALTH=; again=; . ./.cove/app.env 2>/dev/null; \
-           [ -n \"{look}\" ] && [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && again=\"look http://127.0.0.1:$APP_PORT/\"; \
+        "site() {{ APP_KIND=; APP_PORT=; APP_HEALTH=; url=; again=; [ -f .cove/app.env ] && . ./.cove/app.env; \
+           if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ]; then url=\"http://127.0.0.1:$APP_PORT/\"; \
+           elif [ \"$APP_KIND\" = module ]; then h=$(basename \"$PWD\"); case \"$h\" in *.*) url=\"https://$h/\"; \
+             curl -sk -o /dev/null --max-time 5 --resolve \"$h:443:127.0.0.1\" \"$url\" && export LOOK_RESOLVE=\"MAP $h 127.0.0.1\";; esac; fi; \
+           [ -n \"{look}\" ] && [ -n \"$url\" ] && again=\"look $url\"; return 0; }}; \
+         check() {{ touch {stamp}; [ -x .cove/build.sh ] || return 2; site; \
            out=$(timeout 600 .cove/build.sh 2>&1) || {{ fail=$(printf '%s\\n' \"$out\" | tail -n 40); return 1; }}; \
            if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && [ -x .cove/up.sh ]; then \
              {{ [ -x .cove/down.sh ] && .cove/down.sh; .cove/up.sh; }} > /dev/null 2>&1 < /dev/null; i=0; \
              until curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:$APP_PORT${{APP_HEALTH:-/}}\"; do i=$((i+1)); \
                if [ $i -ge 60 ]; then fail=$(printf 'The app did not answer on port %s within 60 s of a restart. The end of .cove/run/app.log:\\n%s' \"$APP_PORT\" \"$(tail -n 30 .cove/run/app.log 2>/dev/null)\"); return 1; fi; sleep 1; done; \
-             if [ -n \"{look}\" ]; then page=$({look} \"http://127.0.0.1:$APP_PORT/\" 2>&1); r=$?; \
-               if [ $r -eq 1 ]; then fail=$(printf 'The app answers, but its page in a browser is broken:\\n%s' \"$page\"); return 1; fi; \
-               [ $r -eq 0 ] && seen=$page; fi; \
-           fi; touch {stamp}; return 0; }};"
+           fi; \
+           if [ -n \"{look}\" ] && [ -n \"$url\" ]; then page=$({look} \"$url\" 2>&1); r=$?; \
+             if [ $r -eq 1 ]; then fail=$(printf 'The app answers, but its page in a browser is broken:\\n%s' \"$page\"); return 1; fi; \
+             [ $r -eq 0 ] && seen=$page; fi; \
+           touch {stamp}; return 0; }};"
     )
 }
 
@@ -325,12 +335,21 @@ fn project_brief(dir: &Path, look: Option<&Path>) -> String {
     if dir.join(".cove/build.sh").is_file() {
         b.push_str("- Build it with `.cove/build.sh` (its output is kept in .cove/run/build.log). After your turn Cove builds it and checks the app, and gives you any error to fix.\n");
     }
-    if let (Some("port"), Some(port)) = (get("APP_KIND").as_deref(), get("APP_PORT")) {
-        let health = get("APP_HEALTH").unwrap_or_else(|| "/".into());
-        b.push_str(&format!("- It runs at http://127.0.0.1:{port} (health: {health}). Restart it with `.cove/down.sh && .cove/up.sh`; its log is .cove/run/app.log.\n"));
-        if look.is_some() {
-            b.push_str(&format!("- Check your work on the live page, never by assuming: build, restart, then run `look http://127.0.0.1:{port}/`. It opens the page in a browser and prints its text and any browser errors, and saves a screenshot: open the screenshot with your read tool and look at it. The job is done only when the page shows what was asked for.\n"));
+    let host = dir.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|h| h.contains('.'));
+    let seen_at = match (get("APP_KIND").as_deref(), get("APP_PORT"), host) {
+        (Some("port"), Some(port), _) => {
+            let health = get("APP_HEALTH").unwrap_or_else(|| "/".into());
+            b.push_str(&format!("- It runs at http://127.0.0.1:{port} (health: {health}). Restart it with `.cove/down.sh && .cove/up.sh`; its log is .cove/run/app.log.\n"));
+            Some((format!("http://127.0.0.1:{port}/"), "build, restart, then run"))
         }
+        (Some("module"), _, Some(host)) => {
+            b.push_str(&format!("- It is a Shiny module (module.r) the platform serves at https://{host}/ and reloads on every save: there is nothing to start or restart. The build loads it as the platform does and renders its page.\n"));
+            Some((format!("https://{host}/"), "save and build, then run"))
+        }
+        _ => None,
+    };
+    if let (Some((url, steps)), true) = (seen_at, look.is_some()) {
+        b.push_str(&format!("- Check your work on the live page, never by assuming: {steps} `look {url}`. It opens the page in a browser and prints its text and any browser errors, and saves a screenshot: open the screenshot with your read tool and look at it. The job is done only when the page shows what was asked for.\n"));
     }
     let mut docs: Vec<String> = std::fs::read_dir(dir.join("docs")).into_iter().flatten().flatten()
         .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".md")).collect();
@@ -670,6 +689,13 @@ mod tests {
         let i = instructions(Path::new("/r.md"), &dir);
         assert_eq!(i.len(), 2, "rules and CONTEXT.md, no AGENTS.md here: {i:?}");
         let _ = std::fs::remove_dir_all(&dir);
+        // A Shiny module is looked at where the platform serves it, by its folder's name.
+        let m = std::env::temp_dir().join(format!("opencode-brief-{}/geyser.apps.example.org", std::process::id()));
+        std::fs::create_dir_all(m.join(".cove")).unwrap();
+        std::fs::write(m.join(".cove/app.env"), "APP_LANGUAGE=r\nAPP_KIND=module\n").unwrap();
+        let r = rules(None, &m, Some(Path::new("/runs/1.bin/look")));
+        assert!(r.contains("`look https://geyser.apps.example.org/`") && r.contains("nothing to start or restart"), "{r}");
+        let _ = std::fs::remove_dir_all(m.parent().unwrap());
     }
 
     #[test]

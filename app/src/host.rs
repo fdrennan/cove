@@ -5782,6 +5782,13 @@ mod tests {
         let env = shiny.iter().find(|(p, _)| p == "app.env").unwrap().1.clone();
         assert!(env.contains("APP_KIND=module") && !env.contains("APP_PORT"), "{env}");
         assert!(shiny.iter().any(|(p, _)| p == "build.sh") && !shiny.iter().any(|(p, _)| p == "up.sh"));
+        // Its build loads the module as the router does, not only parses it:
+        // a module that fails to load keeps the live site on its last good
+        // copy at HTTP 200 (2026-12-08). Laid in .cove/r/, from the project root.
+        let laid = crate::project::dotcove::lay("trial.ndexr.io", shiny, &super::starter_files);
+        let build = laid.iter().find(|(p, _)| p == ".cove/r/build.sh").map(|(_, b)| b.clone()).expect("a module's .cove/r/build.sh");
+        assert!(build.contains("loads and its page renders") && build.contains("POSTGRES_PORT=1"), "{build}");
+        assert!(build.contains("cd \"$(dirname \"$0\")/../..\"") && !build.contains("/../../../.."), "{build}");
     }
 
     /// Without the platform every Shiny experiment is an app on its own port,
