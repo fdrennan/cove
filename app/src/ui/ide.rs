@@ -29,6 +29,7 @@ pub(crate) mod localstack;
 pub(crate) mod settings_tab;
 pub(crate) mod tabs;
 pub(crate) mod term;
+pub(crate) mod toolrun;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1803,6 +1804,8 @@ pub struct Ide {
     assist: Arc<Mutex<Option<Result<api::AssistReply, String>>>>,
     assisting: Option<(Lang, String)>,
     assist_note: Option<String>,
+    /// Format and Check: the stack's formatter and diagnose tool for the file.
+    tools: toolrun::ToolPane,
     /// An ask Agent mode could not send for want of an OpenAI key: shown
     /// over the input with the ways forward, since the note in the hint
     /// line is hidden by the ask put back in the input (operator,
@@ -2409,6 +2412,7 @@ impl Ide {
             assist: Default::default(),
             assisting: None,
             assist_note: None,
+            tools: Default::default(),
             assist_stuck: None,
             want_openai: false,
             console_mic: Default::default(),
@@ -4211,6 +4215,7 @@ impl Ide {
         let (mut run_line, mut run_all, mut save, mut run_chunks, mut render) = (false, false, false, false, false);
         let (mut help_key, mut def_key, mut outline_key, mut run_cell) = (false, false, false, false);
         let mut run_app = false;
+        let (mut format_key, mut check_key) = (false, false);
         let id = self.docs[self.cur].id;
         // Ctrl/Cmd+F: the find bar, with the selection in it.
         if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::F))) {
@@ -4253,6 +4258,10 @@ impl Ide {
             // F2 is RStudio's, F12 VS Code's and PyCharm's.
             def_key = take_key(ui, Key::F12, |m| m.is_none()) || take_key(ui, Key::F2, |m| m.is_none());
             outline_key = take_key(ui, Key::Period, |m| m.command && !m.shift);
+            // RStudio's Reformat is Ctrl+Shift+A; Check has no house key,
+            // so it takes the next letter free in the editor.
+            format_key = take_key(ui, Key::A, |m| m.command && m.shift);
+            check_key = take_key(ui, Key::E, |m| m.command && m.shift);
         }
 
         let lang = self.docs[self.cur].lang;
@@ -4275,6 +4284,12 @@ impl Ide {
             if theme::tool(ui, "in files", "find in every file of the domain · Ctrl+Shift+F").clicked() {
                 self.grep.open = true;
                 self.grep.focus = true;
+            }
+            if !self.docs[self.cur].untitled() && crate::api::code_language(&self.docs[self.cur].path) {
+                theme::tool_sep(ui);
+                let p = self.docs[self.cur].path.clone();
+                format_key |= theme::tool_if(ui, !self.tools.busy_formatting, "Format", "format it with the stack's formatter for this language (styler, Black, rustfmt ...) · Ctrl+Shift+A").clicked();
+                check_key |= theme::tool_if(ui, !self.tools.checking(&p), "Check", "save it and check it with the language's own tools (lintr, mypy, clippy, tsc ...) · Ctrl+Shift+E").clicked();
             }
             if renders {
                 theme::tool_sep(ui);
@@ -4353,6 +4368,13 @@ impl Ide {
                 ui.label(RichText::new(kind).size(11.5).color(theme::hush()));
             });
         });
+
+        // What Check found, under the bar; a row puts the cursor on its line.
+        let shown = self.docs[self.cur].path.clone();
+        if let Some(line) = self.tools.draw(ui, &shown) {
+            self.goto = Some((shown, line));
+            ctx.request_repaint();
+        }
 
         if let Some(path) = &mut self.save_as {
             let (mut go, mut cancel) = (false, false);
@@ -4620,6 +4642,31 @@ impl Ide {
         self.editor_intel(ctx, look, caret);
         if save {
             self.save(ctx);
+        }
+        if !self.docs[self.cur].untitled() && crate::api::code_language(&self.docs[self.cur].path) {
+            if format_key && !self.tools.busy_formatting {
+                let (p, t) = (self.docs[self.cur].path.clone(), self.docs[self.cur].text.clone());
+                self.tools.format(&self.backend, ctx, &p, &t);
+            }
+            if check_key {
+                // The tools read the file on disk: what is checked is what was saved.
+                if self.docs[self.cur].dirty() {
+                    self.save(ctx);
+                }
+                let p = self.docs[self.cur].path.clone();
+                self.tools.check(&self.backend, ctx, &p);
+            }
+        }
+        match self.tools.take_format() {
+            // Applied only to the text it was made from: an edit typed while
+            // the formatter ran is never overwritten.
+            Some(Ok((path, sent, new))) => {
+                if let Some(d) = self.docs.iter_mut().find(|d| d.path == path && d.text == sent) {
+                    d.text = new;
+                }
+            }
+            Some(Err(e)) => Ide::fail(&self.errors, e),
+            None => {}
         }
         if run_file_app {
             let path = self.docs[self.cur].path.clone();

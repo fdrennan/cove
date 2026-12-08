@@ -872,6 +872,18 @@ pub fn is_document(p: &str) -> bool {
     p.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "qmd" | "rmd"))
 }
 
+/// A file the toolchain registry (host/toolchain/registry.json) names a
+/// language for, by extension: the editor shows Format and Check on it. Read
+/// from the registry itself, which the web build has no host module to ask.
+pub fn code_language(p: &str) -> bool {
+    static EXTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let exts = EXTS.get_or_init(|| {
+        let v: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host/toolchain/registry.json"))).unwrap_or_default();
+        v["languages"].as_array().into_iter().flatten().flat_map(|l| l["extensions"].as_array().cloned().unwrap_or_default()).filter_map(|e| e.as_str().map(str::to_owned)).collect()
+    });
+    p.rsplit('/').next().unwrap_or(p).rsplit_once('.').is_some_and(|(_, e)| exts.iter().any(|x| x == e))
+}
+
 /// What Render (Ctrl+Shift+K) turns into a page for the Viewer: a Quarto or R
 /// Markdown document, a notebook, Markdown, a page already written, or the
 /// file that names a whole site - a Quarto project, a Jupyter Book, MkDocs.
