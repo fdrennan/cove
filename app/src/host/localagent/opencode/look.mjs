@@ -49,9 +49,9 @@ const quit = (code) => {
   setTimeout(done, 3000).unref()
 }
 setTimeout(() => {
-  console.log(`look: ${url} did not finish loading within 45 s`)
+  console.log(`look: ${url} did not finish loading within 90 s`)
   quit(1)
-}, 45000).unref()
+}, 90000).unref()
 
 let targets
 for (let i = 0; i < 75 && !targets; i++) {
@@ -79,6 +79,12 @@ sock.addEventListener("message", (e) => {
   }
   const p = m.params ?? {}
   if (m.method === "Page.loadEventFired") loaded()
+  // Sent to another site (a sign-in gate's 302): say so at once, not after
+  // loading that site too (exec.ndexr.io -> console.ndexr.io timed out at 45 s).
+  if (m.method === "Network.requestWillBeSent" && p.type === "Document" && p.redirectResponse && new URL(p.request.url).host !== new URL(url).host) {
+    console.log(`look: ${url} sent the browser to ${p.request.url} (it needs a sign-in), so its page was not looked at`)
+    quit(2)
+  }
   if (m.method === "Network.responseReceived" && p.type === "Document" && status === undefined) status = p.response.status
   if (m.method === "Network.responseReceived" && p.response.status >= 400) errors.push(`${p.response.status} for ${p.response.url}`)
   if (m.method === "Network.loadingFailed" && !p.canceled) errors.push(`could not load ${p.type ?? "a file"}: ${p.errorText}`)
@@ -94,6 +100,16 @@ for (const d of ["Page", "Runtime", "Network"]) await send(`${d}.enable`)
 const t0 = Date.now()
 send("Page.navigate", { url })
 await Promise.race([load, new Promise((r) => setTimeout(r, 20000))])
+// 503 is "not up yet": a cell that is starting answers with its own page and
+// that status (adam.ndexr.io, 2026-12-08). Load again for up to 40 s before
+// judging, as a person waits, so a cold start is not called broken.
+for (let i = 0; status === 503 && i < 8; i++) {
+  await new Promise((r) => setTimeout(r, 5000))
+  status = undefined
+  errors.length = 0
+  send("Page.navigate", { url })
+  await Promise.race([new Promise((ok) => (loaded = ok)), new Promise((r) => setTimeout(r, 20000))])
+}
 // An app that renders after load (Shiny, Effect UI, React) gets a moment.
 await new Promise((r) => setTimeout(r, 3000))
 const text = ((await send("Runtime.evaluate", { expression: "document.body ? document.body.innerText : ''", returnByValue: true })).result?.value ?? "").trim()

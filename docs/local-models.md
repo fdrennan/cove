@@ -75,7 +75,20 @@ The same task with qwen3.5-9b, on the same throwaway copy, three runs.
 - It cannot make a 9B model write Effect UI. On this framework qwen spends its passes guessing the API (imports, `Query.Tag` vs `Query.Service`) despite the doc.
 - For non-trivial Effect UI work, a stronger model (Claude, or a larger local one) is the answer. The check only makes the failure honest.
 
+## 2026-12-08: Shiny modules
+
+A module (`APP_KIND=module`) is served by the platform's console, which hot-reloads it and, when a reload fails, keeps the last good copy serving at HTTP 200. Only the owner sees the banner, so a page check alone passes a broken edit.
+
+- **The build loads the module** (`templates/starters/_r/build.sh`): `box::use` from `src/` as `app.r` does, then `ui_module()` rendered once, with Postgres pointed at a closed port so a build never touches the platform's data.
+  - All 15 module projects with that build layout pass it, in 3-6 s each.
+  - Planted errors each fail with their reason: a bad top-level import ("does not load (the live site keeps serving the last copy that did)"), a bad import inside `ui_module` ("loads, but its page fails to render: name "uiOutputt" not exported by "shiny""), and a missing export.
+  - Existing projects keep their own copy: none of the 203 `.cove/r/build.sh` files was byte-identical to the old template, so none was overwritten.
+- **`look` opens the module at `https://<folder name>/`** through this computer's nginx (`LOOK_RESOLVE`): nginx and its gate included, 4.0 s against 21.7 s through the tunnel.
+  - A site that redirects to a sign-in exits 2 at once ("not looked at"), never "broken".
+  - A 503 (a cell that is starting) is loaded again for up to 40 s before judging.
+  - Checked on r-module.apps.ndexr.io with Cove's own generated `site` and `check`.
+
 **Still open:**
 - **The other starters** don't yet surface startup errors in the browser the way the node Effect UI one does. `look` still catches a blank page there, but without the reason.
-- **Apps that are not on a port** (R Shiny modules on the platform) are built but not looked at.
+- ~~Apps that are not on a port are built but not looked at.~~ Done 2026-12-08, below.
 - **Not yet measured:** LFM2.5-24B-A2B; the other four tasks in the plan (add a field, fix a planted error, an icon with ndexr-media, a Plan-mode answer); an R Shiny starter.
