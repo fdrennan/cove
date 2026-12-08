@@ -410,11 +410,9 @@ pub struct AgentPane {
     /// Replies with a decision whose report has been unfolded.
     open_reports: HashSet<String>,
     input: String,
+    /// The model for the site shown: the one last picked on it (kept per
+    /// site in egui's persisted memory, exec_bar), else `default_model`.
     model: String,
-    /// The person picked this pane's model; until then it follows
-    /// `default_model`, which settles as the model server and the person's
-    /// Claude answer.
-    picked: bool,
     /// How the next turn may act (`MODES`).
     mode: &'static str,
     asked: f64,
@@ -643,7 +641,6 @@ impl Default for AgentPane {
             open_reports: HashSet::new(),
             input: String::new(),
             model: default_model(),
-            picked: false,
             mode: default_mode(),
             asked: f64::NEG_INFINITY,
             sent: 0,
@@ -1992,9 +1989,13 @@ impl AgentPane {
     /// message, so they sit apart from what is typed, and the top strip gives
     /// their room to the thread. It folds to one line on a phone.
     fn exec_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
-        if !self.picked {
-            self.model = default_model();
-        }
+        // Each site keeps the model last picked on it; the default is only
+        // where a site starts (operator, 2026-12-08: "site selections need to
+        // remain with whatever was used last for that site").
+        let site = self.st.lock().unwrap().loaded_for.clone();
+        let kept_id = egui::Id::new(("agent-model-for", site));
+        let kept: Option<String> = ui.ctx().data_mut(|d| d.get_persisted(kept_id));
+        self.model = kept.filter(|m| known(m)).unwrap_or_else(default_model);
         let local = local_label(&self.model);
         let model = MODELS.iter().find(|(m, _)| *m == self.model).map_or(local.as_deref().unwrap_or(self.model.as_str()), |(_, l)| l);
         let model = if narrow { model.split(" · ").next().unwrap_or(model) } else { model }.to_owned();
@@ -2081,7 +2082,8 @@ impl AgentPane {
                     let was = self.model.clone();
                     model_menu(ui, &mut self.model);
                     if self.model != was {
-                        self.picked = true;
+                        let m = self.model.clone();
+                        ui.ctx().data_mut(|d| d.insert_persisted(kept_id, m));
                     }
                 })
                 .response;
