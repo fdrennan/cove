@@ -23,6 +23,9 @@ src/
                    pkgflow boxes recap brief messages lsp boxcomplete zippack
                    vitals localagent account shares update git secrets messenger
                    slurm (a project's jobs on the machine's Slurm cluster)
+                   toolchain (registry.json: each language's format, diagnose,
+                   language server, test, build, debug and REPL from the stack;
+                   `cove tools`; docs/toolchains.md)
   server.rs      `cove serve`: the UI and /api over HTTP (Unix)
   server/          what builds on it: multiuser (a serve per person), localserve,
                    mcp (Cove as a remote MCP server for Claude, docs/mcp.md),

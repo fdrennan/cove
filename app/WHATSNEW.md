@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-08T19:30Z · Format and Check in the editor. Format (Ctrl+Shift+A) runs the stack's formatter for the file: styler for R, Black for Python, rustfmt, clang-format, and VS Code's for HTML, CSS and JSON. Check (Ctrl+Shift+E) runs the language's own checker (lintr, mypy, clippy, tsc, Julia's parser and more) and lists the problems under the bar; click one to go to its line. Local models use the same tools, and Cove hands them any errors in the files they changed. `cove tools matrix` shows what works for each language.
 - 2026-12-08T18:12:46Z · New starter: plain HTML, CSS and JavaScript, with no framework and nothing to compile. Find it under Blank and Website in New project
 - 2026-12-08T17:46:58Z · Each site keeps the agent model you last picked on it. Your default model applies only the first time you open a site's agent
 - 2026-12-08T15:10Z · Shiny modules are checked too. Their build now loads the module the way the platform does and renders its page, so an edit that would leave the live site on its old copy fails the build with the reason. Local models then look at the module's own address. New projects get their build, up and down scripts again, and the VS Code starter its files: a renaming of the starter folders this morning had left them out.
