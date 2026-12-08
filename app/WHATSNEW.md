@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-08T18:12:46Z · New starter: plain HTML, CSS and JavaScript, with no framework and nothing to compile. Find it under Blank and Website in New project
 - 2026-12-08T17:46:58Z · Each site keeps the agent model you last picked on it. Your default model applies only the first time you open a site's agent
 - 2026-12-08T15:10Z · Shiny modules are checked too. Their build now loads the module the way the platform does and renders its page, so an edit that would leave the live site on its old copy fails the build with the reason. Local models then look at the module's own address. New projects get their build, up and down scripts again, and the VS Code starter its files: a renaming of the starter folders this morning had left them out.
 - 2026-12-08T07:30Z · Local models look at the live page. After a turn that changed an app, Cove opens its page in a browser and shows the model the screenshot, the text and any browser errors beside what you asked for, so it fixes what is missing instead of calling the job done. The model can run `look` itself while it works. New Effect UI projects show a startup error on the page instead of going blank.

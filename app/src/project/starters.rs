@@ -151,6 +151,7 @@ pub const FOLDER_STARTERS: &[&str] = &[
     "ide-vscode",
     "r-inlet-source",
     "node-effect-ui",
+    "html-blank",
 ];
 
 pub const CATEGORIES: &[Category] = &[
@@ -287,6 +288,7 @@ pub const CATEGORIES: &[Category] = &[
         what: "A site of your own, live from the first second: say what it should be and watch it change.",
         ways: &[
             ready("React", "React and Node", "Your site: a React page with moving dunes, nothing to compile, every save on screen at once", NODE_SITE),
+            ready("HTML", "HTML, CSS and JavaScript", "Your site in plain HTML, CSS and JavaScript: no framework, the files run as written", "html-blank"),
         ],
     },
     // Every framework Cove marks, from nothing (operator, 2026-10-30: "a blank slate
@@ -299,6 +301,7 @@ pub const CATEGORIES: &[Category] = &[
         ways: &[
             ready("React", "React and Node", "A React page, nothing to compile", "node-blank-react"),
             ready("Node", "Node.js", "A page and a table of routes, no npm", "node-blank"),
+            ready("HTML", "HTML, CSS and JavaScript", "Vanilla: a page, a stylesheet and a script, no framework and nothing to compile", "html-blank"),
             // Effect UI (operator, 2026-11-27, IMG_8989): Effect and the Elm
             // Architecture. Its preview is not on npm, so a pinned snapshot is
             // vendored and the page's import map resolves the package names.

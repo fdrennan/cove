@@ -3065,8 +3065,15 @@ fn app_contract_on(laid: &mut Vec<(String, String)>, language: &str, kind: &str,
     if standalone {
         shared.insert(0, "_module".to_owned());
     }
+    // The shared browser libraries (_node's React and htm) go only where the
+    // page loads them: a vanilla HTML, CSS and JavaScript project carried
+    // 140 KB of React it never used (operator, 2026-12-08).
+    let vendored = laid.iter().any(|(_, b)| b.contains("static/vendor/"));
     for id in &shared {
         for (name, body) in starter_files(id) {
+            if name.starts_with("static/vendor/") && !vendored {
+                continue;
+            }
             if !laid.iter().any(|(n, _)| n == name) {
                 laid.push((name.to_owned(), body.to_owned()));
             }
@@ -5873,6 +5880,13 @@ mod tests {
     }
 
     #[test]
+    fn vendored_libraries_only_where_the_page_loads_them() {
+        let vendor = |id: &str| super::starter_layout("x.ndexr.io", id).unwrap().iter().any(|(p, _)| p.starts_with("static/vendor/"));
+        assert!(!vendor("html-blank") && !vendor("node-blank"));
+        assert!(vendor("node-blank-react") && vendor("node-site"));
+    }
+
+    #[test]
     fn a_new_project_is_laid_out_with_cove() {
         for id in ["python-ml", "shiny-trial", "node-site", crate::project::starters::RUST_APP] {
             let laid = super::starter_layout("x.ndexr.io", id).unwrap();
@@ -5944,7 +5958,7 @@ mod tests {
                 "r" => has("run.sh") && has("env.sh") && ["app.R", "plumber.R", "model.R", "report.Rmd", "index.Rmd", "index.qmd", "recipe.sh"].iter().any(|f| has(f)),
                 "ide" => has("run.sh") && has("env.sh"),
                 "rust" => has("Cargo.toml") && has("src/main.rs"),
-                "node" => has("server.js") && has("static/index.html"),
+                "node" | "html" => has("server.js") && has("static/index.html"),
                 "unreal" => has("CoveGame.uproject") && has("Source/CoveGame/CoveGameMode.cpp") && has("Source/CoveGame/CoveGame.Build.cs"),
                 _ => has("module.r"),
             };

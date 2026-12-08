@@ -22,6 +22,7 @@ to its project.
 | julia.png | Julia | devicon v2.16.0 `icons/julia/julia-original.svg` | MIT (devicon) |
 | cplusplus.png | C++ | devicon v2.16.0 `icons/cplusplus/cplusplus-original.svg` | MIT (devicon) |
 | typescript.png | TypeScript | devicon v2.16.0 `icons/typescript/typescript-original.svg` | MIT (devicon) |
+| html5.png | HTML, CSS and JavaScript | devicon v2.16.0 `icons/html5/html5-original.svg` (the W3C HTML5 logo, CC BY 3.0) | MIT (devicon) |
 | code.png | An IDE (the VS Code starter) | drawn for Cove with ImageMagick: a rounded frame and `</>` in DejaVu Sans Mono Bold - no product's mark | Cove's own |
 
 flask.png, rust.png and code.png are one-colour marks drawn white; Cove tints them with

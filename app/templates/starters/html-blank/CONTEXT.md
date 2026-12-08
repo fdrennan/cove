@@ -1,33 +1,34 @@
-# __HOST__: A blank HTML/CSS/JavaScript app
+# Blank · __HOST__
+A blank HTML, CSS and JavaScript site started in Cove: no framework, no npm,
+nothing to compile. The browser runs the files as they are written.
+Whatever this project is told to become replaces it. Once it has a purpose,
+change this file's first line from "Blank" to its name and rewrite this paragraph.
 
-A minimal web app using only standard HTML, CSS, and JavaScript. No build tools, no dependencies.
+## Files
+- static/index.html - the page
+- static/style.css - its styles
+- static/app.js - its script (plain JavaScript, no modules to bundle)
+- static/live.js - reloads the page when a file changes; keep it
+- server.js - serves static/ with Node's standard library; the ROUTES table is
+  where an API goes if the page ever needs one
+- app.env, build.sh, up.sh, down.sh, run.sh, env.sh - how the app is checked,
+  started and stopped
 
-## What it is
+Keep it vanilla: no frameworks or build tools unless the person asks for them.
+More pages are more .html files in static/, linked as /static/<name>.html.
 
-- Plain HTML/CSS/JavaScript served by Node.js's built-in http module
-- No npm dependencies - runs anywhere Node.js is available
-- Static file serving with basic MIME types and caching
+## Seeing a change
+Saves in static/ show within a second. server.js restarts itself when saved.
 
-## How to use
+## Paths nginx keeps for itself
+A request to /vendor/, /images/, /css/, /javascript/, /shared/, /sites/,
+/uploads/, /videos/ or /domains/ never reaches this app on the web, though it works
+on 127.0.0.1. Serve assets under /static/.
 
-1. Edit `static/index.html` to change the page content
-2. Save the file - the app reloads automatically
-3. Open the app in your browser at `http://127.0.0.1:PORT`
+## Logging
+log.js (`const log = require('./log')`) in server.js, one format across languages;
+LOG_LEVEL=DEBUG for more.
 
-## How it works
-
-- **run.sh**: Starts a simple HTTP server on `127.0.0.1:PORT`
-- **log.js**: Logs requests and errors to `.cove/run/app.log`
-- **static/**: Contains static files (HTML, CSS, JS, images)
-
-## Adding files
-
-Add new files to `static/`:
-- `.html` files are served as pages
-- `.css` files are served with `text/css`
-- `.js` files are served with `text/javascript`
-- Images and other assets work too
-
-## Building
-
-No build step needed - just save files and they're served immediately.
+## Auth
+Set under Project > Access in Cove. The server listens on 127.0.0.1 only; nginx in
+front decides who reaches it.

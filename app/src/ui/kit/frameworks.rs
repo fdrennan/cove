@@ -39,6 +39,7 @@ pub const MARKS: &[Mark] = &[
     mark!("julia", "Julia", false),
     mark!("cplusplus", "C++", false),
     mark!("typescript", "TypeScript", false),
+    mark!("html5", "HTML, CSS and JavaScript", false),
     mark!("code", "An IDE", true),
 ];
 
@@ -69,6 +70,7 @@ pub fn of_way(lang: &str, framework: &str) -> &'static str {
         "Julia" => "julia",
         "C++" => "cplusplus",
         "TypeScript" => "typescript",
+        "HTML" => "html5",
         "VS Code" => "code",
         _ => "",
     }
