@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-08T01:45Z · Local models do the work on Auto. They write files and run commands themselves, and no longer hand you `cat > file` blocks or commands to paste. If one does, Cove says so in the thread and asks it to do the work itself. In Plan and Ask they describe the changes instead. They can also read images you attach.
 - 2026-12-08T00:40Z · Local models (OpenCode) now have the same permissions as Claude in each mode. They search the web, open web pages and read anything Plan allows, without a prompt that could not be answered: before this, every web search was cancelled with "Cancelled a request for input this run cannot answer".
 - 2026-12-07T23:55Z · A local model that says what it will do next and then stops ("I am running this search now.") is asked to carry on, up to twice, and the thread shows a note when that happens. Before, the turn ended there as if it were the answer.
 - 2026-12-07T22:05Z · Credentials and connections opens in front of the App pane's site, including while it loads. It keeps a fixed height instead of shrinking to its spinner, and any dialog, menu or dropdown over the site now hides the site. Toasts and the launch note still leave it showing.
