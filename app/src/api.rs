@@ -60,6 +60,19 @@ pub enum Query {
     /// function `text` defines - where it is defined, its signature, its
     /// roxygen title and @params. Answers `Option<Intel>`.
     RIntel { path: String, text: String, word: String },
+    /// The toolchain a file is in (host/toolchain.rs): its language, the
+    /// project folder, the modules its tools load from, and each role -
+    /// format, diagnose, language server, test, build, debug, repl - as the
+    /// tool that fills it or why none does. Answers `Toolchain`.
+    Toolchain { path: String },
+    /// `text` (the editor's unsaved buffer) formatted by the file's formatter.
+    /// Answers `ToolRun` with `text` set; the buffer is never written here.
+    FormatCode { path: String, text: String },
+    /// The file on disk checked by its language's diagnose tool. Answers
+    /// `ToolRun` with `diagnostics`, each a line, column and message.
+    Diagnose { path: String },
+    /// The project's tests, by its language's runner. Answers `ToolRun`.
+    RunTests { path: String },
     /// An ask in the R, Python or shell input - Agent ticked, or spoken (operator, 2026-10-18):
     /// code in `lang` for what was asked, written with the console's recent
     /// lines and environment as `context`. The language model is OpenAI's, not
@@ -1342,6 +1355,64 @@ pub struct Modules {
     pub other: Vec<String>,
     /// The use.sh they were listed through, or why there is none.
     pub source: String,
+}
+
+/// One problem a tool found: 1-based line and column, as the tool said it.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub line: u32,
+    pub column: u32,
+    /// error, warning, info or style.
+    pub severity: String,
+    pub message: String,
+    /// The tool's own code for it (E0425, TS2322, object_name_linter), or "".
+    #[serde(default)]
+    pub code: String,
+    /// The tool that said it.
+    #[serde(default)]
+    pub source: String,
+    /// The file it is in, relative to the project, when the tool checked more than one.
+    #[serde(default)]
+    pub file: String,
+}
+
+/// What one tool did (host/toolchain.rs): `ok` is the tool's own verdict
+/// (exit status, or no error-level diagnostic), `missing` says why there is
+/// no tool for the role at all.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolRun {
+    pub ok: bool,
+    pub tool: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
+    /// The end of what it printed, for a failure the parser could not read.
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub missing: Option<String>,
+    #[serde(default)]
+    pub seconds: f32,
+}
+
+/// One role in a language's toolchain: the tool, or why there is none.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolRole {
+    pub role: String,
+    pub tool: String,
+    #[serde(default)]
+    pub missing: Option<String>,
+}
+
+/// A file's toolchain, as Query::Toolchain answers it.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Toolchain {
+    pub language: String,
+    pub name: String,
+    pub project: String,
+    pub modules: String,
+    pub roles: Vec<ToolRole>,
 }
 
 /// Completions for a word: where it starts in the line (characters) and

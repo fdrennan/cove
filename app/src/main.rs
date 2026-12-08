@@ -126,6 +126,7 @@ fn main() -> eframe::Result<()> {
         // Compiled starters, built once for everyone (host.rs seeds).
         #[cfg(unix)]
         Some("seed") => std::process::exit(host::seed_cli(&args[2..])),
+        Some("tools") => std::process::exit(host::toolchain::cli::cli(&args[2..])),
         // Move projects made before .cove/ into it (dotcove.rs adopt):
         // `cove dotcove <project folder>...`, run once over every project.
         #[cfg(not(target_arch = "wasm32"))]

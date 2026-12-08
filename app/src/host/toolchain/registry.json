@@ -1,0 +1,574 @@
+{
+  "about": "Cove's toolchain registry: per language, which tool fills each role, from which stack module, run how, and what its output is. A role with `missing` is not available, and says why - it is never faked. Read by host/toolchain.rs for the editor and by `cove tools` for agents: one registry, one runner. Every `run` was executed on this stack before it was written here (2026-12-08); `cove tools matrix` runs them again. `{env}` is the project's pinned modules, else the Settings default (envs::pinned). `{file}` is the file's path, `{dir}` the project folder.",
+  "languages": [
+    {
+      "id": "rust",
+      "name": "Rust",
+      "extensions": [
+        "rs"
+      ],
+      "project_files": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "rustfmt.toml"
+      ],
+      "modules": "Rust",
+      "caches": {
+        "CARGO_HOME": "cargo"
+      },
+      "roles": {
+        "format": {
+          "tool": "rustfmt",
+          "run": "rustfmt --emit stdout --edition 2021",
+          "input": "stdin",
+          "output": "text"
+        },
+        "diagnose": {
+          "tool": "cargo clippy",
+          "run": "cargo clippy --quiet --message-format json --all-targets",
+          "input": "project",
+          "output": "cargo-json",
+          "needs": "Cargo.toml"
+        },
+        "language_server": {
+          "tool": "rust-analyzer",
+          "run": "rust-analyzer"
+        },
+        "test": {
+          "tool": "cargo test",
+          "run": "cargo test",
+          "input": "project",
+          "needs": "Cargo.toml"
+        },
+        "build": {
+          "tool": "cargo build",
+          "run": "cargo build",
+          "input": "project",
+          "needs": "Cargo.toml"
+        },
+        "debug": {
+          "tool": "lldb-dap",
+          "modules": "LLVM",
+          "run": "lldb-dap",
+          "adapter": "lldb-dap"
+        },
+        "repl": {
+          "missing": "Rust has no REPL; a crate is built and run"
+        }
+      },
+      "check": "rustc --version && rustfmt --version && cargo clippy --version && rust-analyzer --version"
+    },
+    {
+      "id": "r",
+      "name": "R",
+      "extensions": [
+        "r",
+        "R"
+      ],
+      "project_files": [
+        "DESCRIPTION",
+        "NAMESPACE",
+        ".lintr",
+        "renv.lock",
+        ".Rprofile"
+      ],
+      "modules": "{env}",
+      "env": {
+        "serves": [
+          "env/R/",
+          "env/r"
+        ],
+        "default": "env/R"
+      },
+      "caches": {},
+      "roles": {
+        "format": {
+          "tool": "styler",
+          "run": "Rscript --vanilla -e 'cat(styler::style_text(readLines(file(\"stdin\"), warn = FALSE)), sep = \"\\n\")'",
+          "input": "stdin",
+          "output": "text"
+        },
+        "diagnose": {
+          "tool": "lintr",
+          "run": "Rscript --vanilla -e 'l <- lintr::lint(commandArgs(TRUE)[1]); cat(jsonlite::toJSON(as.data.frame(l)))' {file}",
+          "input": "file",
+          "output": "lintr-json"
+        },
+        "language_server": {
+          "tool": "languageserver",
+          "run": "R --slave --no-save --no-restore -e 'languageserver::run()'"
+        },
+        "test": {
+          "tool": "testthat",
+          "run": "Rscript --vanilla -e 'if (file.exists(\"DESCRIPTION\")) devtools::test() else testthat::test_dir(if (dir.exists(\"tests/testthat\")) \"tests/testthat\" else \"tests\")'",
+          "input": "project",
+          "needs_any": [
+            "tests",
+            "DESCRIPTION"
+          ]
+        },
+        "debug": {
+          "missing": "no R debug adapter in the stack: vscDebugger and Ark are not built yet"
+        },
+        "repl": {
+          "tool": "Cove's R session (kernel.rs)",
+          "run": "radian"
+        }
+      },
+      "check": "Rscript --vanilla -e 'for (p in c(\"styler\", \"lintr\", \"languageserver\", \"testthat\", \"jsonlite\")) stopifnot(requireNamespace(p, quietly = TRUE))'"
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "extensions": [
+        "py",
+        "pyi"
+      ],
+      "project_files": [
+        "pyproject.toml",
+        "uv.lock",
+        "requirements.txt",
+        "setup.cfg"
+      ],
+      "modules": "{env}",
+      "env": {
+        "serves": [
+          "env/Python/",
+          "env/r"
+        ],
+        "default": "env/Python"
+      },
+      "caches": {
+        "PYTHONPYCACHEPREFIX": "pycache",
+        "MYPY_CACHE_DIR": "mypy",
+        "UV_CACHE_DIR": "uv"
+      },
+      "roles": {
+        "format": {
+          "tool": "black",
+          "run": "python3 -m black -q -",
+          "input": "stdin",
+          "output": "text",
+          "default_when_fixed": "ruff",
+          "note": "Ruff is the default formatter once the stack's ruff wheel carries its binary; until then Black, which the brief keeps available"
+        },
+        "diagnose": {
+          "tool": "python compile + mypy",
+          "run": "python3 -c 'import ast, json, sys; p = sys.argv[1]\ntry:\n    ast.parse(open(p).read(), p)\nexcept SyntaxError as e:\n    print(json.dumps([{\"line\": e.lineno or 1, \"column\": e.offset or 1, \"severity\": \"error\", \"message\": e.msg, \"code\": \"syntax\"}])); sys.exit(0)\nprint(\"[]\")' {file} && python3 -m mypy --no-error-summary --show-column-numbers --no-color-output --follow-imports=silent --ignore-missing-imports {file}",
+          "input": "file",
+          "output": "python-mixed"
+        },
+        "language_server": {
+          "missing": "no Python language server in the stack: Pyright is not built (needs a Node package bundle), pylsp and jedi-language-server are not installed"
+        },
+        "test": {
+          "tool": "pytest",
+          "run": "python3 -m pytest -q",
+          "input": "project",
+          "needs_any": [
+            "tests",
+            "pyproject.toml"
+          ]
+        },
+        "debug": {
+          "tool": "debugpy",
+          "run": "python3 -m debugpy --listen 127.0.0.1:0 --wait-for-client",
+          "adapter": "python3 -m debugpy.adapter"
+        },
+        "repl": {
+          "tool": "Cove's Python session (kernel.rs)",
+          "run": "python3 -m IPython"
+        }
+      },
+      "broken": [
+        {
+          "tool": "ruff",
+          "why": "the env set's ruff 0.15.20 wheel was installed without its executable (no bin/ruff; RECORD lists only the Python shim), so `python3 -m ruff` fails with FileNotFoundError"
+        }
+      ],
+      "check": "python3 -m black --version && python3 -m mypy --version && python3 -m pytest --version && python3 -c 'import debugpy'"
+    },
+    {
+      "id": "julia",
+      "name": "Julia",
+      "extensions": [
+        "jl"
+      ],
+      "project_files": [
+        "Project.toml",
+        "Manifest.toml",
+        ".JuliaFormatter.toml"
+      ],
+      "modules": "Julia",
+      "caches": {},
+      "roles": {
+        "format": {
+          "missing": "JuliaFormatter.jl is not in the stack's Julia depot"
+        },
+        "diagnose": {
+          "tool": "Julia's parser",
+          "run": "julia --startup-file=no -e 'ex = Meta.parseall(read(ARGS[1], String); filename = ARGS[1]); for a in ex.args; if a isa Expr && a.head in (:error, :incomplete); println(a.args[1] isa String ? a.args[1] : sprint(showerror, a.args[1])); end; end' {file}",
+          "input": "file",
+          "output": "julia-parse",
+          "note": "syntax only: JET.jl, for types and undefined names, is not in the depot"
+        },
+        "language_server": {
+          "missing": "LanguageServer.jl is not in the stack's Julia depot"
+        },
+        "test": {
+          "tool": "Pkg.test",
+          "run": "julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'",
+          "input": "project",
+          "needs": "Project.toml"
+        },
+        "debug": {
+          "missing": "DebugAdapter.jl is not in the depot; Debugger.jl is, as a REPL debugger only"
+        },
+        "repl": {
+          "tool": "Cove's Julia session (kernel.rs)",
+          "run": "julia"
+        }
+      },
+      "check": "julia --startup-file=no --version"
+    },
+    {
+      "id": "typescript",
+      "name": "TypeScript",
+      "extensions": [
+        "ts",
+        "tsx",
+        "mts",
+        "cts"
+      ],
+      "project_files": [
+        "tsconfig.json",
+        "package.json"
+      ],
+      "modules": "code-server nodejs",
+      "caches": {
+        "npm_config_cache": "npm"
+      },
+      "roles": {
+        "format": {
+          "missing": "Prettier is not in the stack"
+        },
+        "diagnose": {
+          "tool": "tsc (TypeScript 5.8, from code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/node_modules/typescript/bin/tsc\" --noEmit --pretty false --strict --skipLibCheck --target es2022 --module nodenext {file}",
+          "input": "file",
+          "output": "tsc",
+          "project_run": "node \"$EBROOTCODEMINSERVER/node_modules/typescript/bin/tsc\" --noEmit --pretty false -p .",
+          "needs_for_project": "tsconfig.json"
+        },
+        "language_server": {
+          "missing": "typescript-language-server is not in the stack (tsserver is, but speaks its own protocol, not LSP)"
+        },
+        "test": {
+          "tool": "node --test",
+          "run": "node --test",
+          "input": "project",
+          "needs": "package.json"
+        },
+        "debug": {
+          "missing": "js-debug ships only as a VS Code extension in code-server; the standalone js-debug DAP server is not in the stack"
+        },
+        "repl": {
+          "tool": "node",
+          "run": "node"
+        }
+      },
+      "check": "node --version && node \"$EBROOTCODEMINSERVER/node_modules/typescript/bin/tsc\" --version"
+    },
+    {
+      "id": "javascript",
+      "name": "JavaScript",
+      "extensions": [
+        "js",
+        "mjs",
+        "cjs",
+        "jsx"
+      ],
+      "project_files": [
+        "package.json",
+        "jsconfig.json"
+      ],
+      "modules": "code-server nodejs",
+      "caches": {
+        "npm_config_cache": "npm"
+      },
+      "roles": {
+        "format": {
+          "missing": "Prettier is not in the stack"
+        },
+        "diagnose": {
+          "tool": "tsc --checkJs (TypeScript 5.8, from code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/node_modules/typescript/bin/tsc\" --noEmit --pretty false --allowJs --checkJs --skipLibCheck --target es2022 --module nodenext {file}",
+          "input": "file",
+          "output": "tsc"
+        },
+        "language_server": {
+          "missing": "typescript-language-server is not in the stack"
+        },
+        "test": {
+          "tool": "node --test",
+          "run": "node --test",
+          "input": "project",
+          "needs": "package.json"
+        },
+        "debug": {
+          "missing": "the standalone js-debug DAP server is not in the stack"
+        },
+        "repl": {
+          "tool": "node",
+          "run": "node"
+        }
+      },
+      "check": "node --version"
+    },
+    {
+      "id": "html",
+      "name": "HTML",
+      "extensions": [
+        "html",
+        "htm"
+      ],
+      "project_files": [
+        "index.html"
+      ],
+      "modules": "code-server nodejs",
+      "caches": {},
+      "roles": {
+        "format": {
+          "tool": "VS Code HTML language service (LSP formatting)",
+          "via": "language_server"
+        },
+        "diagnose": {
+          "missing": "HTMLHint and html-validate are not in the stack; the HTML language service reports no diagnostics"
+        },
+        "language_server": {
+          "tool": "VS Code HTML language server (code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/lib/vscode/extensions/html-language-features/server/dist/node/htmlServerMain.js\" --stdio"
+        },
+        "test": {
+          "tool": "look (headless Chrome)",
+          "note": "a page is checked by opening it: localagent/opencode/look.mjs"
+        },
+        "debug": {
+          "tool": "Chrome DevTools Protocol",
+          "modules": "chrome-headless-shell nodejs",
+          "note": "look.mjs drives it; no DAP"
+        },
+        "repl": {
+          "missing": "not applicable"
+        }
+      },
+      "check": "test -f \"$EBROOTCODEMINSERVER/lib/vscode/extensions/html-language-features/server/dist/node/htmlServerMain.js\" && node --version"
+    },
+    {
+      "id": "css",
+      "name": "CSS",
+      "extensions": [
+        "css",
+        "scss",
+        "less"
+      ],
+      "project_files": [],
+      "modules": "code-server nodejs",
+      "caches": {},
+      "roles": {
+        "format": {
+          "tool": "VS Code CSS language service (LSP formatting)",
+          "via": "language_server"
+        },
+        "diagnose": {
+          "tool": "VS Code CSS language service (LSP diagnostics)",
+          "via": "language_server"
+        },
+        "language_server": {
+          "tool": "VS Code CSS language server (code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/lib/vscode/extensions/css-language-features/server/dist/node/cssServerMain.js\" --stdio"
+        },
+        "test": {
+          "missing": "not applicable"
+        },
+        "debug": {
+          "tool": "Chrome DevTools Protocol",
+          "modules": "chrome-headless-shell nodejs",
+          "note": "look.mjs drives it; no DAP"
+        },
+        "repl": {
+          "missing": "not applicable"
+        }
+      },
+      "check": "test -f \"$EBROOTCODEMINSERVER/lib/vscode/extensions/css-language-features/server/dist/node/cssServerMain.js\" && node --version"
+    },
+    {
+      "id": "json",
+      "name": "JSON",
+      "extensions": [
+        "json",
+        "jsonc"
+      ],
+      "project_files": [],
+      "modules": "code-server nodejs",
+      "caches": {},
+      "roles": {
+        "format": {
+          "tool": "VS Code JSON language service (LSP formatting)",
+          "via": "language_server"
+        },
+        "diagnose": {
+          "tool": "VS Code JSON language service (LSP diagnostics)",
+          "via": "language_server"
+        },
+        "language_server": {
+          "tool": "VS Code JSON language server (code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/lib/vscode/extensions/json-language-features/server/dist/node/jsonServerMain.js\" --stdio"
+        },
+        "test": {
+          "missing": "not applicable"
+        },
+        "debug": {
+          "missing": "not applicable"
+        },
+        "repl": {
+          "missing": "not applicable"
+        }
+      },
+      "check": "test -f \"$EBROOTCODEMINSERVER/lib/vscode/extensions/json-language-features/server/dist/node/jsonServerMain.js\""
+    },
+    {
+      "id": "quarto",
+      "name": "Quarto",
+      "extensions": [
+        "qmd"
+      ],
+      "project_files": [
+        "_quarto.yml",
+        "_metadata.yml"
+      ],
+      "modules": "{env}",
+      "env": {
+        "serves": [
+          "env/"
+        ],
+        "default": "env/R"
+      },
+      "caches": {},
+      "roles": {
+        "format": {
+          "missing": "no Quarto formatter; code cells are formatted by their language's formatter (not yet routed)"
+        },
+        "diagnose": {
+          "missing": "no YAML language server in the stack for front matter; embedded cells not yet mapped"
+        },
+        "language_server": {
+          "missing": "the Quarto extension's language server is in the stack only as a VS Code extension (code-server-extensions)"
+        },
+        "test": {
+          "missing": "not applicable"
+        },
+        "build": {
+          "tool": "quarto render",
+          "run": "quarto render",
+          "input": "project"
+        },
+        "debug": {
+          "missing": "not applicable"
+        },
+        "repl": {
+          "missing": "cells run in their language's Cove session"
+        }
+      },
+      "check": "quarto --version && pandoc --version | head -n 1"
+    },
+    {
+      "id": "shell",
+      "name": "Shell",
+      "extensions": [
+        "sh",
+        "bash"
+      ],
+      "project_files": [],
+      "modules": "",
+      "caches": {},
+      "roles": {
+        "format": {
+          "missing": "shfmt is not in the stack"
+        },
+        "diagnose": {
+          "tool": "bash -n",
+          "run": "bash -n {file}",
+          "input": "file",
+          "output": "bash-n",
+          "note": "syntax only: ShellCheck is not in the stack"
+        },
+        "language_server": {
+          "missing": "bash-language-server is not in the stack"
+        },
+        "test": {
+          "missing": "not applicable"
+        },
+        "debug": {
+          "missing": "not in the stack"
+        },
+        "repl": {
+          "tool": "Cove's shell session (kernel.rs)",
+          "run": "bash"
+        }
+      },
+      "check": "bash --version | head -n 1"
+    },
+    {
+      "id": "c",
+      "name": "C and C++",
+      "extensions": [
+        "c",
+        "h",
+        "cc",
+        "cpp",
+        "hpp",
+        "cxx"
+      ],
+      "project_files": [
+        "CMakeLists.txt",
+        "compile_commands.json",
+        "meson.build",
+        "Makefile"
+      ],
+      "modules": "LLVM",
+      "caches": {},
+      "roles": {
+        "format": {
+          "tool": "clang-format",
+          "run": "clang-format --assume-filename={file}",
+          "input": "stdin",
+          "output": "text"
+        },
+        "diagnose": {
+          "tool": "clang -fsyntax-only",
+          "run": "clang -fsyntax-only -fno-color-diagnostics -fno-caret-diagnostics {file}",
+          "input": "file",
+          "output": "gcc"
+        },
+        "language_server": {
+          "tool": "clangd",
+          "run": "clangd"
+        },
+        "test": {
+          "missing": "no project test convention; ctest when CMake is used"
+        },
+        "debug": {
+          "tool": "lldb-dap",
+          "run": "lldb-dap",
+          "adapter": "lldb-dap"
+        },
+        "repl": {
+          "missing": "not applicable"
+        }
+      },
+      "check": "clang --version | head -n 1 && clang-format --version && clangd --version | head -n 1"
+    }
+  ]
+}

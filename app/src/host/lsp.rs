@@ -65,7 +65,7 @@ fn crate_root(file: &Path) -> Option<PathBuf> {
 }
 
 /// A file:// URI, its path percent-encoded where it must be.
-fn uri(p: &Path) -> String {
+pub(crate) fn uri(p: &Path) -> String {
     let s = p.display().to_string();
     let enc: String = s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     format!("file://{enc}")

@@ -15,6 +15,7 @@ pub(crate) mod kernel;
 pub(crate) mod limits;
 pub(crate) mod localagent;
 pub(crate) mod lsp;
+pub mod toolchain;
 pub(crate) mod messages;
 pub(crate) mod messenger;
 pub(crate) mod patches;
@@ -78,6 +79,10 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Complete { lang, line, cursor } => serde_json::to_value(kernel::complete(*lang, line, *cursor)?),
         Query::CodeComplete { path, lang, line, col, text, row } => serde_json::to_value(code_complete(path, lang, line, *col, text, *row)?),
         Query::RIntel { path, text, word } => serde_json::to_value(crate::host::boxcomplete::resolve(path, text, word)),
+        Query::Toolchain { path } => serde_json::to_value(toolchain::toolchain(&resolve(path)?)?),
+        Query::FormatCode { path, text } => serde_json::to_value(toolchain::format(&resolve(path)?, text)?),
+        Query::Diagnose { path } => serde_json::to_value(toolchain::diagnose(&resolve(path)?)?),
+        Query::RunTests { path } => serde_json::to_value(toolchain::test(&resolve(path)?, "test")?),
         Query::Assist { lang, ask, context } => serde_json::to_value(assist(*lang, ask, context)?),
         Query::Interrupt { lang } => serde_json::to_value(kernel::interrupt(*lang)?),
         Query::Restart { lang } => {
