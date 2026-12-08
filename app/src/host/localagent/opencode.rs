@@ -100,15 +100,31 @@ fn script_with(bring: &str, t: &Turn) -> String {
     } else {
         "Do not give me commands or code to paste. Run them and make the edits yourself now with your shell, write and edit tools, then tell me what you changed. If you have already done it, say so in one line."
     };
+    // ...AND SAYS "DONE" OVER A BROKEN APP (2026-12-08). gemma-4-e4b deleted
+    // src/Meter.ts and src/Log.ts, rewrote src/App.ts, never built, and called
+    // the conversion complete over a blank page. On Auto and Supervised, a
+    // turn that changed files is built (.cove/build.sh) and, for an app on a
+    // port, restarted and asked for its health URL; a failure goes back to the
+    // model with the error, in the same session, under the same limit of two.
+    let stamp = p(&t.done.with_extension("stamp"));
     format!(
-        "{bring}cd {dir} || exit 1; opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
-         n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ]; do \
-           if {stalled}; then why='said what it would do next and stopped without doing it, so Cove asked it to carry on'; say={nudge}; \
-           elif {handed}; then why='gave you commands to run instead of doing the work itself, so Cove asked it to do it'; say={hands}; \
-           else break; fi; n=$((n+1)); \
-           sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); [ -n \"$sid\" ] || break; \
-           printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model %s (%s of 2).\"}}}}\\n' \"$sid\" \"$why\" \"$n\" >> {stream}; \
+        "{bring}cd {dir} || exit 1; touch {stamp}; \
+         opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
+         sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); \
+         note() {{ printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: %s\"}}}}\\n' \"$sid\" \"$1\" >> {stream}; }}; \
+         {check_fn} \
+         ok=; n=0; while [ $rc -eq 0 ] && [ -n \"$sid\" ]; do why=; \
+           if {doing} && {changed}; then check; c=$?; if [ $c -eq 0 ]; then ok=1; elif [ $c -eq 1 ]; then ok=0; \
+             why='the app failed its build or check after the changes, so Cove gave the model the error'; \
+             say=$(printf 'Cove built and checked the app after your changes, and it failed:\\n\\n%s\\n\\nFix this now with your tools. Then run .cove/build.sh yourself until it passes.' \"$fail\"); fi; fi; \
+           if [ -z \"$why\" ]; then \
+             if {stalled}; then why='the model said what it would do next and stopped without doing it, so Cove asked it to carry on'; say={nudge}; \
+             elif {handed}; then why='the model gave you commands to run instead of doing the work itself, so Cove asked it to do it'; say={hands}; fi; fi; \
+           [ -n \"$why\" ] || break; \
+           if [ $n -ge 2 ]; then [ \"$ok\" = 0 ] && note 'the app still fails its build or check after two tries: the error is in .cove/run/build.log or .cove/run/app.log.'; break; fi; \
+           n=$((n+1)); note \"$why ($n of 2).\"; \
            opencode run --standalone --auto --format json --model {model}{agent} --session \"$sid\" \"$say\" < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
+         [ \"$ok\" = 1 ] && note 'built the app after the changes, and it passed its check.'; \
          echo $rc > {done}",
         dir = q(t.dir),
         model = q(&format!("{PROVIDER}/{}", t.model)),
@@ -116,9 +132,38 @@ fn script_with(bring: &str, t: &Turn) -> String {
         stream = p(t.stream),
         err = p(t.err),
         done = p(t.done),
+        stamp = stamp,
+        check_fn = check_fn(&stamp),
+        changed = changed_check(&stamp),
+        doing = doing,
         stalled = stalled_check(&p(t.stream)),
         nudge = q("Carry on: do what you just said you would, now, with your tools. If you need something from me first, ask me in one question."),
         hands = q(hands),
+    )
+}
+
+/// Shell test, true when a file the person would call theirs changed since
+/// `stamp` (what builds write, the app's logs and git are left out).
+fn changed_check(stamp: &str) -> String {
+    format!(
+        "[ -n \"$(find . -newer {stamp} -type f -not -path './.git/*' -not -path './.cove/run/*' -not -path '*/node_modules/*' \
+         -not -path './static/js/*' -not -path './target/*' -not -path './supporting_docs/*' 2>/dev/null | head -n 1)\" ]"
+    )
+}
+
+/// A shell function `check`: build the project, and for an app on a port
+/// restart it and wait for its health URL. On failure `$fail` holds what to
+/// tell the model. A project with no .cove/build.sh returns 2: nothing to check.
+fn check_fn(stamp: &str) -> String {
+    format!(
+        "check() {{ touch {stamp}; [ -x .cove/build.sh ] || return 2; \
+           out=$(timeout 600 .cove/build.sh 2>&1) || {{ fail=$(printf '%s\\n' \"$out\" | tail -n 40); return 1; }}; \
+           APP_KIND=; APP_PORT=; APP_HEALTH=; . ./.cove/app.env 2>/dev/null; \
+           if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && [ -x .cove/up.sh ]; then \
+             {{ [ -x .cove/down.sh ] && .cove/down.sh; .cove/up.sh; }} > /dev/null 2>&1 < /dev/null; i=0; \
+             until curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:$APP_PORT${{APP_HEALTH:-/}}\"; do i=$((i+1)); \
+               if [ $i -ge 60 ]; then fail=$(printf 'The app did not answer on port %s within 60 s of a restart. The end of .cove/run/app.log:\\n%s' \"$APP_PORT\" \"$(tail -n 30 .cove/run/app.log 2>/dev/null)\"); return 1; fi; sleep 1; done; \
+           fi; touch {stamp}; return 0; }};"
     )
 }
 
@@ -156,10 +201,10 @@ const INTENT: &str = "(I will|I.ll|I am going to|I am now|I.m now|let me|next,? 
 /// (no model catalogue, no update), so it works on an airgapped server too.
 /// `rules` is the turn's copy of `rules(mode)`, which OpenCode reads as
 /// instructions beside the project's own AGENTS.md.
-pub fn env(model: &str, mode: Option<&str>, rules: &Path) -> Result<Vec<(String, String)>, String> {
+pub fn env(model: &str, mode: Option<&str>, rules: &Path, dir: &Path) -> Result<Vec<(String, String)>, String> {
     let url = super::models::url().ok_or_else(why_not)?;
     let mut config = config(&url, super::models::key().as_deref(), model, mode);
-    config["instructions"] = serde_json::json!([rules.display().to_string()]);
+    config["instructions"] = serde_json::json!(instructions(rules, dir));
     Ok(vec![
         ("OPENCODE_CONFIG_CONTENT".into(), config.to_string()),
         ("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into()),
@@ -176,7 +221,7 @@ pub fn env(model: &str, mode: Option<&str>, rules: &Path) -> Result<Vec<(String,
 /// followed it on Auto by printing `cat > src/App.ts << 'EOF'` instead of
 /// writing the file (2026-12-08). These are the same promises the modes make
 /// for Claude, said to the model.
-pub fn rules(mode: Option<&str>) -> String {
+pub fn rules(mode: Option<&str>, dir: &Path) -> String {
     let doing = match mode {
         Some("plan" | "ask") => "\
 - This turn is read-only: you can read files, search the code, search the web and open web pages, and you cannot change files or run commands.
@@ -197,8 +242,59 @@ pub fn rules(mode: Option<&str>) -> String {
          - Call your tools directly (read, write, edit, glob, grep, websearch, webfetch, and the shell where allowed). Do not wrap them in the `execute` code tool.\n\
          - Finish the task in this turn. Never end on what you will do next: do it.\n\
          - When you are done, say in a few lines what you changed and how you checked it.\n\
-         - Ask only when you cannot go on without an answer, as one short question at the end of your reply.\n"
+         - Ask only when you cannot go on without an answer, as one short question at the end of your reply.\n\n\
+         {project}\n\
+         ## Tools on this computer\n\n\
+         - Programs come from the software stack: load and use one in the same shell command (`ml R && Rscript x.R`). \"command not found\" means not loaded.\n\
+         - Icons and pictures, saved with where they came from: `ndexr-media icon \"<what>\"` (SVG icons from open sets), `ndexr-media generate \"<prompt>\" --name <file>`, `ndexr-media fetch <url> --licence \"<licence>\"`. Files go to images/. The site's own icon: `ndexr-media --dir .cove/site icon \"<subject>\"`, then set \"icon\" in .cove/site/site.json to the file it wrote.\n",
+        project = project_brief(dir),
     )
+}
+
+/// The project, as the model needs it before it starts: what it is, how it
+/// builds and runs, and which docs to read. Read from .cove/app.env and the
+/// folder, so it is true of this project; OpenCode reads no CLAUDE.md, and
+/// a local model that was told none of this wrote Effect UI from memory
+/// (2026-12-08).
+fn project_brief(dir: &Path) -> String {
+    let env = std::fs::read_to_string(dir.join(".cove/app.env")).unwrap_or_default();
+    let get = |k: &str| env.lines().find_map(|l| l.trim().strip_prefix(&format!("{k}=")).map(|v| v.trim_matches('"').to_owned())).filter(|v| !v.is_empty());
+    let mut b = format!("## This project\n\n- Folder: {}.", dir.display());
+    if let Some(lang) = get("APP_LANGUAGE") {
+        b.push_str(&format!(" A {lang} app."));
+    }
+    b.push('\n');
+    if dir.join("CONTEXT.md").is_file() {
+        b.push_str("- CONTEXT.md says what it is for: read it first.\n");
+    }
+    if dir.join(".cove/build.sh").is_file() {
+        b.push_str("- Build it with `.cove/build.sh` (its output is kept in .cove/run/build.log). After your turn Cove builds it and checks the app, and gives you any error to fix.\n");
+    }
+    if let (Some("port"), Some(port)) = (get("APP_KIND").as_deref(), get("APP_PORT")) {
+        let health = get("APP_HEALTH").unwrap_or_else(|| "/".into());
+        b.push_str(&format!("- It runs at http://127.0.0.1:{port} (health: {health}). Restart it with `.cove/down.sh && .cove/up.sh`; its log is .cove/run/app.log.\n"));
+    }
+    let mut docs: Vec<String> = std::fs::read_dir(dir.join("docs")).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".md")).collect();
+    docs.sort();
+    if !docs.is_empty() {
+        b.push_str(&format!("- Its docs: {}. Before you write code with a framework, read its doc here and use only the calls it shows; never write a framework's API from memory.\n", docs.iter().map(|d| format!("docs/{d}")).collect::<Vec<_>>().join(", ")));
+    }
+    b
+}
+
+/// What OpenCode reads as instructions: Cove's rules, then the project's own
+/// AGENTS.md and CONTEXT.md. A CONTEXT.md past 24 KB stays a file to read:
+/// a 9B model's context is 64k tokens and OpenCode's prompt is 13-20k.
+fn instructions(rules: &Path, dir: &Path) -> Vec<String> {
+    let mut v = vec![rules.display().to_string()];
+    for name in ["AGENTS.md", "CONTEXT.md"] {
+        let f = dir.join(name);
+        if std::fs::metadata(&f).is_ok_and(|m| m.is_file() && m.len() <= 24 * 1024) {
+            v.push(f.display().to_string());
+        }
+    }
+    v
 }
 
 fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serde_json::Value {
@@ -309,13 +405,14 @@ mod tests {
 
     #[test]
     fn auto_does_the_work_and_plan_never_hands_over_commands() {
-        let auto = rules(None);
+        let none = Path::new("/nonexistent");
+        let auto = rules(None, none);
         assert!(auto.contains("Make every change yourself") && auto.contains("shell tool"), "{auto}");
-        assert!(rules(Some("supervised")).contains("cannot run commands"));
-        let plan = rules(Some("plan"));
+        assert!(rules(Some("supervised"), none).contains("cannot run commands"));
+        let plan = rules(Some("plan"), none);
         assert!(plan.contains("read-only") && plan.contains("Never as shell commands"), "{plan}");
         for m in [None, Some("supervised"), Some("plan")] {
-            assert!(rules(m).contains("Never end on what you will do next"));
+            assert!(rules(m, none).contains("Never end on what you will do next"));
         }
     }
 
@@ -404,6 +501,66 @@ mod tests {
         let s = std::fs::read_to_string(&st).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         s
+    }
+
+    #[test]
+    fn a_turn_that_breaks_the_build_gets_the_error_and_fixes_it() {
+        let dir = std::env::temp_dir().join(format!("opencode-check-{}", std::process::id()));
+        let (bin, proj) = (dir.join("bin"), dir.join("proj"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(proj.join(".cove")).unwrap();
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        // The build fails until the model has fixed it.
+        std::fs::write(proj.join(".cove/build.sh"), "#!/bin/sh\n[ -f src/fixed ] || { echo 'load-check: static/js/App.js: boom'; exit 1; }\necho 'load-check: 4 modules load'\n").unwrap();
+        std::fs::write(proj.join(".cove/app.env"), "APP_LANGUAGE=node\nAPP_KIND=module\n").unwrap();
+        // A stand-in opencode: the first run edits App.ts and says done; the
+        // resumed run, given the error, fixes it.
+        std::fs::write(bin.join("opencode"), "#!/bin/sh\ncase \"$*\" in *--session*) echo \"$*\" > \"$OC_ARGS\"; touch src/fixed; t='Fixed.';; *) echo x > src/App.ts; t='Done.';; esac\n\
+            printf '{\"type\":\"text\",\"sessionID\":\"ses_9\",\"part\":{\"type\":\"text\",\"text\":\"%s\"}}\\n{\"type\":\"step_finish\",\"sessionID\":\"ses_9\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\\n' \"$t\"\n").unwrap();
+        for f in [bin.join("opencode"), proj.join(".cove/build.sh")] {
+            std::process::Command::new("chmod").args(["+x", &f.display().to_string()]).status().unwrap();
+        }
+        let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
+        std::fs::write(&pr, "make it a map").unwrap();
+        let d = proj.display().to_string();
+        let t = Turn { dir: &d, model: "m", mode: None, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        assert!(std::process::Command::new("sh").args(["-c", &script_with("", &t)])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_ARGS", dir.join("args")).status().unwrap().success());
+        let s = std::fs::read_to_string(&st).unwrap();
+        assert!(s.contains("Cove: the app failed its build or check after the changes"), "{s}");
+        assert!(s.contains("Fixed."), "{s}");
+        assert!(s.contains("Cove: built the app after the changes, and it passed its check."), "{s}");
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("load-check: static/js/App.js: boom"), "the model is given the error: {args}");
+        assert!(s.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "{s}");
+        // Plan changes nothing, so it is never built.
+        let _ = std::fs::remove_file(proj.join("src/fixed"));
+        let t = Turn { mode: Some("plan"), ..t };
+        std::process::Command::new("sh").args(["-c", &script_with("", &t)])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_ARGS", dir.join("args")).status().unwrap();
+        assert!(!std::fs::read_to_string(&st).unwrap().contains("Cove: "), "plan is not built");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_brief_says_how_this_project_builds_runs_and_where_its_docs_are() {
+        let dir = std::env::temp_dir().join(format!("opencode-brief-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".cove")).unwrap();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join(".cove/app.env"), "APP_LANGUAGE=node\nAPP_KIND=port\nAPP_PORT=11034\nAPP_HEALTH=/health\n").unwrap();
+        std::fs::write(dir.join(".cove/build.sh"), "").unwrap();
+        std::fs::write(dir.join("docs/effect-ui.md"), "# x").unwrap();
+        std::fs::write(dir.join("CONTEXT.md"), "# ctx").unwrap();
+        let r = rules(None, &dir);
+        assert!(r.contains("A node app."), "{r}");
+        assert!(r.contains("`.cove/build.sh`") && r.contains("http://127.0.0.1:11034 (health: /health)"), "{r}");
+        assert!(r.contains("docs/effect-ui.md") && r.contains("never write a framework's API from memory"), "{r}");
+        assert!(r.contains("ndexr-media --dir .cove/site icon"), "{r}");
+        let i = instructions(Path::new("/r.md"), &dir);
+        assert_eq!(i.len(), 2, "rules and CONTEXT.md, no AGENTS.md here: {i:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -749,7 +749,7 @@ fn port_free(p: u16) -> bool {
 
 /// The outbound proxy settings a session inherits from the server.
 /// The model server every session's agent may use (localagent/models.rs).
-pub const MODEL_VARS: [&str; 2] = ["COVE_MODELS_URL", "COVE_MODELS_KEY"];
+pub const MODEL_VARS: [&str; 3] = ["COVE_MODELS_URL", "COVE_MODELS_KEY", "COVE_MODELS_DEFAULT"];
 
 pub const PROXY_VARS: [&str; 6] = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"];
 

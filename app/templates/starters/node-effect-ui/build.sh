@@ -16,5 +16,8 @@ while IFS= read -r f; do
   node --check "$f"
   n=$((n + 1))
 done < <(find server.js scripts static/js -name '*.js' -o -name '*.mjs')
+# Every page module loads through the page's import map, as in the browser:
+# a blank page fails here, with the module and the error, not in a browser.
+node --no-warnings scripts/load-check.mjs static/index.html static/js
 (cd static/vendor/effect && sed -n '/^```$/,/^```$/p' README.md | grep -E '^[0-9a-f]{64} ' | sha256sum -c --quiet -)
 echo "build: $n scripts checked, Effect UI verified in $((SECONDS - start)) s ($(node --version))"

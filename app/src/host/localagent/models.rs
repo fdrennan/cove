@@ -16,6 +16,8 @@
 //!      desktop app's environment
 //! Given as a base URL (`http://127.0.0.1:8090`); a trailing `/v1` is allowed.
 //! COVE_MODELS_KEY, if set, goes with every request as the bearer key.
+//! COVE_MODELS_DEFAULT, if set, names the model listed first, which a new
+//! thread with no model chosen starts on.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -86,15 +88,36 @@ fn list(url: &str) -> Result<Vec<String>, String> {
     }
     let body = resp.body_mut().with_config().limit(4 << 20).read_to_string().map_err(|e| format!("the model server at {url} sent no model list: {e}"))?;
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("the model server at {url} sent no model list: {e}"))?;
-    let mut ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect();
+    let ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect();
+    Ok(ordered(ids, std::env::var("COVE_MODELS_DEFAULT").ok().as_deref()))
+}
+
+/// The server's models, the deployment's best first. A new thread with no
+/// model chosen starts on the first (ui/agent.rs default_model), and in
+/// alphabetical order that was gemma-4-e4b, a 4B model, ahead of
+/// qwen3.5-9b (2026-12-08). COVE_MODELS_DEFAULT names the one to lead,
+/// set beside COVE_MODELS_URL; the rest stay in name order.
+fn ordered(mut ids: Vec<String>, lead: Option<&str>) -> Vec<String> {
     ids.sort();
     ids.dedup();
-    Ok(ids)
+    if let Some(i) = lead.map(str::trim).and_then(|l| ids.iter().position(|id| id == l)) {
+        let first = ids.remove(i);
+        ids.insert(0, first);
+    }
+    ids
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deployment_names_the_model_that_leads() {
+        let ids = || vec!["qwen3.5-9b".to_owned(), "gemma-4-e4b".to_owned(), "qwen3.5-9b".to_owned()];
+        assert_eq!(ordered(ids(), None), ["gemma-4-e4b", "qwen3.5-9b"]);
+        assert_eq!(ordered(ids(), Some("qwen3.5-9b")), ["qwen3.5-9b", "gemma-4-e4b"]);
+        assert_eq!(ordered(ids(), Some("not-here")), ["gemma-4-e4b", "qwen3.5-9b"], "a name the server lacks changes nothing");
+    }
 
     #[test]
     fn base_takes_either_form() {
