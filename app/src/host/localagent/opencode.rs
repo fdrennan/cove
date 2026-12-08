@@ -30,6 +30,10 @@ pub struct Turn<'a> {
     pub stream: &'a Path,
     pub err: &'a Path,
     pub done: &'a Path,
+    /// The turn's `look` command (write_look), when this computer has a
+    /// headless browser: Cove opens the app with it after the changes, and
+    /// the model may too.
+    pub look: Option<&'a Path>,
 }
 
 /// The stack module OpenCode comes from where it is not on PATH.
@@ -106,23 +110,34 @@ fn script_with(bring: &str, t: &Turn) -> String {
     // turn that changed files is built (.cove/build.sh) and, for an app on a
     // port, restarted and asked for its health URL; a failure goes back to the
     // model with the error, in the same session, under the same limit of two.
+    // ...OR OVER A PAGE THAT DOES NOT SHOW WHAT WAS ASKED (2026-12-08). qwen's
+    // "Himalaya map" built, answered, showed its title and had no browser
+    // error - and no map. A machine cannot tell that; the model can, from the
+    // screenshot (models read images since the same day). So when the check
+    // passes, Cove opens the page (`look`) and gives the model what it shows
+    // beside the request, to fix what is missing or say what it saw.
     let stamp = p(&t.done.with_extension("stamp"));
+    let look = t.look.map(|l| p(l)).unwrap_or_default();
+    let on_path = t.look.and_then(|l| l.parent()).map(|b| format!("export PATH={}:\"$PATH\"; ", p(b))).unwrap_or_default();
     format!(
-        "{bring}cd {dir} || exit 1; touch {stamp}; \
+        "{bring}{on_path}cd {dir} || exit 1; touch {stamp}; \
          opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
          sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); \
          note() {{ printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: %s\"}}}}\\n' \"$sid\" \"$1\" >> {stream}; }}; \
          {check_fn} \
-         ok=; n=0; while [ $rc -eq 0 ] && [ -n \"$sid\" ]; do why=; \
-           if {doing} && {changed}; then check; c=$?; if [ $c -eq 0 ]; then ok=1; elif [ $c -eq 1 ]; then ok=0; \
+         ok=; n=0; while [ $rc -eq 0 ] && [ -n \"$sid\" ]; do why=; seen=; \
+           if {doing} && {changed}; then check; c=$?; if [ $c -eq 0 ]; then ok=1; \
+             if [ -n \"$seen\" ]; then why='opened the app and asked the model whether the page shows what was asked'; \
+               say=$(printf 'Cove built the app and opened it in a browser. This is what the live page shows:\\n\\n%s\\n\\nOpen the screenshot with your read tool and look at it. Compare it with what I asked for:\\n\\n%s\\n\\nIf anything I asked for is missing or wrong on the page, fix it now, then look again with: %s\\n\\nIf it is all there, say so in one line and name what you saw.' \"$seen\" \"$(head -c 1200 {prompt})\" \"$again\"); fi; \
+             elif [ $c -eq 1 ]; then ok=0; \
              why='the app failed its build or check after the changes, so Cove gave the model the error'; \
-             say=$(printf 'Cove built and checked the app after your changes, and it failed:\\n\\n%s\\n\\nFix this now with your tools. Then run .cove/build.sh yourself until it passes.' \"$fail\"); fi; fi; \
+             say=$(printf 'Cove built and checked the app after your changes, and it failed:\\n\\n%s\\n\\nFix this now with your tools. Then run .cove/build.sh yourself until it passes.%s' \"$fail\" \"${{again:+ Then restart the app and see the page with: $again}}\"); fi; fi; \
            if [ -z \"$why\" ]; then \
              if {stalled}; then why='the model said what it would do next and stopped without doing it, so Cove asked it to carry on'; say={nudge}; \
              elif {handed}; then why='the model gave you commands to run instead of doing the work itself, so Cove asked it to do it'; say={hands}; fi; fi; \
            [ -n \"$why\" ] || break; \
-           if [ $n -ge 2 ]; then [ \"$ok\" = 0 ] && note 'the app still fails its build or check after two tries: the error is in .cove/run/build.log or .cove/run/app.log.'; break; fi; \
-           n=$((n+1)); note \"$why ($n of 2).\"; \
+           if [ $n -ge 3 ]; then [ \"$ok\" = 0 ] && note 'the app still fails its build or check after three tries: the error is in .cove/run/build.log or .cove/run/app.log.'; break; fi; \
+           n=$((n+1)); note \"$why ($n of 3).\"; \
            opencode run --standalone --auto --format json --model {model}{agent} --session \"$sid\" \"$say\" < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
          [ \"$ok\" = 1 ] && note 'built the app after the changes, and it passed its check.'; \
          echo $rc > {done}",
@@ -133,13 +148,47 @@ fn script_with(bring: &str, t: &Turn) -> String {
         err = p(t.err),
         done = p(t.done),
         stamp = stamp,
-        check_fn = check_fn(&stamp),
+        check_fn = check_fn(&stamp, &look),
         changed = changed_check(&stamp),
         doing = doing,
         stalled = stalled_check(&p(t.stream)),
         nudge = q("Carry on: do what you just said you would, now, with your tools. If you need something from me first, ask me in one question."),
         hands = q(hands),
     )
+}
+
+/// The browser `look` runs on: the stack's headless Chrome and node.
+const LOOK_MODULES: &str = "chrome-headless-shell nodejs";
+
+/// Writes the turn's `look` command as `<at>.bin/look` (its script and
+/// screenshot beside `at`): a page opened in a headless browser, its text,
+/// browser errors and a screenshot (opencode/look.mjs). Exits 2 where this
+/// computer has no such browser. None when the stack cannot even be asked.
+/// The turn puts `<at>.bin` on PATH, so the model types `look URL`: given the
+/// full path, qwen3.5-9b ran it from the project folder instead (2026-12-08).
+pub fn write_look(at: &Path) -> Option<std::path::PathBuf> {
+    let bring = crate::host::envs::prefix(LOOK_MODULES).ok()?;
+    let mjs = at.with_extension("mjs");
+    std::fs::write(&mjs, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host/localagent/opencode/look.mjs"))).ok()?;
+    let q = |p: &Path| crate::api::shell_quote(&p.display().to_string());
+    let script = format!(
+        "#!/usr/bin/env bash\n\
+         # look URL [SCREENSHOT.png]: open a page in a headless browser and say what it shows.\n\
+         if ! ( {bring}command -v chrome-headless-shell && command -v node ) > /dev/null 2>&1; then echo 'look: no headless browser on this computer'; exit 2; fi\n\
+         {bring}exec node {mjs} \"$1\" \"${{2:-{png}}}\"\n",
+        mjs = q(&mjs),
+        png = at.with_extension("png").display(),
+    );
+    let bin = at.with_extension("bin");
+    std::fs::create_dir_all(&bin).ok()?;
+    let cmd = bin.join("look");
+    std::fs::write(&cmd, script).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o755)).ok()?;
+    }
+    Some(cmd)
 }
 
 /// Shell test, true when a file the person would call theirs changed since
@@ -152,17 +201,23 @@ fn changed_check(stamp: &str) -> String {
 }
 
 /// A shell function `check`: build the project, and for an app on a port
-/// restart it and wait for its health URL. On failure `$fail` holds what to
-/// tell the model. A project with no .cove/build.sh returns 2: nothing to check.
-fn check_fn(stamp: &str) -> String {
+/// restart it, wait for its health URL and open its page with `look`. On
+/// failure `$fail` holds what to tell the model; on a pass `$seen` holds
+/// what the page shows. A project with no .cove/build.sh returns 2: nothing
+/// to check. `look` exits 2 where there is no browser, and is then skipped.
+fn check_fn(stamp: &str, look: &str) -> String {
     format!(
         "check() {{ touch {stamp}; [ -x .cove/build.sh ] || return 2; \
+           APP_KIND=; APP_PORT=; APP_HEALTH=; again=; . ./.cove/app.env 2>/dev/null; \
+           [ -n \"{look}\" ] && [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && again=\"look http://127.0.0.1:$APP_PORT/\"; \
            out=$(timeout 600 .cove/build.sh 2>&1) || {{ fail=$(printf '%s\\n' \"$out\" | tail -n 40); return 1; }}; \
-           APP_KIND=; APP_PORT=; APP_HEALTH=; . ./.cove/app.env 2>/dev/null; \
            if [ \"$APP_KIND\" = port ] && [ -n \"$APP_PORT\" ] && [ -x .cove/up.sh ]; then \
              {{ [ -x .cove/down.sh ] && .cove/down.sh; .cove/up.sh; }} > /dev/null 2>&1 < /dev/null; i=0; \
              until curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:$APP_PORT${{APP_HEALTH:-/}}\"; do i=$((i+1)); \
                if [ $i -ge 60 ]; then fail=$(printf 'The app did not answer on port %s within 60 s of a restart. The end of .cove/run/app.log:\\n%s' \"$APP_PORT\" \"$(tail -n 30 .cove/run/app.log 2>/dev/null)\"); return 1; fi; sleep 1; done; \
+             if [ -n \"{look}\" ]; then page=$({look} \"http://127.0.0.1:$APP_PORT/\" 2>&1); r=$?; \
+               if [ $r -eq 1 ]; then fail=$(printf 'The app answers, but its page in a browser is broken:\\n%s' \"$page\"); return 1; fi; \
+               [ $r -eq 0 ] && seen=$page; fi; \
            fi; touch {stamp}; return 0; }};"
     )
 }
@@ -221,7 +276,7 @@ pub fn env(model: &str, mode: Option<&str>, rules: &Path, dir: &Path) -> Result<
 /// followed it on Auto by printing `cat > src/App.ts << 'EOF'` instead of
 /// writing the file (2026-12-08). These are the same promises the modes make
 /// for Claude, said to the model.
-pub fn rules(mode: Option<&str>, dir: &Path) -> String {
+pub fn rules(mode: Option<&str>, dir: &Path, look: Option<&Path>) -> String {
     let doing = match mode {
         Some("plan" | "ask") => "\
 - This turn is read-only: you can read files, search the code, search the web and open web pages, and you cannot change files or run commands.
@@ -247,7 +302,7 @@ pub fn rules(mode: Option<&str>, dir: &Path) -> String {
          ## Tools on this computer\n\n\
          - Programs come from the software stack: load and use one in the same shell command (`ml R && Rscript x.R`). \"command not found\" means not loaded.\n\
          - Icons and pictures, saved with where they came from: `ndexr-media icon \"<what>\"` (SVG icons from open sets), `ndexr-media generate \"<prompt>\" --name <file>`, `ndexr-media fetch <url> --licence \"<licence>\"`. Files go to images/. The site's own icon: `ndexr-media --dir .cove/site icon \"<subject>\"`, then set \"icon\" in .cove/site/site.json to the file it wrote.\n",
-        project = project_brief(dir),
+        project = project_brief(dir, look),
     )
 }
 
@@ -256,7 +311,7 @@ pub fn rules(mode: Option<&str>, dir: &Path) -> String {
 /// folder, so it is true of this project; OpenCode reads no CLAUDE.md, and
 /// a local model that was told none of this wrote Effect UI from memory
 /// (2026-12-08).
-fn project_brief(dir: &Path) -> String {
+fn project_brief(dir: &Path, look: Option<&Path>) -> String {
     let env = std::fs::read_to_string(dir.join(".cove/app.env")).unwrap_or_default();
     let get = |k: &str| env.lines().find_map(|l| l.trim().strip_prefix(&format!("{k}=")).map(|v| v.trim_matches('"').to_owned())).filter(|v| !v.is_empty());
     let mut b = format!("## This project\n\n- Folder: {}.", dir.display());
@@ -273,6 +328,9 @@ fn project_brief(dir: &Path) -> String {
     if let (Some("port"), Some(port)) = (get("APP_KIND").as_deref(), get("APP_PORT")) {
         let health = get("APP_HEALTH").unwrap_or_else(|| "/".into());
         b.push_str(&format!("- It runs at http://127.0.0.1:{port} (health: {health}). Restart it with `.cove/down.sh && .cove/up.sh`; its log is .cove/run/app.log.\n"));
+        if look.is_some() {
+            b.push_str(&format!("- Check your work on the live page, never by assuming: build, restart, then run `look http://127.0.0.1:{port}/`. It opens the page in a browser and prints its text and any browser errors, and saves a screenshot: open the screenshot with your read tool and look at it. The job is done only when the page shows what was asked for.\n"));
+        }
     }
     let mut docs: Vec<String> = std::fs::read_dir(dir.join("docs")).into_iter().flatten().flatten()
         .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".md")).collect();
@@ -296,6 +354,11 @@ fn instructions(rules: &Path, dir: &Path) -> Vec<String> {
     }
     v
 }
+
+/// Tool rounds one `opencode run` may take before it must answer. qwen3.5-9b's
+/// whole first pass on the Himalaya task (9 reads, 14 writes and edits, 10
+/// shell commands, a web fetch) took 27 rounds and 34 tool calls (2026-12-08).
+const STEPS: u32 = 60;
 
 fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serde_json::Value {
     // The modes mean what they mean for Claude: Auto and Presenting do the
@@ -323,6 +386,11 @@ fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serd
         // search the web?"), and a run cannot answer, so every search was
         // cancelled. Exa's hosted search takes no key.
         "websearch": { "provider": "exa" },
+        // A small model that has lost the thread keeps calling tools: the
+        // third pass of a 2026-12-08 qwen3.5-9b turn ran 30 minutes of curl
+        // and grep without changing course. Each run ends in a written answer
+        // after STEPS tool rounds; Cove's checks then decide what happens next.
+        "agent": { "build": { "steps": STEPS }, "plan": { "steps": STEPS } },
         "provider": {
             PROVIDER: {
                 "npm": "@ai-sdk/openai-compatible",
@@ -393,6 +461,7 @@ mod tests {
         assert_eq!(c["permission"]["bash"], "deny");
         assert_eq!(c["permission"]["*"], "allow");
         assert!(c["permission"].get("edit").is_none(), "supervised edits");
+        assert_eq!(c["agent"]["build"]["steps"], STEPS, "a run cannot wander forever");
     }
 
     #[test]
@@ -406,13 +475,13 @@ mod tests {
     #[test]
     fn auto_does_the_work_and_plan_never_hands_over_commands() {
         let none = Path::new("/nonexistent");
-        let auto = rules(None, none);
+        let auto = rules(None, none, None);
         assert!(auto.contains("Make every change yourself") && auto.contains("shell tool"), "{auto}");
-        assert!(rules(Some("supervised"), none).contains("cannot run commands"));
-        let plan = rules(Some("plan"), none);
+        assert!(rules(Some("supervised"), none, None).contains("cannot run commands"));
+        let plan = rules(Some("plan"), none, None);
         assert!(plan.contains("read-only") && plan.contains("Never as shell commands"), "{plan}");
         for m in [None, Some("supervised"), Some("plan")] {
-            assert!(rules(m, none).contains("Never end on what you will do next"));
+            assert!(rules(m, none, None).contains("Never end on what you will do next"));
         }
     }
 
@@ -462,7 +531,7 @@ mod tests {
         let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
         std::fs::write(&pr, "map it").unwrap();
         let d = dir.display().to_string();
-        let t = Turn { dir: &d, model: "m", mode: Some("plan"), resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        let t = Turn { dir: &d, model: "m", mode: Some("plan"), resume: None, prompt: &pr, stream: &st, err: &er, done: &dn, look: None };
         let sh = script_with("", &t);
         let ok = std::process::Command::new("sh").args(["-c", &sh])
             .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
@@ -494,7 +563,7 @@ mod tests {
         let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
         std::fs::write(&pr, "make it a map").unwrap();
         let d = dir.display().to_string();
-        let t = Turn { dir: &d, model: "m", mode, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        let t = Turn { dir: &d, model: "m", mode, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn, look: None };
         assert!(std::process::Command::new("sh").args(["-c", &script_with("", &t)])
             .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
             .env("OC_FIRST", dir.join("first")).status().unwrap().success());
@@ -523,7 +592,7 @@ mod tests {
         let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
         std::fs::write(&pr, "make it a map").unwrap();
         let d = proj.display().to_string();
-        let t = Turn { dir: &d, model: "m", mode: None, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        let t = Turn { dir: &d, model: "m", mode: None, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn, look: None };
         assert!(std::process::Command::new("sh").args(["-c", &script_with("", &t)])
             .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
             .env("OC_ARGS", dir.join("args")).status().unwrap().success());
@@ -545,6 +614,45 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_passes_is_shown_to_the_model_beside_the_request() {
+        let dir = std::env::temp_dir().join(format!("opencode-look-{}", std::process::id()));
+        let (bin, proj) = (dir.join("bin"), dir.join("proj"));
+        for d in [bin.clone(), proj.join(".cove"), proj.join("src")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let port = 20000 + (std::process::id() % 20000) as u16;
+        std::fs::write(proj.join(".cove/app.env"), format!("APP_LANGUAGE=node\nAPP_KIND=port\nAPP_PORT={port}\nAPP_HEALTH=/\n")).unwrap();
+        std::fs::write(proj.join(".cove/build.sh"), "#!/bin/sh\necho built\n").unwrap();
+        std::fs::write(proj.join(".cove/up.sh"), "#!/bin/sh\n. ./.cove/app.env\nnohup python3 -m http.server \"$APP_PORT\" --bind 127.0.0.1 > /dev/null 2>&1 &\necho $! > .cove/pid\n").unwrap();
+        std::fs::write(proj.join(".cove/down.sh"), "#!/bin/sh\n[ -f .cove/pid ] && kill \"$(cat .cove/pid)\" 2> /dev/null; sleep 0.3; exit 0\n").unwrap();
+        // The page has its title and, until the model adds it, no map.
+        std::fs::write(dir.join("look"), "#!/bin/sh\nif [ -f src/map ]; then echo 'Text on the page: Himalayas | a map with 5 peaks'; else echo 'Text on the page: Himalayas'; fi\nexit 0\n").unwrap();
+        // The model: first it makes a page; shown it, adds the map; shown it again, confirms.
+        std::fs::write(bin.join("opencode"), "#!/bin/sh\ncase \"$*\" in *--session*) echo \"$*\" >> \"$OC_ARGS\"; if [ -f src/map ]; then t='All there: the map with 5 peaks.'; else touch src/map; t='Added the map.'; fi;; *) echo x > src/App.ts; t='Done.';; esac\n\
+            printf '{\"type\":\"text\",\"sessionID\":\"ses_l\",\"part\":{\"type\":\"text\",\"text\":\"%s\"}}\\n{\"type\":\"step_finish\",\"sessionID\":\"ses_l\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\\n' \"$t\"\n").unwrap();
+        for f in [bin.join("opencode"), dir.join("look"), proj.join(".cove/build.sh"), proj.join(".cove/up.sh"), proj.join(".cove/down.sh")] {
+            std::process::Command::new("chmod").args(["+x", &f.display().to_string()]).status().unwrap();
+        }
+        let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
+        std::fs::write(&pr, "make it a map of the himalayas").unwrap();
+        let (d, look) = (proj.display().to_string(), dir.join("look"));
+        let t = Turn { dir: &d, model: "m", mode: None, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn, look: Some(&look) };
+        let ran = std::process::Command::new("sh").args(["-c", &script_with("", &t)])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_ARGS", dir.join("args")).status().unwrap().success();
+        let _ = std::process::Command::new("sh").args(["-c", ".cove/down.sh"]).current_dir(&proj).status();
+        assert!(ran);
+        let s = std::fs::read_to_string(&st).unwrap();
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.contains("whether the page shows what was asked (1 of 3)") && s.contains("(2 of 3)"), "{s}");
+        assert!(s.contains("Added the map.") && s.contains("All there: the map with 5 peaks."), "{s}");
+        assert!(args.contains("Text on the page: Himalayas") && args.contains("make it a map of the himalayas"), "the model sees the page and the request: {args}");
+        assert!(s.contains("Cove: built the app after the changes, and it passed its check."), "{s}");
+        assert!(s.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "{s}");
+    }
+
+    #[test]
     fn the_brief_says_how_this_project_builds_runs_and_where_its_docs_are() {
         let dir = std::env::temp_dir().join(format!("opencode-brief-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".cove")).unwrap();
@@ -553,11 +661,12 @@ mod tests {
         std::fs::write(dir.join(".cove/build.sh"), "").unwrap();
         std::fs::write(dir.join("docs/effect-ui.md"), "# x").unwrap();
         std::fs::write(dir.join("CONTEXT.md"), "# ctx").unwrap();
-        let r = rules(None, &dir);
+        let r = rules(None, &dir, Some(Path::new("/runs/1.bin/look")));
         assert!(r.contains("A node app."), "{r}");
         assert!(r.contains("`.cove/build.sh`") && r.contains("http://127.0.0.1:11034 (health: /health)"), "{r}");
         assert!(r.contains("docs/effect-ui.md") && r.contains("never write a framework's API from memory"), "{r}");
         assert!(r.contains("ndexr-media --dir .cove/site icon"), "{r}");
+        assert!(r.contains("`look http://127.0.0.1:11034/`") && r.contains("done only when the page shows what was asked"), "{r}");
         let i = instructions(Path::new("/r.md"), &dir);
         assert_eq!(i.len(), 2, "rules and CONTEXT.md, no AGENTS.md here: {i:?}");
         let _ = std::fs::remove_dir_all(&dir);

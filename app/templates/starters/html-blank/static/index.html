@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>__HOST__</title>
+  <style>
+    :root { --edge: #e5e7eb; --well: #f3f4f6; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 2rem;
+      line-height: 1.6;
+    }
+    h1 { color: #1d4ed8; margin-bottom: 0.5rem; }
+    p { margin-top: 1rem; }
+    .demo {
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      padding: 1rem;
+      margin: 1rem 0;
+      background: #f9fafb;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      padding: 0.5rem 1rem;
+      border-radius: 4px;
+      cursor: pointer;
+      margin-right: 0.5rem;
+    }
+    button:hover { background: #1d4ed8; }
+    #output {
+      margin-top: 1rem;
+      padding: 1rem;
+      border-radius: 4px;
+      background: var(--well);
+      min-height: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>__HOST__</h1>
+  <p>A blank HTML/CSS/JavaScript app, running. Save a file and it shows here.</p>
+
+  <div class="demo">
+    <h2>Interactive Demo</h2>
+    <p>Click the buttons to see JavaScript in action:</p>
+    <button onclick="addMessage('Hello from JavaScript!')">Say Hello</button>
+    <button onclick="toggleTheme()">Toggle Theme</button>
+    <div id="output">Ready...</div>
+  </div>
+
+  <div class="demo">
+    <h2>Live Clock</h2>
+    <p>The current time is: <span id="clock">--:--:--</span></p>
+  </div>
+
+  <script>
+    // Output messages
+    function addMessage(text) {
+      const output = document.getElementById('output');
+      output.textContent = output.textContent + ' ' + text + ' ';
+      output.style.background = '#dcfce7';
+      setTimeout(() => { output.style.background = '#f3f4f6'; }, 500);
+    }
+
+    // Toggle theme
+    function toggleTheme() {
+      document.body.classList.toggle('dark');
+      const output = document.getElementById('output');
+      output.textContent = output.textContent + ' Theme toggled. ';
+      output.style.background = '#dcfce7';
+      setTimeout(() => { output.style.background = '#f3f4f6'; }, 500);
+    }
+
+    // Live clock
+    function updateClock() {
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString();
+      document.getElementById('clock').textContent = timeStr;
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+  </script>
+</body>
+</html>

@@ -23,10 +23,12 @@ each time a model or the turn changes.
    - its docs, with "read the framework's doc before writing code with it";
    - how to use `ml` and `ndexr-media`.
 3. **The project's `AGENTS.md` and `CONTEXT.md`** as instructions, when they are 24 KB or less.
-4. **After a turn that changed files** (Auto and Supervised), Cove runs `.cove/build.sh`, restarts an app on a port and waits for its health URL.
-   - A failure goes back to the model with the error, at most twice, with a note in the thread.
-   - A pass is noted in the thread.
-5. **The node Effect UI starter's build** loads every page module through the page's import map (`scripts/load-check.mjs`). A module that would leave the page blank fails the build.
+4. **After a turn that changed files** (Auto and Supervised), Cove runs `.cove/build.sh`, restarts an app on a port and waits for its health URL, then opens the page with `look`.
+   - A failure (build, health, or a page that is blank or has browser errors) goes back to the model with the error, at most three times, with a note in the thread.
+   - A pass sends the model the page's text and screenshot beside the request: "if anything I asked for is missing, fix it; if it is all there, say what you saw".
+   - Each `opencode run` stops calling tools after 60 rounds (`STEPS`) and has to answer.
+5. **`look URL`** is on the turn's PATH (`opencode/look.mjs`): headless Chrome from the stack. It prints the page's text, every browser error (4xx/5xx responses, failed loads, exceptions, `console.error`) and the path to a screenshot, and exits 1 when the page is blank or has errors.
+6. **The node Effect UI starter's build** loads every page module through the page's import map (`scripts/load-check.mjs`). A module that would leave the page blank fails the build.
 
 ## 2026-12-08: the Himalaya-map task
 
@@ -52,6 +54,28 @@ The untouched starter loads all 4 modules.
 
 **Decision:** `COVE_MODELS_DEFAULT=qwen3.5-9b` in `cove-onprem-multiuser`'s models.conf drop-in. A new thread with no model chosen starts on qwen. In name order it had started on gemma.
 
+## 2026-12-08: looking at the live page
+
+The same task with qwen3.5-9b, on the same throwaway copy, three runs.
+
+1. **Before the look step:** the build passed, the page had its title and no errors, and qwen said the map was done. The screenshot showed a header and an empty page, with no map.
+2. **With the look step, continuing that session:**
+   - shown the screenshot beside the request, qwen wrote "the map content isn't displaying" and went back to work;
+   - it then ran `look` itself after its changes, 6 times before I stopped it;
+   - the page went blank with "Browser errors: none". The starter's `main.ts` ran the app with `Effect.runFork`, and a failed mount went nowhere.
+   - The fix is in the starter: `Effect.runPromise(...).catch` writes the failure to the console and the page. The same tree now reads `The app failed to start: Service not found: app/Peaks`.
+   - That pass ran 137 tool calls with no step cap, which is why `STEPS` exists.
+3. **Clean run with every fix** (`STEPS` 60, the new `main.ts`):
+   - 4 passes, 248 tool calls, 43 minutes, no `look` (there was never a build to look at);
+   - the build failed every time on Effect UI calls (`Query.Tag(...) is not a function`);
+   - the thread ended on Cove's "still fails after three tries" note, not on "done".
+
+**What this shows:**
+- The look step does what it is for: the model no longer calls a page done that doesn't show the request, and it checks its own work in a browser.
+- It cannot make a 9B model write Effect UI. On this framework qwen spends its passes guessing the API (imports, `Query.Tag` vs `Query.Service`) despite the doc.
+- For non-trivial Effect UI work, a stronger model (Claude, or a larger local one) is the answer. The check only makes the failure honest.
+
 **Still open:**
-- **Headless Chrome on this box loads no http page.** Even ndexr.io returns an empty DOM and "Page load timed out", so the check can't yet read browser console errors.
+- **The other starters** don't yet surface startup errors in the browser the way the node Effect UI one does. `look` still catches a blank page there, but without the reason.
+- **Apps that are not on a port** (R Shiny modules on the platform) are built but not looked at.
 - **Not yet measured:** LFM2.5-24B-A2B; the other four tasks in the plan (add a field, fix a planted error, an icon with ndexr-media, a Plan-mode answer); an R Shiny starter.

@@ -398,11 +398,12 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         std::fs::write(f("agent"), agent).map_err(|e| e.to_string())?;
     }
     let (p, st, e, d) = (f("prompt"), f("stream"), f("err"), f("done"));
+    let look = if agent == "opencode" { opencode::write_look(&f("look")) } else { None };
     let script = if agent == "codex" {
         let bin = codex::bin().ok_or_else(codex::why_not)?;
         codex::script(&bin, &codex::Turn { dir: &dir, model, mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d })
     } else if agent == "opencode" {
-        opencode::script(&opencode::Turn { dir: &dir, model: models::id(model), mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d })?
+        opencode::script(&opencode::Turn { dir: &dir, model: models::id(model), mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d, look: look.as_deref() })?
     } else {
     let claude = claude_bin().ok_or("no claude here - install Claude Code, then claude login")?;
     format!(
@@ -433,7 +434,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     // only provider, the mode's permissions, nothing fetched or updated.
     if agent == "opencode" {
         let rules = f("rules.md");
-        std::fs::write(&rules, opencode::rules(mode, Path::new(&dir))).map_err(|e| e.to_string())?;
+        std::fs::write(&rules, opencode::rules(mode, Path::new(&dir), look.as_deref())).map_err(|e| e.to_string())?;
         cmd.envs(opencode::env(models::id(model), mode, &rules, Path::new(&dir))?);
     }
     // What the person keeps in their AWS Secrets Manager, and Bedrock: after
