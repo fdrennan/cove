@@ -89,11 +89,11 @@ fn script_with(bring: &str, t: &Turn) -> String {
     // on such a line, not a question, the turn carries on in the same session,
     // twice at most, with a note in the thread saying so.
     format!(
-        "{bring}cd {dir} || exit 1; opencode run --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
+        "{bring}cd {dir} || exit 1; opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
          n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ] && {stalled}; do n=$((n+1)); \
            sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); [ -n \"$sid\" ] || break; \
            printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model said what it would do next and stopped without doing it, so Cove asked it to carry on (%s of 2).\"}}}}\\n' \"$sid\" \"$n\" >> {stream}; \
-           opencode run --format json --model {model}{agent} --session \"$sid\" {nudge} < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
+           opencode run --standalone --auto --format json --model {model}{agent} --session \"$sid\" {nudge} < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
          echo $rc > {done}",
         dir = q(t.dir),
         model = q(&format!("{PROVIDER}/{}", t.model)),
@@ -139,12 +139,19 @@ pub fn env(model: &str, mode: Option<&str>) -> Result<Vec<(String, String)>, Str
 }
 
 fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serde_json::Value {
-    // Auto and Presenting do the work, as Claude's bypassPermissions;
-    // Supervised edits files and runs no command; Plan and Ask change nothing.
+    // The modes mean what they mean for Claude: Auto and Presenting do the
+    // work (bypassPermissions), Supervised edits and runs no command
+    // (acceptEdits), Plan and Ask change nothing (plan). Everything else -
+    // web search, web pages, files outside the project, .env - is allowed,
+    // as it is for Claude. A permission left at OpenCode's "ask" is one a run
+    // cannot answer: `opencode run` rejected it and the model stopped with
+    // "Cancelled a request for input this run cannot answer: Web Search"
+    // (2026-12-08). `--auto` in the script approves what is not denied here;
+    // "question" is denied so the model asks in its answer, where it is seen.
     let permission = match mode {
-        Some("plan" | "ask") => serde_json::json!({ "edit": "deny", "bash": "deny", "webfetch": "deny" }),
-        Some("supervised") => serde_json::json!({ "edit": "allow", "bash": "deny", "webfetch": "allow" }),
-        _ => serde_json::json!({ "edit": "allow", "bash": "allow", "webfetch": "allow" }),
+        Some("plan" | "ask") => serde_json::json!({ "*": "allow", "edit": "deny", "bash": "deny", "question": "deny" }),
+        Some("supervised") => serde_json::json!({ "*": "allow", "bash": "deny", "question": "deny" }),
+        _ => serde_json::json!({ "*": "allow", "question": "deny" }),
     };
     serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
@@ -221,14 +228,28 @@ mod tests {
         assert_eq!(c["model"], "cove/qwen");
         assert_eq!(c["provider"]["cove"]["options"]["baseURL"], "http://10.0.0.5:8090/v1");
         assert_eq!(c["permission"]["bash"], "deny");
-        assert_eq!(c["permission"]["edit"], "allow");
+        assert_eq!(c["permission"]["*"], "allow");
+        assert!(c["permission"].get("edit").is_none(), "supervised edits");
     }
 
     #[test]
     fn plan_changes_nothing() {
         let c = config("http://h", Some("k"), "m", Some("plan"));
         assert_eq!(c["permission"]["edit"], "deny");
+        assert_eq!(c["permission"]["bash"], "deny");
         assert_eq!(c["provider"]["cove"]["options"]["apiKey"], "k");
+    }
+
+    #[test]
+    fn every_mode_allows_what_claude_allows_and_asks_nothing() {
+        for mode in [None, Some("supervised"), Some("plan"), Some("ask"), Some("presenting")] {
+            let c = config("http://h", None, "m", mode);
+            let p = c["permission"].as_object().unwrap();
+            assert_eq!(p["*"], "allow", "{mode:?}");
+            assert!(p.values().all(|v| v != "ask"), "{mode:?}: a run cannot answer an ask");
+            assert!(p.get("websearch").is_none() && p.get("webfetch").is_none(), "{mode:?}: the web stays readable");
+        }
+        assert_eq!(config("http://h", None, "m", None)["permission"].as_object().unwrap().len(), 2);
     }
 
     #[test]
@@ -276,6 +297,7 @@ mod tests {
         assert_eq!(s.matches("Cove: the model").count(), 1, "stops nudging once it answers");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--session ses_7") && args.contains("--agent plan"), "{args}");
+        assert!(args.contains("--standalone --auto"), "its own server and config, nothing left to ask: {args}");
         assert_eq!(std::fs::read_to_string(&dn).unwrap().trim(), "0");
         // Every line still parses for the Agents tab.
         assert!(s.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "{s}");
