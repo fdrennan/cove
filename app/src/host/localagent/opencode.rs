@@ -88,12 +88,27 @@ fn script_with(bring: &str, t: &Turn) -> String {
     // call, and the thread showed it as an answer. When the last step stopped
     // on such a line, not a question, the turn carries on in the same session,
     // twice at most, with a note in the thread saying so.
+    // ...OR HANDS THE PERSON THE WORK (2026-12-08). On Auto, gemma-4-e4b
+    // answered "convert this app to a map" with `cat > src/App.ts << 'EOF'`
+    // for the person to paste, and after a carry-on with `rm src/Meter.ts` in
+    // a bash block. On Auto and Supervised the model does the work itself, so
+    // a last answer that gives commands to run carries on the same way.
+    let doing = !matches!(t.mode, Some("plan" | "ask"));
+    let handed = if doing { handed_check(&p(t.stream)) } else { "false".into() };
+    let hands = if t.mode == Some("supervised") {
+        "Do not give me commands or code to paste. Make those changes yourself now with your write and edit tools, then tell me what you changed. A command you cannot run in this mode, name in one line. If you have already done it, say so in one line."
+    } else {
+        "Do not give me commands or code to paste. Run them and make the edits yourself now with your shell, write and edit tools, then tell me what you changed. If you have already done it, say so in one line."
+    };
     format!(
         "{bring}cd {dir} || exit 1; opencode run --standalone --auto --format json --model {model}{agent}{resume} \"$(cat {prompt})\" < /dev/null > {stream} 2> {err}; rc=$?; \
-         n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ] && {stalled}; do n=$((n+1)); \
+         n=0; while [ $rc -eq 0 ] && [ $n -lt 2 ]; do \
+           if {stalled}; then why='said what it would do next and stopped without doing it, so Cove asked it to carry on'; say={nudge}; \
+           elif {handed}; then why='gave you commands to run instead of doing the work itself, so Cove asked it to do it'; say={hands}; \
+           else break; fi; n=$((n+1)); \
            sid=$(grep -o '\"sessionID\":\"[^\"]*\"' {stream} | head -n 1 | cut -d'\"' -f4); [ -n \"$sid\" ] || break; \
-           printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model said what it would do next and stopped without doing it, so Cove asked it to carry on (%s of 2).\"}}}}\\n' \"$sid\" \"$n\" >> {stream}; \
-           opencode run --standalone --auto --format json --model {model}{agent} --session \"$sid\" {nudge} < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
+           printf '{{\"type\":\"text\",\"sessionID\":\"%s\",\"part\":{{\"type\":\"text\",\"text\":\"Cove: the model %s (%s of 2).\"}}}}\\n' \"$sid\" \"$why\" \"$n\" >> {stream}; \
+           opencode run --standalone --auto --format json --model {model}{agent} --session \"$sid\" \"$say\" < /dev/null >> {stream} 2>> {err}; rc=$?; done; \
          echo $rc > {done}",
         dir = q(t.dir),
         model = q(&format!("{PROVIDER}/{}", t.model)),
@@ -103,6 +118,7 @@ fn script_with(bring: &str, t: &Turn) -> String {
         done = p(t.done),
         stalled = stalled_check(&p(t.stream)),
         nudge = q("Carry on: do what you just said you would, now, with your tools. If you need something from me first, ask me in one question."),
+        hands = q(hands),
     )
 }
 
@@ -117,6 +133,20 @@ fn stalled_check(stream: &str) -> String {
     )
 }
 
+/// Shell test, true when the stream's last step stopped on a text that gives
+/// the person commands to run or a file to paste (HANDED).
+fn handed_check(stream: &str) -> String {
+    format!(
+        "tail -n 3 {stream} | grep -q '\"reason\":\"stop\"' \
+         && grep '\"type\":\"text\"' {stream} | tail -n 1 | grep -qE {}",
+        crate::api::shell_quote(HANDED)
+    )
+}
+
+/// What a reply that hands the work over looks like: a shell block, a
+/// heredoc or a redirect that writes a file.
+const HANDED: &str = "```(bash|sh|shell|zsh|console)|cat >|tee |<< *.?EOF";
+
 /// The words a model uses when it announces a step instead of taking it.
 const INTENT: &str = "(I will|I.ll|I am going to|I am now|I.m now|let me|next,? I) (now |immediately |first |then )?(run|search|start|execute|read|look|check|proceed|begin|create|write|edit|grep|list|scan|map|open|use|call|find|inspect|go)|I am (now )?(running|searching|starting|executing|reading|checking|scanning|listing|mapping)";
 
@@ -124,9 +154,12 @@ const INTENT: &str = "(I will|I.ll|I am going to|I am now|I.m now|let me|next,? 
 /// OPENCODE_CONFIG_CONTENT - the model server as its one provider, the mode's
 /// permissions - and nothing fetched from the internet on its own account
 /// (no model catalogue, no update), so it works on an airgapped server too.
-pub fn env(model: &str, mode: Option<&str>) -> Result<Vec<(String, String)>, String> {
+/// `rules` is the turn's copy of `rules(mode)`, which OpenCode reads as
+/// instructions beside the project's own AGENTS.md.
+pub fn env(model: &str, mode: Option<&str>, rules: &Path) -> Result<Vec<(String, String)>, String> {
     let url = super::models::url().ok_or_else(why_not)?;
-    let config = config(&url, super::models::key().as_deref(), model, mode);
+    let mut config = config(&url, super::models::key().as_deref(), model, mode);
+    config["instructions"] = serde_json::json!([rules.display().to_string()]);
     Ok(vec![
         ("OPENCODE_CONFIG_CONTENT".into(), config.to_string()),
         ("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into()),
@@ -136,6 +169,36 @@ pub fn env(model: &str, mode: Option<&str>) -> Result<Vec<(String, String)>, Str
         // the project's AGENTS.md is what a non-Claude agent reads.
         ("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()),
     ])
+}
+
+/// How a model works in Cove, by mode: OpenCode's own prompt is written for
+/// a person at a terminal who copies what it prints, and a small model
+/// followed it on Auto by printing `cat > src/App.ts << 'EOF'` instead of
+/// writing the file (2026-12-08). These are the same promises the modes make
+/// for Claude, said to the model.
+pub fn rules(mode: Option<&str>) -> String {
+    let doing = match mode {
+        Some("plan" | "ask") => "\
+- This turn is read-only: you can read files, search the code, search the web and open web pages, and you cannot change files or run commands.
+- Answer the question, or give a plan: which files change, and what changes in each, in words or as the new code for that file. Never as shell commands, heredocs or `cat >` lines for the person to run.
+- When the person switches to Auto, you make the changes yourself.",
+        Some("supervised") => "\
+- Make every change yourself with your write and edit tools. You cannot run commands in this mode.
+- Never put a command, a heredoc (`cat > file << 'EOF'`) or a whole file in your reply for the person to run or paste: write the file.
+- If a command must run (an install, a test), name it in one line at the end and say why.",
+        _ => "\
+- Make every change yourself: write and edit files with your write and edit tools, and run commands with your shell tool.
+- Never put a command, a heredoc (`cat > file << 'EOF'`) or a whole file in your reply for the person to run or paste. Code in your reply is only ever code you have already written to its file.",
+    };
+    format!(
+        "# Working in Cove\n\n\
+         You are the agent in Cove, working in the person's project folder beside them. They see your replies and the files you change, not a terminal.\n\n\
+         {doing}\n\
+         - Call your tools directly (read, write, edit, glob, grep, websearch, webfetch, and the shell where allowed). Do not wrap them in the `execute` code tool.\n\
+         - Finish the task in this turn. Never end on what you will do next: do it.\n\
+         - When you are done, say in a few lines what you changed and how you checked it.\n\
+         - Ask only when you cannot go on without an answer, as one short question at the end of your reply.\n"
+    )
 }
 
 fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serde_json::Value {
@@ -245,6 +308,18 @@ mod tests {
     }
 
     #[test]
+    fn auto_does_the_work_and_plan_never_hands_over_commands() {
+        let auto = rules(None);
+        assert!(auto.contains("Make every change yourself") && auto.contains("shell tool"), "{auto}");
+        assert!(rules(Some("supervised")).contains("cannot run commands"));
+        let plan = rules(Some("plan"));
+        assert!(plan.contains("read-only") && plan.contains("Never as shell commands"), "{plan}");
+        for m in [None, Some("supervised"), Some("plan")] {
+            assert!(rules(m).contains("Never end on what you will do next"));
+        }
+    }
+
+    #[test]
     fn every_mode_allows_what_claude_allows_and_asks_nothing() {
         for mode in [None, Some("supervised"), Some("plan"), Some("ask"), Some("presenting")] {
             let c = config("http://h", None, "m", mode);
@@ -307,6 +382,44 @@ mod tests {
         // Every line still parses for the Agents tab.
         assert!(s.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "{s}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs the turn script against a stand-in opencode whose first run says
+    /// `first` and whose resumed run answers "Wrote src/App.ts.".
+    fn run_stand_in(tag: &str, first: &str, mode: Option<&str>) -> String {
+        let dir = std::env::temp_dir().join(format!("opencode-{tag}-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("first"), first).unwrap();
+        std::fs::write(bin.join("opencode"), "#!/bin/sh\ncase \"$*\" in *--session*) t='Wrote src/App.ts.';; *) t=$(cat \"$OC_FIRST\");; esac\n\
+            printf '{\"type\":\"text\",\"sessionID\":\"ses_8\",\"part\":{\"type\":\"text\",\"text\":\"%s\"}}\\n{\"type\":\"step_finish\",\"sessionID\":\"ses_8\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}\\n' \"$t\"\n").unwrap();
+        std::process::Command::new("chmod").args(["+x", &bin.join("opencode").display().to_string()]).status().unwrap();
+        let (pr, st, er, dn) = (dir.join("p"), dir.join("s"), dir.join("e"), dir.join("d"));
+        std::fs::write(&pr, "make it a map").unwrap();
+        let d = dir.display().to_string();
+        let t = Turn { dir: &d, model: "m", mode, resume: None, prompt: &pr, stream: &st, err: &er, done: &dn };
+        assert!(std::process::Command::new("sh").args(["-c", &script_with("", &t)])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env("OC_FIRST", dir.join("first")).status().unwrap().success());
+        let s = std::fs::read_to_string(&st).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    #[test]
+    fn on_auto_a_reply_that_hands_over_commands_carries_on() {
+        // The 2026-12-08 reply, as it sits in the stream: JSON-escaped newlines.
+        let handed = r"I will overwrite src/App.ts.\n\n```bash\ncat > src/App.ts << 'EOF'\nimport x\nEOF\n```";
+        let s = run_stand_in("auto", handed, None);
+        assert!(s.contains("Cove: the model gave you commands to run instead of doing the work itself"), "{s}");
+        assert!(s.contains("Wrote src/App.ts."), "{s}");
+        assert_eq!(s.matches("Cove: the model").count(), 1, "{s}");
+        // Plan cannot change files, so a plan written as code is its answer.
+        let s = run_stand_in("plan", handed, Some("plan"));
+        assert!(!s.contains("Cove: the model"), "{s}");
+        // An ordinary answer is left alone.
+        let s = run_stand_in("done", "Wrote src/App.ts and checked it builds.", None);
+        assert!(!s.contains("Cove: the model"), "{s}");
     }
 
     #[test]

@@ -432,7 +432,9 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     // OpenCode's whole configuration for the turn: the model server as its
     // only provider, the mode's permissions, nothing fetched or updated.
     if agent == "opencode" {
-        cmd.envs(opencode::env(models::id(model), mode)?);
+        let rules = f("rules.md");
+        std::fs::write(&rules, opencode::rules(mode)).map_err(|e| e.to_string())?;
+        cmd.envs(opencode::env(models::id(model), mode, &rules)?);
     }
     // What the person keeps in their AWS Secrets Manager, and Bedrock: after
     // the files, so a key kept there wins. A turn picked on Bedrock gets its
