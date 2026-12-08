@@ -160,6 +160,10 @@ fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serd
         "model": format!("{PROVIDER}/{model}"),
         "small_model": format!("{PROVIDER}/{model}"),
         "permission": permission,
+        // Web search asks once which service to use ("Allow OpenCode to
+        // search the web?"), and a run cannot answer, so every search was
+        // cancelled. Exa's hosted search takes no key.
+        "websearch": { "provider": "exa" },
         "provider": {
             PROVIDER: {
                 "npm": "@ai-sdk/openai-compatible",
@@ -250,6 +254,7 @@ mod tests {
             assert!(p.get("websearch").is_none() && p.get("webfetch").is_none(), "{mode:?}: the web stays readable");
         }
         assert_eq!(config("http://h", None, "m", None)["permission"].as_object().unwrap().len(), 2);
+        assert_eq!(config("http://h", None, "m", Some("plan"))["websearch"]["provider"], "exa", "no first-search question");
     }
 
     #[test]
