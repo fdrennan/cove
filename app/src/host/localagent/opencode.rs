@@ -318,6 +318,7 @@ pub fn rules(mode: Option<&str>, dir: &Path, look: Option<&Path>) -> String {
     format!(
         "# Working in Cove\n\n\
          You are the agent in Cove, working in the person's project folder beside them. They see your replies and the files you change, not a terminal.\n\n\
+         {brief}\n\n\
          {doing}\n\
          - Call your tools directly (read, write, edit, glob, grep, websearch, webfetch, and the shell where allowed). Do not wrap them in the `execute` code tool.\n\
          - Finish the task in this turn. Never end on what you will do next: do it.\n\
@@ -329,6 +330,7 @@ pub fn rules(mode: Option<&str>, dir: &Path, look: Option<&Path>) -> String {
          {tools}\
          - Icons and pictures, saved with where they came from: `ndexr-media icon \"<what>\"` (SVG icons from open sets), `ndexr-media generate \"<prompt>\" --name <file>`, `ndexr-media fetch <url> --licence \"<licence>\"`. Files go to images/. The site's own icon: `ndexr-media --dir .cove/site icon \"<subject>\"`, then set \"icon\" in .cove/site/site.json to the file it wrote.\n",
         project = project_brief(dir, look),
+        brief = crate::project::modes::brief(mode),
         tools = if look.is_some() { "- Format, check and test with the project's own tools: `tools format FILE`, `tools check FILE` (errors as file:line:col), `tools test`. Run `tools check` on every file you change before you say you are done; Cove runs it after your turn too.\n" } else { "" },
     )
 }

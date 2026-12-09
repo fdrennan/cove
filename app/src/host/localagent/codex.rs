@@ -185,11 +185,13 @@ pub fn script(codex: &str, t: &Turn) -> String {
     let p = |p: &Path| q(&p.display().to_string());
     let resume = t.resume.map(|s| format!(" resume {}", q(s))).unwrap_or_default();
     format!(
-        "cd {dir} || exit 1; {codex} exec --json --skip-git-repo-check -C {dir} -m {model} --sandbox {sandbox}{resume} - < {prompt} > {stream} 2> {err}; echo $? > {done}",
+        "cd {dir} || exit 1; {{ printf '%s\\n\\n' {brief}; cat {prompt}; }} | {codex} exec --json --skip-git-repo-check -C {dir} -m {model} --sandbox {sandbox}{resume} - > {stream} 2> {err}; echo $? > {done}",
         dir = q(t.dir),
         codex = q(codex),
         model = q(t.model),
         sandbox = sandbox(t.mode),
+        // The mode by the selector's name, ahead of the request (project/modes.rs).
+        brief = q(&crate::project::modes::brief(t.mode)),
         prompt = p(t.prompt),
         stream = p(t.stream),
         err = p(t.err),
@@ -320,10 +322,11 @@ mod tests {
         let (p, s, e, d) = (Path::new("/r/1.prompt"), Path::new("/r/1.stream"), Path::new("/r/1.err"), Path::new("/r/1.done"));
         let t = Turn { dir: "/home/a/site", model: "gpt-5.5", mode: Some("plan"), resume: Some("abc"), prompt: p, stream: s, err: e, done: d };
         let line = script("/home/a/.local/bin/codex", &t);
-        assert!(line.contains("exec --json --skip-git-repo-check -C '/home/a/site' -m 'gpt-5.5' --sandbox read-only resume 'abc' - < '/r/1.prompt'"), "{line}");
+        assert!(line.contains("exec --json --skip-git-repo-check -C '/home/a/site' -m 'gpt-5.5' --sandbox read-only resume 'abc' - > '/r/1.stream'"), "{line}");
+        assert!(line.contains("Mode: Plan.") && line.contains("cat '/r/1.prompt'"), "the mode by its name, then the request: {line}");
         let s = Turn { mode: Some("supervised"), ..t };
         assert!(script("codex", &s).contains("--sandbox workspace-write"), "Supervised writes in the project only");
         let t = Turn { mode: None, resume: None, ..t };
-        assert!(script("codex", &t).contains("--sandbox danger-full-access - <"));
+        assert!(script("codex", &t).contains("--sandbox danger-full-access - >"));
     }
 }

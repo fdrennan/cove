@@ -3675,9 +3675,9 @@ domain <- args[[1]]; model <- args[[2]]; prompt_file <- args[[3]]; owner <- args
 cwd <- if (length(args) >= 5 && nzchar(args[[4]])) args[[4]] else "~/ndexr"
 # How the turn may act: build (Auto), plan or ask - exec.ndexr.io's modes; the
 # wrapper enforces plan and ask read-only (--permission-mode plan).
-# Supervised (setup, 2026-11-27) is not a mode the wrapper enforces yet: it
-# runs as plan, never broader.
-mode <- if (length(args) >= 6 && args[[5]] %in% c("build", "plan", "ask")) args[[5]] else if (length(args) >= 6 && identical(args[[5]], "supervised")) "plan" else "build"
+# Supervised (setup, 2026-11-27): the wrapper enforces it as edits with no
+# Bash (acceptEdits + --disallowedTools Bash).
+mode <- if (length(args) >= 6 && args[[5]] %in% c("build", "plan", "ask", "supervised")) args[[5]] else "build"
 out <- function(x) { cat(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null")); quit(status = 0) }
 options(box.path = Sys.getenv("NDEXR_SRC"))
 box::use(host = r/host, ud = r/users/user_domains, pg = r/connections/postgres)
@@ -3876,9 +3876,12 @@ fn brief_text(domain: &str, env: &str) -> String {
 }
 
 pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: Option<&str>) -> Result<String, String> {
-    // Only the three the platform knows; anything else is Auto.
+    // The platform's modes. Supervised goes through as itself: mapped to
+    // "build" here until 2026-12-09, a mode that promises "runs no commands"
+    // ran with every permission. Presenting is Auto (its words ride in the
+    // prompt); anything unknown is Auto.
     let mode = match mode {
-        Some(m @ ("build" | "plan" | "ask")) => m,
+        Some(m @ ("build" | "plan" | "ask" | "supervised")) => m,
         _ => "build",
     };
     let domain = domain.trim().to_ascii_lowercase();
@@ -4908,7 +4911,13 @@ pub fn agent_poll(id: &str, offset: u64) -> Result<crate::api::AgentChunk, Strin
     // killed the agents in its cgroup - ndexr-claude-run now detaches into a
     // scope of its own) never writes .done, and its turn spun forever. Its
     // process gone, it is over: say so once, so it can be sent again.
-    if !chunk.done && run_gone(runs, id) {
+    if !chunk.done && never_started(runs, id) {
+        chunk.done = true;
+        chunk.events.push(crate::api::AgentEvent {
+            kind: "error".into(),
+            text: "this run never started - the server could not launch it. Resend it; nothing was done.".into(),
+        });
+    } else if !chunk.done && run_gone(runs, id) {
         chunk.done = true;
         chunk.events.push(crate::api::AgentEvent {
             kind: "error".into(),
@@ -4916,6 +4925,16 @@ pub fn agent_poll(id: &str, offset: u64) -> Result<crate::api::AgentChunk, Strin
         });
     }
     Ok(chunk)
+}
+
+/// A turn whose run never began: no process and no output, two minutes after
+/// it was asked for. Its prompt is kept before the launch, so a launch that
+/// failed (the database down, 2026-12-08 21:08 UTC) left the turn on
+/// "thinking" for good, and Stop had no process to stop.
+fn never_started(runs: &Path, id: &str) -> bool {
+    let missing = |ext: &str| !runs.join(format!("{id}.{ext}")).exists();
+    let age = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()).saturating_sub(run_started(id));
+    missing("pid") && missing("stream") && run_started(id) > 0 && age > 120
 }
 
 /// A run with no .done whose process is no longer running: its .pid names a
@@ -4947,10 +4966,16 @@ pub fn agent_stop_run(id: &str) -> Result<bool, String> {
     if !valid_run_id(id) {
         return Err("bad run id".into());
     }
-    let pid: u32 = std::fs::read_to_string(Path::new(HOST_RUNS).join(format!("{id}.pid")))
-        .ok()
-        .and_then(|p| p.trim().parse().ok())
-        .ok_or("that run is not running")?;
+    let runs = Path::new(HOST_RUNS);
+    let Some(pid) = std::fs::read_to_string(runs.join(format!("{id}.pid"))).ok().and_then(|p| p.trim().parse::<u32>().ok()) else {
+        // Nothing to kill: a run that never started, or one not yet launched.
+        // Its turn ends here, so Stop is never a click that does nothing
+        // (operator, 2026-12-09: "I push the stop button here, nothing
+        // changes or happens" - a run whose launch failed sat on "thinking"
+        // for five hours).
+        std::fs::write(runs.join(format!("{id}.done")), "stopped\n").map_err(|e| e.to_string())?;
+        return Ok(true);
+    };
     let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
     Ok(Command::new("kill").args(["-TERM", &pid.to_string()]).status().is_ok_and(|s| s.success()))
 }
@@ -5900,6 +5925,21 @@ mod tests {
         let module = super::brief_text("x.ndexr.io", "APP_LANGUAGE=r\nAPP_KIND=module\n");
         assert!(module.contains("a saved change is live") && !module.contains("down.sh"), "{module}");
         assert!(super::project_brief("nobody-here", "no-such-project.ndexr.io").is_none());
+    }
+
+    #[test]
+    fn a_run_that_never_launched_ends_instead_of_thinking_for_good() {
+        let runs = std::env::temp_dir().join(format!("cove-never-started-{}", std::process::id()));
+        std::fs::create_dir_all(&runs).unwrap();
+        // The allpkgs.ndexr.io turn of 2026-12-08: a prompt, nothing else.
+        assert!(super::never_started(&runs, "20261208-210856-claude_sub-opus"));
+        // Just asked for: still starting.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!(!super::never_started(&runs, &format!("{now}-000000001-local")));
+        // Launched: run_gone's question, not this one.
+        std::fs::write(runs.join("20261208-185802-claude_sub-opus.stream"), "").unwrap();
+        assert!(!super::never_started(&runs, "20261208-185802-claude_sub-opus"));
+        std::fs::remove_dir_all(&runs).unwrap();
     }
 
     #[test]

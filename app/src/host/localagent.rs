@@ -407,13 +407,19 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     } else {
     let claude = claude_bin().ok_or("no claude here - install Claude Code, then claude login")?;
     format!(
-        "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
+        "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{deny} --append-system-prompt {brief}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
         dir = crate::api::shell_quote(&dir),
         claude = crate::api::shell_quote(&claude),
         // On Bedrock, Claude is a Bedrock model id: the one picked for this
         // turn, else the one the person set (secrets.rs).
         model = crate::api::shell_quote(&bedrock.map(str::to_owned).or_else(crate::host::secrets::bedrock_model).unwrap_or_else(|| model_name(model))),
         perm = permission(mode),
+        // Supervised runs no commands: acceptEdits alone would still run any
+        // the person's own settings allow.
+        deny = if mode == Some("supervised") { " --disallowedTools Bash" } else { "" },
+        // The mode by the selector's name (project/modes.rs): without it, an
+        // Ask turn saw only Claude Code's "plan mode" and called it that.
+        brief = crate::api::shell_quote(&crate::project::modes::brief(mode)),
         resume = resume.map(|s| format!(" --resume {}", crate::api::shell_quote(&s))).unwrap_or_default(),
         prompt = q(f("prompt")),
         stream = q(f("stream")),

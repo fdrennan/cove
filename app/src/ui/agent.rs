@@ -20,22 +20,7 @@ use crate::api::{AgentChunk, AgentEvent, AgentTurn, DomainInfo, FileText, Lang, 
 use crate::backend::Backend;
 use crate::ui::kit::{bar, theme};
 
-/// How a turn may act - exec.ndexr.io's modes (operator, 2026-10-16: "exec and
-/// agents need auto, plan, etc modes"): (mode, label, what it means).
-const MODES: [(&str, &str, &str); 5] = [
-    ("build", "Auto", "does the work: edits files and runs commands"),
-    // Auto for a live talk (operator, 2026-11-09: "presentation mode ... should
-    // go under the auto ... we want Sonnet to be able to quickly modify files"):
-    // runs as Auto on Sonnet, keeps changes small and replies in one line; and
-    // Listen, acting for this box, tells it each piece is from a live talk.
-    ("present", "Presenting", "Auto for a live talk: Sonnet, small fast changes, one-line replies - Listen keeps the page in step with the talk"),
-    // Setup's Supervised (operator, 2026-11-27): edits files in the project,
-    // runs no commands - enforced by the agent's own permissions (Claude Code
-    // acceptEdits, Codex workspace-write), never only asked for in words.
-    ("supervised", "Supervised", "edits files in the project - runs no commands"),
-    ("plan", "Plan", "thinks it through and writes a plan - changes nothing"),
-    ("ask", "Ask", "answers questions - reads, never changes"),
-];
+use crate::project::modes::MODES;
 
 /// The Presenting mode's instruction, ahead of what was said or typed.
 const PRESENTING: &str = "(Presenting: a live talk is going on. Keep what is on screen in step with it - move to the slide or section being spoken about, or make the one small change asked for. Change nothing when it already matches. Reply in one line; never stop to explain.)";

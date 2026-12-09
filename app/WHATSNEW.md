@@ -5,7 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-09T02:32:34Z · Stop always ends the turn. A message whose run never started no longer shows "thinking…" for ever: it ends after two minutes and says to resend it
 - 2026-12-09T00:37:20Z · A tab glows again while an agent on one of our own models works in it. Cove also redraws less while agents run: the glows and spinners animate at 4 frames a second, not 20
+- 2026-12-09T02:50Z · The agent calls each mode by the name in your mode selector. In Ask it says Ask, not "plan mode", and to let it make changes you switch the selector to Auto. It never asks you to "say the word". Ask answers your question. Supervised on a site's thread now edits files and runs no commands, as its description says. Before this it ran with every permission.
 - 2026-12-08T19:30Z · Format and Check in the editor. Format (Ctrl+Shift+A) runs the stack's formatter for the file: styler for R, Black for Python, rustfmt, clang-format, and VS Code's for HTML, CSS and JSON. Check (Ctrl+Shift+E) runs the language's own checker (lintr, mypy, clippy, tsc, Julia's parser and more) and lists the problems under the bar; click one to go to its line. Local models use the same tools, and Cove hands them any errors in the files they changed. `cove tools matrix` shows what works for each language.
 - 2026-12-08T18:12:46Z · New starter: plain HTML, CSS and JavaScript, with no framework and nothing to compile. Find it under Blank and Website in New project
 - 2026-12-08T17:46:58Z · Each site keeps the agent model you last picked on it. Your default model applies only the first time you open a site's agent
