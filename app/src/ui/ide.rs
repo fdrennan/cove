@@ -8092,10 +8092,11 @@ impl Ide {
         // The project in front takes its fresh mark and title too.
         if let Some(d) = self.domain.as_mut() {
             if let Some(fresh) = listed.iter().find(|x| x.host == d.host && x.path == d.path) {
-                if fresh.framework != d.framework || fresh.title != d.title || fresh.language != d.language {
+                if fresh.framework != d.framework || fresh.title != d.title || fresh.language != d.language || fresh.boxed != d.boxed {
                     d.framework = fresh.framework.clone();
                     d.title = fresh.title.clone();
                     d.language = fresh.language.clone();
+                    d.boxed = fresh.boxed;
                 }
             }
         }

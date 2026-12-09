@@ -314,7 +314,7 @@ pub const CATEGORIES: &[Category] = &[
             // app.R on its own server, or box modules on its own server.
             ready("R", "Shiny module", "A module.r the ndexr platform serves - one heading and the site's shell, live on save", SHINY_BLANK),
             ready("R", "Shiny", "app.R with ui and server, served by shiny::runApp - a slider and a plot", "r-blank-shiny"),
-            ready("R", "Shiny with box", "app/main.R and box modules under app/view/, imported with box::use - a slider and a plot", "r-blank-shiny-box"),
+            ready("R", "Shiny with box", "one site that holds many apps: app.R, then src/ with css, js and r/apps and r/packages, each a box module", "r-blank-shiny-box"),
             ready("Julia", "HTTP.jl", "A page and a handler, restarts on save", "julia-blank"),
             ready("Rust", "tiny_http", "A page and a handler; pages show on save, code after .cove/build.sh", "rust-blank"),
             ready("Rust", "WebAssembly, no bindgen", "Rust in the browser, called from a page", "rust-blank-wasm"),

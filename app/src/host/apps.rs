@@ -70,6 +70,11 @@ pub fn language(dir: &Path) -> (String, String, bool) {
 /// Node with React in its page is React; a Rust crate built as a cdylib for
 /// the browser is WebAssembly (operator, 2026-10-28: "icons of the supported
 /// frameworks ... to see what kind of app they are working on").
+/// An R app made of box modules: its app.R imports with box::use.
+pub fn boxed(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("app.R")).is_ok_and(|t| t.contains("box::use"))
+}
+
 pub fn framework(dir: &Path, language: &str) -> &'static str {
     // The start of each file is enough to find an import or a script tag.
     let head = |p: &Path| -> String {

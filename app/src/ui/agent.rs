@@ -1456,13 +1456,26 @@ impl AgentPane {
                         ui.add(egui::Label::new(RichText::new("What should we build?").size(26.0).strong().color(theme::text_strong())).wrap());
                         ui.add_space(4.0);
                         ui.add(egui::Label::new(RichText::new("One agent across all your sites: it reads and edits their files, runs code in the consoles and shows the result in App.").size(15.0).color(theme::text())).wrap());
+                    } else if d.boxed {
+                        // An R box app opens on the site that holds many apps
+                        // (operator, 2026-12-09), not on a single page.
+                        ui.add(egui::Label::new(RichText::new(format!("What apps should {} hold?", d.host)).size(26.0).strong().color(theme::text_strong())).wrap());
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(RichText::new("One site, many apps: each is a box module in src/r/apps/. Name the apps you want; the agent builds them while you watch them appear in App.").size(15.0).color(theme::text())).wrap());
                     } else {
                         ui.add(egui::Label::new(RichText::new(format!("What should {} be?", d.host)).size(26.0).strong().color(theme::text_strong())).wrap());
                         ui.add_space(4.0);
                         ui.add(egui::Label::new(RichText::new("Say it in your own words. The agent builds it while you watch it change in App.").size(15.0).color(theme::text())).wrap());
                     }
                     ui.add_space(10.0);
-                    picked = suggestions(ui, d.title == SITE_TITLE || d.title == "Blank");
+                    let ideas: &[(&'static str, &'static str)] = if self.scope_label.is_none() && d.boxed {
+                        &BOX_IDEAS
+                    } else if d.title == SITE_TITLE || d.title == "Blank" {
+                        &SITE_IDEAS
+                    } else {
+                        &SUGGESTIONS
+                    };
+                    picked = suggestions(ui, ideas);
                 }
                 let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
                 for t in &s.turns {
@@ -2508,12 +2521,23 @@ fn trust_legend(ui: &mut egui::Ui) {
 }
 
 /// Where to start, on an empty thread: a click sends it.
-const SUGGESTIONS: [&str; 5] = [
-    "What is this domain, and how is it wired together?",
-    "Check this site's identity in .cove/site/ - its name, line, colour and icon - and make it say what the site is for.",
-    "Run this domain's checks from its docs and tell me what fails.",
-    "Which stack software does this app use, and what could it use?",
-    "Add one small, useful feature to the app and show it in App.",
+const SUGGESTIONS: [(&str, &str); 5] = [
+    ("What is this domain, and how is it wired together?", "What is this domain, and how is it wired together?"),
+    ("Check this site's identity in .cove/site/ - its name, line, colour and icon - and make it say what the site is for.", "Check this site's identity in .cove/site/ - its name, line, colour and icon - and make it say what the site is for."),
+    ("Run this domain's checks from its docs and tell me what fails.", "Run this domain's checks from its docs and tell me what fails."),
+    ("Which stack software does this app use, and what could it use?", "Which stack software does this app use, and what could it use?"),
+    ("Add one small, useful feature to the app and show it in App.", "Add one small, useful feature to the app and show it in App."),
+];
+
+/// Where an R box app starts (operator, 2026-12-09): one site that holds many
+/// apps. The first lays an older box project out the way the starter
+/// (r-blank-shiny-box) is, so every one of them grows the same way.
+const BOX_IDEAS: [(&str, &str); 5] = [
+    ("Set it up to hold many apps", "This R Shiny site is built from box modules and should hold many apps. Lay it out this way, keeping everything that works: app.R at the root is the entry (options(box.path = getwd()), box::purge_cache() so a save reaches the page, box::use(src/r/main, r/log)); src/css/ and src/js/ hold the look and the browser code, served with shiny::addResourcePath as app-css and app-js (nginx owns /css/ and /js/); src/r/main.R is the site - a bar of apps, a home page with a card per app and a page per app, in a bootstrapPage with a hidden tabsetPanel; src/r/apps/ holds the apps, one box module per file, each exporting title, about, ui(id) and server(id); src/r/packages/ holds code the apps share, and registry.R there finds the apps in src/r/apps/ so main.R never names one. Turn what is here now into the first app. Keep r/log.r where it is. Make .cove/r/build.sh parse app.R and everything under src/r, update CONTEXT.md, show it in App, then ask me which apps I want next."),
+    ("Add an app", "Add an app to this site: ask me what it should do, then write it as src/r/apps/<name>.R exporting title, about, ui(id) and server(id), the same shape as the apps already there, and show it in App."),
+    ("Share code between the apps", "Find code that two or more apps in src/r/apps/ repeat, move it into a box module in src/r/packages/, import it from each app with box::use, and check every app still works in App."),
+    ("Give the site its own look", "Ask me for a colour or a feel, then give this site its own look in src/css/style.css: the bar of apps, the home page's cards and each app's page."),
+    SITE_IDEAS[3],
 ];
 
 /// The title in the node-site starter's CONTEXT.md: a person's own site, not
@@ -2532,23 +2556,14 @@ const SITE_IDEAS: [(&str, &str); 5] = [
     ("A live chart of something interesting", "Make this a page with a large animated chart of something interesting, with a control I can drag to change what it shows. Generate the data in the page."),
 ];
 
-fn suggestions(ui: &mut egui::Ui, site: bool) -> Option<&'static str> {
+fn suggestions(ui: &mut egui::Ui, ideas: &[(&'static str, &'static str)]) -> Option<&'static str> {
     let mut picked = None;
-    let mut offer = |ui: &mut egui::Ui, says: &'static str, sends: &'static str| {
-        let b = egui::Button::new(RichText::new(says).size(13.5).color(theme::text())).fill(theme::surface().gamma_multiply(0.85)).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(10).min_size(egui::vec2(ui.available_width().min(460.0), 32.0));
+    for (says, sends) in ideas {
+        let b = egui::Button::new(RichText::new(*says).size(13.5).color(theme::text())).fill(theme::surface().gamma_multiply(0.85)).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(10).min_size(egui::vec2(ui.available_width().min(460.0), 32.0));
         if ui.add(b).on_hover_text("send this to the agent").clicked() {
-            picked = Some(sends);
+            picked = Some(*sends);
         }
         ui.add_space(4.0);
-    };
-    if site {
-        for (says, sends) in SITE_IDEAS {
-            offer(ui, says, sends);
-        }
-    } else {
-        for q in SUGGESTIONS {
-            offer(ui, q, q);
-        }
     }
     picked
 }

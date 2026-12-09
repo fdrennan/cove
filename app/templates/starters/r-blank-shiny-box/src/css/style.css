@@ -1,0 +1,53 @@
+/* The site's look: the bar of apps, the home page's cards, each app's page. */
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #f6f7f9;
+  color: #1d2027;
+}
+
+.shell-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  align-items: center;
+  padding: 0.75rem 1.5rem;
+  background: #1d2027;
+}
+
+.shell-nav a {
+  color: #d5dae3;
+  text-decoration: none;
+}
+
+.shell-nav a:hover {
+  color: #ffffff;
+}
+
+.shell-nav .brand {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.app-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.app-card {
+  background: #ffffff;
+  border: 1px solid #dde1e7;
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+}
+
+.app-card h3 {
+  margin-top: 0;
+}

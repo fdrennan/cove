@@ -540,7 +540,7 @@ pub fn visible_domains(viewer: Option<&str>) -> Result<Vec<u8>, String> {
             let facts = app_kinds();
             for r in &mut rows {
                 if let Some(f) = facts.get(&r.host) {
-                    (r.app, r.language, r.framework) = (f.kind.to_owned(), f.language.clone(), f.framework.to_owned());
+                    (r.app, r.language, r.framework, r.boxed) = (f.kind.to_owned(), f.language.clone(), f.framework.to_owned(), f.boxed);
                 }
             }
             serde_json::to_vec(&rows).map_err(|e| e.to_string())?
@@ -2281,13 +2281,14 @@ pub(crate) fn domain_at(p: &Path) -> Option<crate::api::DomainInfo> {
     let language = crate::host::apps::language(p).0;
     let env_default = language_env(&language);
     let framework = framework_of(p, &language, &app).to_owned();
+    let boxed = crate::host::apps::boxed(p);
     // When the folder was made (its birth time): Connect's Created for a
     // project the registry does not list. The registry's own created_at wins
     // where there is one (app.rs connect_view) - folders were copied across
     // in the 2026-08-29 move, so their birth times say that day.
     let created = std::fs::metadata(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let (site_name, site_icon) = site_identity(p);
-    Some(crate::api::DomainInfo { host, path: p.display().to_string(), title, site_name, site_icon, module, env, target, app, owner: String::new(), modified, language, env_default, framework, created })
+    Some(crate::api::DomainInfo { host, path: p.display().to_string(), title, site_name, site_icon, module, env, target, app, owner: String::new(), modified, language, env_default, framework, boxed, created })
 }
 
 /// A domain's mark (apps.rs framework), else its app kind's: a Rust app kept
@@ -2329,6 +2330,8 @@ pub(crate) struct AppFacts {
     pub language: String,
     /// apps.rs framework: its mark's key, or "".
     pub framework: &'static str,
+    /// apps.rs boxed.
+    pub boxed: bool,
 }
 
 /// Every platform domain's app kind, language and framework, by host:
@@ -2343,7 +2346,7 @@ fn app_kinds() -> std::collections::HashMap<String, AppFacts> {
         let language = crate::host::apps::language(d).0;
         let framework = framework_of(d, &language, kind);
         if !kind.is_empty() || !language.is_empty() {
-            m.insert(h.to_owned(), AppFacts { kind, language, framework });
+            m.insert(h.to_owned(), AppFacts { kind, language, framework, boxed: crate::host::apps::boxed(d) });
         }
         true
     };

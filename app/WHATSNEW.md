@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-09 05:38Z · Shiny with box starts as one site that holds many apps: app.R, then src/ with css, js, r/apps (one box module per app) and r/packages (code they share). Its agent opens on "What apps should it hold?", and "Set it up to hold many apps" lays an older box project out the same way. Saving a box module reloads the page.
 - 2026-12-09 04:21Z · Vim keys in the editor: the V switch in the editor's bar or Alt+V. NORMAL, INSERT or VISUAL shows beside it; Esc for normal mode, i to type, :w saves, u undoes. Ctrl+S, Ctrl+Enter and copy work as before.
 - 2026-12-09T02:32:34Z · Stop always ends the turn. A message whose run never started no longer shows "thinking…" for ever: it ends after two minutes and says to resend it
 - 2026-12-09T00:37:20Z · A tab glows again while an agent on one of our own models works in it. Cove also redraws less while agents run: the glows and spinners animate at 4 frames a second, not 20

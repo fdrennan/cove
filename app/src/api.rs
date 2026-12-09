@@ -1174,6 +1174,11 @@ pub struct DomainInfo {
     /// shiny, fastapi, react, wasm, … or its language; "" = not known).
     #[serde(default)]
     pub framework: String,
+    /// An R app built from box modules (app.R imports with box::use): its
+    /// agent opens on building one site that holds many apps (operator,
+    /// 2026-12-09), not on the general suggestions.
+    #[serde(default)]
+    pub boxed: bool,
     /// When it was created (unix seconds): the registry's created_at, as
     /// host.rs visible_domains reads it; 0 = not known.
     #[serde(default)]
