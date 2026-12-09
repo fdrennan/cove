@@ -5,3 +5,4 @@
 pub(crate) mod edcomplete;
 pub(crate) mod editkeys;
 pub(crate) mod syntax;
+pub(crate) mod vim;

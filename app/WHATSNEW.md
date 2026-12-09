@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-09 04:21Z · Vim keys in the editor: the V switch in the editor's bar or Alt+V. NORMAL, INSERT or VISUAL shows beside it; Esc for normal mode, i to type, :w saves, u undoes. Ctrl+S, Ctrl+Enter and copy work as before.
 - 2026-12-09T02:32:34Z · Stop always ends the turn. A message whose run never started no longer shows "thinking…" for ever: it ends after two minutes and says to resend it
 - 2026-12-09T00:37:20Z · A tab glows again while an agent on one of our own models works in it. Cove also redraws less while agents run: the glows and spinners animate at 4 frames a second, not 20
 - 2026-12-09T02:50Z · The agent calls each mode by the name in your mode selector. In Ask it says Ask, not "plan mode", and to let it make changes you switch the selector to Auto. It never asks you to "say the word". Ask answers your question. Supervised on a site's thread now edits files and runs no commands, as its description says. Before this it ran with every permission.

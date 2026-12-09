@@ -214,6 +214,8 @@ pub enum Glyph {
     ThreadShow,
     /// Credentials and connections: a key, its ring at the left.
     Key,
+    /// Vim keys in the editor: a V over a bar, as a key cap.
+    Vim,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -348,6 +350,10 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]);
             line(&[(-3.5, -2.0), (3.5, -2.0)]);
             line(&[(-3.5, 0.5), (1.5, 0.5)]);
+        }
+        Glyph::Vim => {
+            line(&[(-5.5, -6.0), (0.0, 4.0), (5.5, -6.0)]);
+            line(&[(-6.5, 6.5), (6.5, 6.5)]);
         }
         Glyph::Key => {
             let ring: Vec<(f32, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; (-3.4 + 3.0 * a.cos(), 3.0 * a.sin()) }).collect();
@@ -598,6 +604,7 @@ pub mod ctl {
     pub const FIND: Ctl = Ctl::new(Glyph::Search, "Find", "find in this file · Ctrl+F");
     pub const FIND_FILES: Ctl = Ctl::new(Glyph::FindFiles, "Find in files", "find in every file of the project · Ctrl+Shift+F");
     pub const OUTLINE: Ctl = Ctl::new(Glyph::Outline, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition");
+    pub const VIM: Ctl = Ctl::new(Glyph::Vim, "Vim keys", "edit with vim's keys: Esc for normal mode, i to type · Alt+V");
     pub const WRAP: Ctl = Ctl::new(Glyph::Wrap, "Wrap lines", "wrap long lines to the pane's width, or stop · Alt+Z");
     pub const RUN_APP: Ctl = Ctl::new(Glyph::Play, "Run App", "start the app and show it in App");
     pub const RESTART_APP: Ctl = Ctl::new(Glyph::Refresh, "Restart App", "stop the app and start it again, shown in App");

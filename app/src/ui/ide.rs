@@ -693,6 +693,16 @@ fn set_editor_wrap(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::new("cove-editor-wrap"), on));
 }
 
+/// Vim's keys in the editor (operator, 2026-12-09: "need to be able to
+/// toggle vim in cove"), kept across sessions as Wrap is.
+fn editor_vim(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new("cove-editor-vim")).unwrap_or(false))
+}
+
+fn set_editor_vim(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("cove-editor-vim"), on));
+}
+
 /// The colours of a file syntax.rs knows.
 pub fn highlight_kind(src: &str, kind: crate::ui::editor::syntax::Kind) -> LayoutJob {
     use crate::ui::editor::syntax::Tok;
@@ -1980,6 +1990,8 @@ pub struct Ide {
     /// A snippet being filled in (an Emmet expansion): its file's editor id
     /// and placeholders, which Tab and Shift+Tab walk (editkeys.rs).
     snippet: Option<(egui::Id, crate::ui::editor::editkeys::Snippet)>,
+    /// Vim's keys in the editor, when switched on (editor/vim.rs, Alt+V).
+    vim: crate::ui::editor::vim::Vim,
     /// The verb last run, whether its Up has been routed, and the route's word.
     app_verb: String,
     /// Restart: the Start to run once the Stop it began with has worked.
@@ -2494,6 +2506,7 @@ impl Ide {
             git: Default::default(),
             edc: Default::default(),
             snippet: None,
+            vim: Default::default(),
             app_verb: String::new(),
             app_then: None,
             app_routed: false,
@@ -4235,10 +4248,32 @@ impl Ide {
             }
         }
         let mut ask_complete = false;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::V)) {
+            let on = !editor_vim(ctx);
+            set_editor_vim(ctx, on);
+            self.vim = Default::default();
+            if !on {
+                // Vim's block cursor back to a plain caret.
+                if let Some(r) = egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()) {
+                    let at: usize = r.secondary.index.min(r.primary.index).into();
+                    let mut st = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+                    st.store(ctx, id);
+                }
+            }
+        }
+        let mut vim_save = false;
         if ui.memory(|m| m.has_focus(id)) {
-            // The completion list's keys first: Enter takes a choice there.
+            // The completion list's keys first: Enter takes a choice there,
+            // and Esc closes it before it leaves vim's insert mode.
             ask_complete = self.edc.keys(ui, id);
-            self.smart_keys(ui, ctx, id);
+            let vim = editor_vim(ctx);
+            if vim {
+                vim_save = self.vim_keys(ui, ctx, id);
+            }
+            if !vim || self.vim.mode == crate::ui::editor::vim::Mode::Insert {
+                self.smart_keys(ui, ctx, id);
+            }
             run_all = take_key(ui, Key::Enter, |m| m.command && m.shift);
             run_line = !run_all && take_key(ui, Key::Enter, |m| m.command);
             // A script with `# %%` cells: Ctrl+Shift+Enter runs the cell at
@@ -4248,7 +4283,7 @@ impl Ide {
                 run_all = false;
                 run_cell = true;
             }
-            save = take_key(ui, Key::S, |m| m.command);
+            save = take_key(ui, Key::S, |m| m.command) || vim_save;
             // RStudio: Ctrl+Alt+R runs every chunk, Ctrl+Shift+K renders.
             run_chunks = take_key(ui, Key::R, |m| m.command && m.alt);
             render = take_key(ui, Key::K, |m| m.command && m.shift);
@@ -4357,6 +4392,20 @@ impl Ide {
                 let wrap_ctl = ctl::WRAP.tip(if wrap { "Wrap lines: on - long lines wrap to the pane's width · Alt+Z" } else { "Wrap lines: off - long lines run on past the pane · Alt+Z" });
                 if bar::toggle(ui, &wrap_ctl, wrap, bar::Weight::Icon).clicked() {
                     set_editor_wrap(ctx, !wrap);
+                }
+                let vim = editor_vim(ctx);
+                let vim_ctl = ctl::VIM.tip(if vim { "Vim keys: on - Esc for normal mode, i to type, :w saves · Alt+V" } else { "Vim keys: off - the editor types as it always has · Alt+V" });
+                if bar::toggle(ui, &vim_ctl, vim, bar::Weight::Icon).clicked() {
+                    set_editor_vim(ctx, !vim);
+                    self.vim = Default::default();
+                }
+                if vim {
+                    // The mode as a word, the ':' command as it is typed.
+                    let word = match &self.vim.cmd {
+                        Some(c) => format!(":{c}"),
+                        None => self.vim.mode.word().to_owned(),
+                    };
+                    ui.label(RichText::new(word).size(11.5).monospace().strong().color(theme::text_strong()));
                 }
                 let kind = if let Some(a) = appfile {
                     a.label()
@@ -4760,6 +4809,117 @@ impl Ide {
     /// Tab and Enter when it is open (edcomplete.rs `keys`), so with a list up
     /// Tab takes the choice and never indents, and without one it never
     /// takes a suggestion.
+    /// Vim's keys, before the editor sees them (editor/vim.rs). In insert
+    /// mode only Esc is vim's; in normal and visual every plain key and typed
+    /// character is, while Ctrl/Cmd keys (save, run, copy) stay the editor's.
+    /// True when :w asked to save.
+    fn vim_keys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id) -> bool {
+        use crate::ui::editor::vim::{Key as VKey, Mode, Vim};
+        let doc = &self.docs[self.cur];
+        if doc.table.is_some() || doc.preview {
+            return false;
+        }
+        if self.vim.doc != Some(id) {
+            // Another file: its own undo, starting in normal mode.
+            self.vim = Vim::default();
+            self.vim.doc = Some(id);
+            self.vim.shown = (usize::MAX, usize::MAX);
+        }
+        let Some(range) = egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()) else { return false };
+        let (sec, pri): (usize, usize) = (range.secondary.index.into(), range.primary.index.into());
+        self.vim.follow(&doc.text, sec, pri);
+        let insert = self.vim.mode == Mode::Insert;
+        let mut keys: Vec<VKey> = Vec::new();
+        ui.input_mut(|i| {
+            i.events.retain(|e| match e {
+                egui::Event::Key { key: Key::Escape, pressed, .. } => {
+                    if *pressed {
+                        keys.push(VKey::Esc);
+                    }
+                    false
+                }
+                _ if insert => true,
+                egui::Event::Key { key: Key::R, pressed, modifiers, .. } if modifiers.ctrl && !modifiers.alt => {
+                    if *pressed {
+                        keys.push(VKey::Redo);
+                    }
+                    false
+                }
+                egui::Event::Key { modifiers, .. } if modifiers.command || modifiers.alt => true,
+                egui::Event::Key { key, pressed, .. } => {
+                    if *pressed {
+                        let k = match key {
+                            Key::Enter => Some(VKey::Enter),
+                            Key::Backspace => Some(VKey::Backspace),
+                            Key::ArrowLeft => Some(VKey::Char('h')),
+                            Key::ArrowRight => Some(VKey::Char('l')),
+                            Key::ArrowUp => Some(VKey::Char('k')),
+                            Key::ArrowDown => Some(VKey::Char('j')),
+                            Key::Home => Some(VKey::Char('0')),
+                            Key::End => Some(VKey::Char('$')),
+                            Key::Delete => Some(VKey::Char('x')),
+                            _ => None,
+                        };
+                        keys.extend(k);
+                    }
+                    false
+                }
+                egui::Event::Text(t) => {
+                    keys.extend(t.chars().map(VKey::Char));
+                    false
+                }
+                // Paste and cut would change the text behind vim's back.
+                egui::Event::Paste(_) | egui::Event::Cut => false,
+                _ => true,
+            });
+        });
+        let mut save = false;
+        let mut changed = false;
+        for k in keys {
+            let at = self.vim.at;
+            if self.vim.mode == Mode::Insert && k != VKey::Esc {
+                // Typed in the same frame as the i that began insert mode
+                // ("ihello" pasted by a fast hand): into the text as typed.
+                let mut c: Vec<char> = self.docs[self.cur].text.chars().collect();
+                let at = at.min(c.len());
+                match k {
+                    VKey::Char(ch) => {
+                        c.insert(at, ch);
+                        self.vim.at = at + 1;
+                    }
+                    VKey::Enter => {
+                        c.insert(at, '\n');
+                        self.vim.at = at + 1;
+                    }
+                    VKey::Backspace if at > 0 => {
+                        c.remove(at - 1);
+                        self.vim.at = at - 1;
+                    }
+                    _ => continue,
+                }
+                self.docs[self.cur].text = c.into_iter().collect();
+                changed = true;
+                continue;
+            }
+            let out = self.vim.key(&self.docs[self.cur].text, at, k);
+            if let Some(t) = out.text {
+                self.docs[self.cur].text = t;
+                changed = true;
+            }
+            self.vim.at = out.cursor;
+            save |= out.save;
+        }
+        let (lo, hi) = self.vim.show(&self.docs[self.cur].text);
+        if (sec.min(pri), sec.max(pri)) != (lo, hi) || changed {
+            let mut st = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+            let r = if lo == hi { egui::text::CCursorRange::one(egui::text::CCursor::new(lo)) } else { egui::text::CCursorRange::two(egui::text::CCursor::new(lo), egui::text::CCursor::new(hi)) };
+            st.cursor.set_char_range(Some(r));
+            st.store(ctx, id);
+            ctx.request_repaint();
+        }
+        save
+    }
+
     fn smart_keys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id) {
         use crate::ui::editor::editkeys as ek;
         let list = self.edc.open();
