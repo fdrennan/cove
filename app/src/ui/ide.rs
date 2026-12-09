@@ -116,7 +116,7 @@ fn project_row(ui: &mut egui::Ui, d: &DomainInfo, on: bool, fav: bool, f: RowFac
         let a = 0.55 + 0.45 * ((t * 3.0).sin() as f32 * 0.5 + 0.5);
         p.circle_filled(mark.right_top() + egui::vec2(-2.0, 3.0), 5.0, theme::surface());
         p.circle_filled(mark.right_top() + egui::vec2(-2.0, 3.0), 4.0, theme::ok().gamma_multiply(a));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        theme::animate(ui.ctx());
     }
     // The star at the right: a click on it adds or removes the favorite,
     // never opens the project.
@@ -325,7 +325,7 @@ fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: boo
         let c = icon_rect.right_top() + egui::vec2(-1.0, 2.0);
         p.circle_filled(c, 4.5, theme::surface());
         p.circle_filled(c, 3.5, theme::ok().gamma_multiply(a));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        theme::animate(ui.ctx());
     }
     x += 22.0;
     // A ray or a finger has no hover to show it with (device.rs): there it
@@ -7278,8 +7278,8 @@ impl Ide {
         if let Some(f) = &now {
             // The file the agent is writing, as it writes it: a click goes to
             // its folder and opens it.
-            let pulse = 0.55 + 0.45 * (ctx.input(|i| i.time) * 4.0).sin().abs() as f32;
-            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            let pulse = 0.55 + 0.45 * (ctx.input(|i| i.time) * 2.0).sin().abs() as f32;
+            theme::animate(ctx);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 3)).fill(theme::primary().gamma_multiply(0.10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let r = ui.add(egui::Label::new(RichText::new(format!("✎ agent editing  {}", in_project(&host, f).trim_start_matches('/'))).monospace().size(11.5).color(theme::primary().gamma_multiply(pulse))).truncate().sense(egui::Sense::click()));

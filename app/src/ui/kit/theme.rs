@@ -143,12 +143,24 @@ pub fn ok() -> Color32 {
 /// different color". The running dot stays as well.
 pub fn working_glow(ui: &egui::Ui, p: &egui::Painter, rect: egui::Rect, corners: egui::CornerRadius) {
     let t = ui.input(|i| i.time);
-    // 0..1 and back over 1.6 s.
-    let k = ((t * std::f64::consts::TAU / 1.6).sin() as f32) * 0.5 + 0.5;
+    // 0..1 and back over 2.4 s: slow enough to look smooth at ANIM_FRAME.
+    let k = ((t * std::f64::consts::TAU / 2.4).sin() as f32) * 0.5 + 0.5;
     let c = warn();
     p.rect_filled(rect, corners, c.gamma_multiply(0.08 + 0.14 * k));
     p.rect_stroke(rect.shrink(1.0), corners, egui::Stroke::new(1.5, c.gamma_multiply(0.45 + 0.45 * k)), egui::StrokeKind::Inside);
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    animate(ui.ctx());
+}
+
+/// How often a decorative animation - a glow, a pulsing dot, a spinner - asks
+/// for the next frame. Every frame draws all of Cove again, the agent's whole
+/// thread with it: at 50 ms a running agent cost 20 full frames a second for a
+/// light, while the person's clicks waited behind them (operator, 2026-12-09:
+/// "make sure ... we arent degredating the efficiency"). Text arriving from a
+/// run still repaints at once; only the ornaments go at this pace.
+pub const ANIM_FRAME: std::time::Duration = std::time::Duration::from_millis(250);
+
+pub fn animate(ctx: &egui::Context) {
+    ctx.request_repaint_after(ANIM_FRAME);
 }
 pub fn warn() -> Color32 {
     vision_color(Role::Warn).unwrap_or_else(|| rgb(pal().warn))
@@ -432,7 +444,7 @@ pub fn state_mark(ui: &mut egui::Ui, st: State, word: &str) -> Response {
                 c + egui::vec2(a.cos(), a.sin()) * 5.0
             }).collect();
             p.add(egui::Shape::line(pts, Stroke::new(2.0, col)));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            animate(ui.ctx());
         }
         State::Good => {
             p.circle_filled(c, 4.5, col);

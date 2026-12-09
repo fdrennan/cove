@@ -5008,11 +5008,33 @@ pub fn agent_busy(owner: &str, domains: &[String]) -> std::collections::BTreeMap
 /// The runs going among a thread's newest few.
 fn busy_in(runs: &Path, thread: &Path) -> u32 {
     const NEWEST: usize = 6;
+    thread_runs(thread).iter().rev().take(NEWEST).filter(|id| !runs.join(format!("{id}.done")).exists() && runs.join(format!("{id}.stream")).exists() && !run_gone(runs, id)).count() as u32
+}
+
+/// When a run started, in Unix seconds, read from its id: Claude's runs are
+/// "YYYYMMDD-HHMMSS-…" (UTC), the local models' "<unix seconds>-<nanos>-local"
+/// (localagent.rs new_id). Sorted as text, every local run fell below every
+/// Claude run, so a thread with six Claude runs never showed its local run as
+/// working and its tab lost the glow (operator, 2026-12-09: "clearly running
+/// yet no indicators").
+fn run_started(id: &str) -> u64 {
+    let mut p = id.split('-');
+    let (a, b) = (p.next().unwrap_or(""), p.next().unwrap_or(""));
+    let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if a.len() == 8 && b.len() == 6 && digits(a) && digits(b) {
+        return secrets::unix_of(&format!("{}-{}-{}T{}:{}:{}Z", &a[..4], &a[4..6], &a[6..], &b[..2], &b[2..4], &b[4..])).unwrap_or(0);
+    }
+    a.parse().unwrap_or(0)
+}
+
+/// A thread's run ids, oldest first.
+fn thread_runs(thread: &Path) -> Vec<String> {
     let mut ids: Vec<String> = std::fs::read_dir(thread)
         .map(|r| r.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".prompt")).map(str::to_owned)).collect())
         .unwrap_or_default();
-    ids.sort();
-    ids.iter().rev().take(NEWEST).filter(|id| valid_run_id(id) && !runs.join(format!("{id}.done")).exists() && runs.join(format!("{id}.stream")).exists() && !run_gone(runs, id)).count() as u32
+    ids.retain(|id| valid_run_id(id));
+    ids.sort_by_cached_key(|id| (run_started(id), id.clone()));
+    ids
 }
 
 /// Whether run `id` is a turn of `owner`'s thread for `domain` - its .prompt
@@ -5030,14 +5052,10 @@ pub fn agent_history_as(owner: &str, domain: &str) -> Result<Vec<crate::api::Age
         return Err(format!("{domain}: not a domain name"));
     }
     let td = thread_dir_as(owner, &domain)?;
-    let mut ids: Vec<String> = std::fs::read_dir(&td)
-        .map(|r| r.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".prompt")).map(str::to_owned)).collect())
-        .unwrap_or_default();
-    ids.sort();
+    let ids = thread_runs(&td);
     let from = ids.len().saturating_sub(12);
     Ok(ids[from..]
         .iter()
-        .filter(|id| valid_run_id(id))
         .map(|id| {
             let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
             let chunk = agent_poll(id, 0).unwrap_or_default();
@@ -5882,6 +5900,21 @@ mod tests {
         let module = super::brief_text("x.ndexr.io", "APP_LANGUAGE=r\nAPP_KIND=module\n");
         assert!(module.contains("a saved change is live") && !module.contains("down.sh"), "{module}");
         assert!(super::project_brief("nobody-here", "no-such-project.ndexr.io").is_none());
+    }
+
+    #[test]
+    fn a_threads_runs_are_ordered_by_when_they_started_whatever_made_them() {
+        // Two real ids from /srv/ndexr/host_runs, 12 minutes apart (2026-12-09).
+        assert_eq!(super::run_started("1796775168-893682020-local"), 1796775168);
+        assert_eq!(super::run_started("20261209-002459-claude_sub-opus"), 1796775899);
+        let td = std::env::temp_dir().join(format!("cove-thread-order-{}", std::process::id()));
+        std::fs::create_dir_all(&td).unwrap();
+        for id in ["20261208-180240-claude_sub-opus", "1796775168-893682020-local", "20261209-002459-claude_sub-opus", "1796774732-675173348-local"] {
+            std::fs::write(td.join(format!("{id}.prompt")), "x").unwrap();
+        }
+        let order = super::thread_runs(&td);
+        std::fs::remove_dir_all(&td).unwrap();
+        assert_eq!(order, ["20261208-180240-claude_sub-opus", "1796774732-675173348-local", "1796775168-893682020-local", "20261209-002459-claude_sub-opus"]);
     }
 
     #[test]
