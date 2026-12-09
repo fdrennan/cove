@@ -13,25 +13,28 @@ ui <- function(id) {
   ns <- NS(id)
   apps <- registry$apps()
   card <- function(a) {
-    div(class = "app-card",
+    div(class = "app-card", `data-cove-source` = a$file,
       h3(a$title),
       p(a$about),
       actionButton(ns(paste0("open_", a$id)), "Open", class = "btn-primary")
     )
   }
   pages <- c(
-    list(tabPanelBody("home",
+    # data-cove-source names the file behind each page, so Cove's Files and
+    # Editor follow what is open (src/js/cove-source.js).
+    list(tabPanelBody("home", div(`data-cove-source` = "src/r/main.R", `data-cove-page` = "",
       h1("__HOST__"),
       p(class = "lead", sprintf("%d app%s", length(apps), if (length(apps) == 1) "" else "s")),
       div(class = "app-cards", lapply(apps, card))
-    )),
-    lapply(apps, function(a) tabPanelBody(a$id, h1(a$title), a$module$ui(ns(a$id))))
+    ))),
+    lapply(apps, function(a) tabPanelBody(a$id, div(`data-cove-source` = a$file, `data-cove-page` = "", h1(a$title), a$module$ui(ns(a$id)))))
   )
   # bootstrapPage brings Bootstrap, which hides every page but the one shown.
   bootstrapPage(
     tags$head(
       tags$link(rel = "stylesheet", href = "app-css/style.css"),
-      tags$script(src = "app-js/app.js")
+      tags$script(src = "app-js/app.js"),
+      tags$script(src = "app-js/cove-source.js")
     ),
     tags$nav(class = "shell-nav",
       actionLink(ns("home"), "All apps", class = "brand"),

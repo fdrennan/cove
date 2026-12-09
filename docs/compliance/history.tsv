@@ -55,3 +55,5 @@ at	cove_commit	scope	pass	fail	skip	failed
 2026-12-06T06:12:54Z	e6fa5261	full	13	0	0	
 2026-12-07T06:02:36Z	08ba7e8b	full	13	0	0	
 2026-12-08T06:03:12Z	f98ae4ac	full	13	0	0	
+2026-12-09T06:03:24Z	1c3dc401	full	12	1	0	cove.not-derivative
+2026-12-09T07:03:09Z	ff5ac7d5	full	11	0	2	

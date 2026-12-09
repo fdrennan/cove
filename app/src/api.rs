@@ -507,6 +507,12 @@ pub enum Query {
     /// name - registry row, ownership and vhost (assets/release-project.sh,
     /// run by `cove multiuser`).
     ProjectRelease { host: String },
+    /// Rename a published project (assets/rename-project.sh, run by `cove
+    /// multiuser` as a job): its folder, its name in the registry and on the
+    /// web, and the old address left as a 301 to the new one. `ProjectRenameJob`
+    /// follows it.
+    ProjectRename { from: String, to: String },
+    ProjectRenameJob,
     /// An EasyBuild module's easyconfig (host.rs `easyconfig`): the one it
     /// was built from when it is installed, else the suite's recipe for it.
     Easyconfig { name: String, version: String },

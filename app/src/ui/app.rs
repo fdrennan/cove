@@ -182,6 +182,10 @@ struct Saved {
     /// was read: then `dock`, the corners it was saved in, makes it.
     #[serde(default = "no_grid")]
     grid: Grid,
+    /// The default `grid` was made from (dock.rs LAYOUT; 0 = before
+    /// 2026-12-09): an older one opens once on today's default.
+    #[serde(default)]
+    layout: u32,
     #[serde(default)]
     dock: Corners,
     /// The domain this person was in, and the files open in each domain:
@@ -505,8 +509,15 @@ impl App {
             saved.grid = Grid::from_corners(&saved.dock.cells, &saved.dock.front, saved.split_x);
         }
         saved.grid.mend();
-        // Cove opens on the agent, then Inputs and Files beside it - and not
-        // zoomed into another tab a saved layout left full-window.
+        // Everyone onto the three-column default once (operator, 2026-12-09:
+        // "needs to be the default across all domains"); what they make of
+        // it after is theirs.
+        if saved.layout < crate::ui::ide::dock::LAYOUT {
+            saved.grid = Grid::default();
+            saved.layout = crate::ui::ide::dock::LAYOUT;
+        }
+        // Cove opens on the agent - and not zoomed into another tab a saved
+        // layout left full-window.
         saved.grid.agents_first();
         if saved.zoom_tab.is_some_and(|t| t != Tab::Agents) {
             saved.zoom_tab = None;
@@ -5351,6 +5362,7 @@ impl eframe::App for App {
         self.storage_dialog(ctx);
         self.project_settings_dialog(ctx);
         self.ide.push_dialog(ctx);
+        self.ide.rename_dialog(ctx);
         if !crate::backend::session_ended() {
             let env = crate::ui::setup::Env {
                 backend: &self.backend,
@@ -5585,14 +5597,12 @@ mod dock_tests {
         let mut old = Grid::from_corners(&cells, &[Some(Tab::Terminal), Some(Tab::Agents), None, None], None);
         old.agents_first();
         assert!(old.find(Tab::Terminal).is_none());
-        assert_eq!(old.win((0, 0)).unwrap().tabs[..3], [Tab::Agents, Tab::Console, Tab::Files]);
-        assert_eq!(old.win((0, 0)).unwrap().front, Some(Tab::Agents));
-        assert_eq!(old.win((1, 0)).unwrap().front, Some(Tab::App));
+        assert_eq!(old.win(old.find(Tab::Agents).unwrap()).unwrap().front, Some(Tab::Agents));
     }
 
     #[test]
     fn windows_lay_out_by_their_shares() {
-        let g = Grid::default().dropped(Tab::Plots, Drop::Col(1)).dropped(Tab::Viewer, Drop::Row(1, 1));
+        let g = crate::ui::ide::dock::tests::two().dropped(Tab::Plots, Drop::Col(1)).dropped(Tab::Viewer, Drop::Row(1, 1));
         let a = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0 + 2.0 * win_gap(), 800.0 + win_gap()));
         let (wins, gaps) = grid_rects(a, &g);
         assert_eq!(wins.len(), 4);

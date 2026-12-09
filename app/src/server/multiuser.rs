@@ -1036,6 +1036,11 @@ const ROUTE_APP: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/asset
 /// ownership, vhost.
 const RELEASE_PROJECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/release-project.sh"));
 
+/// app/assets/rename-project.sh, compiled in (Query::ProjectRename): a
+/// published project's new name - folder, registry, vhost and a 301 from the
+/// old one - as a job.
+const RENAME_PROJECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/rename-project.sh"));
+
 /// app/assets/set-access.sh, compiled in (Query::AppAccess): who may open a
 /// domain, in the registry and, for an app on a port, in its vhost's gate.
 const SET_ACCESS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/set-access.sh"));
@@ -1216,6 +1221,35 @@ fn release_project(host: &str, user: &str, admin: bool) -> Result<String, String
     let out = Command::new("bash").arg(&script).args([host, user, if admin { "1" } else { "0" }]).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if out.status.success() { Ok(text) } else { Err(if text.is_empty() { String::from_utf8_lossy(&out.stderr).trim().to_owned() } else { text }) }
+}
+
+/// One Rename job slot per person.
+fn rename_kind(user: &str) -> &'static str {
+    static KINDS: std::sync::OnceLock<Mutex<HashMap<String, &'static str>>> = std::sync::OnceLock::new();
+    let mut m = KINDS.get_or_init(Default::default).lock().unwrap();
+    m.entry(user.to_owned()).or_insert_with(|| Box::leak(format!("rename {user}").into_boxed_str()))
+}
+
+/// Start the rename of `from` (at `dir`) to `to` as `owner`'s job. route-app.sh
+/// is written beside it: the rename routes the new name the way Up does.
+fn rename_project(owner: &str, account: &str, from: &str, to: &str, dir: &str, admin: bool) -> Result<crate::api::JobView, String> {
+    use std::os::unix::fs::PermissionsExt;
+    if !valid_user(owner) || !valid_user(account) || !crate::host::is_host_name(from) || !crate::host::is_host_name(to) || !to.ends_with(".ndexr.io") {
+        return Err(format!("{to}: a new name is a name under ndexr.io"));
+    }
+    if let Some(m) = crate::api::posit_mark(to) {
+        return Err(crate::api::posit_mark_words(to, m));
+    }
+    let d = Path::new("/run/cove");
+    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    for (name, body) in [("rename-project.sh", RENAME_PROJECT), ("route-app.sh", ROUTE_APP)] {
+        let f = d.join(name);
+        std::fs::write(&f, body).map_err(|e| format!("{}: {e}", f.display()))?;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    let q = crate::api::shell_quote;
+    let cmd = format!("bash /run/cove/rename-project.sh {} {} {} {} {} {}", q(from), q(to), q(owner), q(account), q(dir), if admin { "1" } else { "0" });
+    crate::host::stack::jobs::start(rename_kind(owner), format!("rename {from} to {to}"), cmd, None)
 }
 
 fn route_app(host: &str, user: &str, dir: &str) -> Result<String, String> {
@@ -1579,7 +1613,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             }
             r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
-        _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
+        _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::ProjectRename { .. } | Query::ProjectRenameJob | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => crate::host::agent_run_as(owner, domain, prompt, model, cwd.as_deref(), mode.as_deref()).map(|run| {
             started_runs().lock().unwrap().insert(run.clone(), owner.to_owned());
             serde_json::Value::String(run)
@@ -1701,6 +1735,18 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             audit(ctx, owner, "project-delete", &format!("{h} {}", match &r { Ok(_) => "released".to_owned(), Err(e) => e.lines().last().unwrap_or("refused").to_owned() }));
             r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
+        Query::ProjectRename { from, to } => {
+            let (f, t) = (from.trim().to_ascii_lowercase(), to.trim().to_ascii_lowercase());
+            match domain_for(owner, &account, &f) {
+                None => Err(not_yours(&f)),
+                Some(path) => {
+                    let r = rename_project(owner, &account.name, &f, &t, &crate::host::platform_paths(owner, &path), ndexr_admin_cached(owner));
+                    audit(ctx, owner, "project-rename", &format!("{f} -> {t} {}", if r.is_ok() { "started" } else { "refused" }));
+                    r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                }
+            }
+        }
+        Query::ProjectRenameJob => serde_json::to_value(crate::host::stack::jobs::view(rename_kind(owner))).map_err(|e| e.to_string()),
         Query::AppRoute { host } => {
             let h = host.trim().to_ascii_lowercase();
             match domain_for(owner, &account, &h) {

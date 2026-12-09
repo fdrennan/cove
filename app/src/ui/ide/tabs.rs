@@ -182,6 +182,18 @@ impl Tabs {
         }
     }
 
+    /// A project renamed (Query::ProjectRename): its new name takes the old
+    /// one's place everywhere the tabs know it - its tab, pin and star.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        for list in [&mut self.open, &mut self.pinned, &mut self.favorites, &mut self.closed] {
+            for h in list.iter_mut() {
+                if h == from {
+                    *h = to.to_owned();
+                }
+            }
+        }
+    }
+
     /// The name on a tab: the host less ".ndexr.io".
     pub fn short(host: &str) -> &str {
         host.strip_suffix(".ndexr.io").or_else(|| host.strip_suffix(LOCAL)).unwrap_or(host)
@@ -209,6 +221,16 @@ mod tests {
     }
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn a_renamed_project_keeps_its_place_pin_and_star() {
+        let mut t = tabs(&["a.ndexr.io", "nasa.ndexr.io", "b.ndexr.io"]);
+        t.pinned = v(&["nasa.ndexr.io"]);
+        t.favorites = v(&["nasa.ndexr.io"]);
+        t.rename("nasa.ndexr.io", "roman.ndexr.io");
+        assert_eq!(t.open, v(&["a.ndexr.io", "roman.ndexr.io", "b.ndexr.io"]));
+        assert!(t.is_pinned("roman.ndexr.io") && t.is_favorite("roman.ndexr.io"));
     }
 
     #[test]

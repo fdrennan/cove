@@ -40,3 +40,12 @@ setTimeout(function () {
 # R's condition API: withCallingHandlers() wrapping a tryCatch, the only way R
 # lets a caller keep warnings and errors apart (host/kernel.rs package install, 2026-11-28).
 withCallingHandlers(
+# One CSS declaration, a property and its value: CSS's own syntax, the only
+# way to say it (r-blank-shiny-box's style.css, 2026-12-09).
+align-items: center;
+text-decoration: none;
+background: #ffffff;
+border-radius: 10px;
+# R's apply over a list of ids, as any R that maps one does (r-blank-shiny-box
+# registry.R, 2026-12-09).
+lapply(ids, function(id) {

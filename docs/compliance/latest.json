@@ -1,10 +1,10 @@
 {
-  "at": "2026-12-08T06:03:12Z",
-  "cove_commit": "f98ae4ac",
+  "at": "2026-12-09T07:03:09Z",
+  "cove_commit": "ff5ac7d5",
   "counts": {
-    "pass": 13,
+    "pass": 11,
     "fail": 0,
-    "skip": 0
+    "skip": 2
   },
   "checks": [
     {
@@ -24,11 +24,11 @@
       "tool": "Cove",
       "duty": "Every crate linked into Cove is usable under a permissive licence (nothing copyleft reaches Cove's code)",
       "gate": true,
-      "status": "pass",
-      "evidence": "515 of 515 crates resolve to an allowed licence",
+      "status": "skip",
+      "evidence": "no cargo metadata given (--metadata)",
       "check": "cove.dependency-licences",
       "product": "cove",
-      "summary": "515 of 515 crates resolve to an allowed licence",
+      "summary": "no cargo metadata given (--metadata)",
       "details": {}
     },
     {
@@ -36,11 +36,11 @@
       "tool": "Cove",
       "duty": "THIRD-PARTY-NOTICES.txt matches the Cargo.lock being built",
       "gate": true,
-      "status": "pass",
-      "evidence": "dependencies sha256 e0b4e3a9d3336c71; file current; 454 crates from their own notice files, 61 from canonical texts",
+      "status": "skip",
+      "evidence": "no cargo metadata given (--metadata)",
       "check": "cove.notices-current",
       "product": "cove",
-      "summary": "dependencies sha256 e0b4e3a9d3336c71; file current; 454 crates from their own notice files, 61 from canonical texts",
+      "summary": "no cargo metadata given (--metadata)",
       "details": {}
     },
     {
@@ -61,14 +61,14 @@
       "duty": "No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "92206 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "evidence": "94847 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "92206 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 27 allow-listed generic lines; no other match",
+      "summary": "94847 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 92206,
+        "cove_lines": 94847,
         "reference_lines": 408860,
-        "allow_listed": 27,
+        "allow_listed": 32,
         "matches": []
       }
     },
@@ -78,10 +78,10 @@
       "duty": "No Posit mark (RStudio, Posit, Positron, Shiny) in any served ndexr hostname",
       "gate": true,
       "status": "pass",
-      "evidence": "501 vhosts, none names a Posit mark",
+      "evidence": "505 vhosts, none names a Posit mark",
       "check": "platform.no-marks-in-hostnames",
       "product": "platform",
-      "summary": "501 vhosts, none names a Posit mark",
+      "summary": "505 vhosts, none names a Posit mark",
       "details": {}
     },
     {

@@ -110,7 +110,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Messenger { ask } => serde_json::to_value(crate::host::messenger::answer(&session_owner(), ask)?),
         Query::InboxAct { act } => Ok(crate::host::messages::act(&session_owner(), act)?),
         Query::ProjectNames { names } => serde_json::to_value(crate::host::messages::project_names(&session_owner(), names)?),
-        Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::AppAccess { .. } | Query::SitePassword { .. } => return Err("apps are routed from cove.ndexr.io, where they are served".into()),
+        Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::ProjectRename { .. } | Query::ProjectRenameJob | Query::AppAccess { .. } | Query::SitePassword { .. } => return Err("apps are routed from cove.ndexr.io, where they are served".into()),
         Query::AppSupervision { .. } => return Err("apps are kept up by `cove multiuser`, not by this server".into()),
         // Build / Up / Down (apps.rs): the project's own scripts, run here as
         // the person - in a cove.ndexr.io session and on a desktop alike.

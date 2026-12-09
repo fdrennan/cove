@@ -64,19 +64,27 @@ pub struct Grid {
 }
 
 impl Default for Grid {
-    /// Agents first and in front, then Inputs, then Files (operator,
-    /// 2026-10-18: "it should say agents, inputs, files, and it should always
-    /// start with agents"); the domain's site, its environment, the stack,
-    /// plots, the Viewer and the account on the right.
+    /// Three columns (operator, 2026-12-09: "this window layout of agents
+    /// (files/editor) and App needs to be the default across all domains"):
+    /// the agent on the left; Files over the Editor in the middle; and on the
+    /// right the site in App, in front of its Logs, Jobs, Environment, Plots,
+    /// Viewer, Settings and the Console.
     fn default() -> Self {
-        let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files, Tab::Editor], front: Some(Tab::Agents) };
         let right = Win {
-            tabs: vec![Tab::App, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account],
+            tabs: vec![Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account, Tab::Console, Tab::App],
             front: Some(Tab::App),
         };
-        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]] }
+        Grid {
+            cols: vec![vec![Win::of(Tab::Agents)], vec![Win::of(Tab::Files), Win::of(Tab::Editor)], vec![right]],
+            widths: vec![0.27, 0.31, 0.42],
+            heights: vec![vec![1.0], vec![0.45, 0.55], vec![1.0]],
+        }
     }
 }
+
+/// Which default a saved layout was made from: below this, Cove opens on the
+/// default above once, and then keeps what the person makes of it.
+pub const LAYOUT: u32 = 2;
 
 impl Grid {
     /// The 2×2 corners a layout was saved in before 2026-10-19 (top-left,
@@ -284,18 +292,16 @@ impl Grid {
     /// layout saved earlier kept opening on Files and CONTEXT.md (operator,
     /// 2026-10-18).
     pub fn agents_first(&mut self) {
-        const FIRST: [Tab; 4] = [Tab::Agents, Tab::Console, Tab::Files, Tab::Editor];
-        let home = self.find(Tab::Console).unwrap_or((0, 0));
-        for col in &mut self.cols {
-            for w in col.iter_mut() {
-                w.tabs.retain(|t| !FIRST.contains(t));
+        // Cove opens on the agent, wherever the person put it: Agents is in
+        // front of its window, and a layout without it gets it back at the
+        // far left. The other tabs stay where they were put - until
+        // 2026-12-09 Console, Files and the Editor were pulled in beside it
+        // at every start, which undid any layout that separated them.
+        if self.find(Tab::Agents).is_none() {
+            if let Some(w) = self.win_mut((0, 0)) {
+                w.tabs.insert(0, Tab::Agents);
             }
         }
-        if let Some(w) = self.win_mut(home) {
-            w.tabs.splice(0..0, FIRST);
-        }
-        self.prune();
-        self.fix_sizes();
         for col in &mut self.cols {
             for w in col.iter_mut() {
                 w.front = w.shown();
@@ -308,8 +314,15 @@ impl Grid {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The two-column default from before 2026-12-09: the drag tests' ground.
+    pub(crate) fn two() -> Grid {
+        let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files, Tab::Editor], front: Some(Tab::Agents) };
+        let right = Win { tabs: vec![Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account], front: Some(Tab::App) };
+        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]] }
+    }
 
     fn tabs(g: &Grid) -> Vec<Vec<Vec<Tab>>> {
         g.cols.iter().map(|c| c.iter().map(|w| w.tabs.clone()).collect()).collect()
@@ -317,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_tab_dropped_on_a_window_joins_it() {
-        let g = Grid::default().dropped(Tab::Plots, Drop::Join(0, 0));
+        let g = two().dropped(Tab::Plots, Drop::Join(0, 0));
         assert_eq!(g.find(Tab::Plots), Some((0, 0)));
         assert_eq!(g.win((0, 0)).unwrap().front, Some(Tab::Plots));
         assert!(!g.win((1, 0)).unwrap().tabs.contains(&Tab::Plots));
@@ -325,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_middle_column_opens_between_two_and_no_fourth() {
-        let g = Grid::default().dropped(Tab::Plots, Drop::Col(1));
+        let g = two().dropped(Tab::Plots, Drop::Col(1));
         assert_eq!(g.cols.len(), 3);
         assert_eq!(g.find(Tab::Plots), Some((1, 0)));
         assert!(g.widths.iter().all(|w| (*w - 1.0 / 3.0).abs() < 1e-4), "{:?}", g.widths);
@@ -341,7 +354,7 @@ mod tests {
 
     #[test]
     fn windows_stack_three_high_in_a_column() {
-        let g = Grid::default().dropped(Tab::Plots, Drop::Row(1, 1)).dropped(Tab::Viewer, Drop::Row(1, 0));
+        let g = two().dropped(Tab::Plots, Drop::Row(1, 1)).dropped(Tab::Viewer, Drop::Row(1, 0));
         assert_eq!(tabs(&g)[1].len(), 3);
         assert_eq!(g.find(Tab::Viewer), Some((1, 0)));
         assert_eq!(g.find(Tab::Plots), Some((1, 2)));
@@ -368,18 +381,36 @@ mod tests {
     }
 
     #[test]
-    fn agents_first_survives_any_layout() {
-        let mut g = Grid::default().dropped(Tab::Agents, Drop::Col(2)).dropped(Tab::Files, Drop::Row(1, 1));
+    fn agents_first_keeps_the_layout_and_fronts_the_agent() {
+        let mut g = Grid::default();
+        g.bring(Tab::Files, false);
         g.agents_first();
-        assert_eq!(g.win(g.find(Tab::Console).unwrap()).unwrap().tabs[..3], [Tab::Agents, Tab::Console, Tab::Files]);
-        assert_eq!(g.win(g.find(Tab::Agents).unwrap()).unwrap().front, Some(Tab::Agents));
-        assert!(g.cols.iter().all(|c| c.iter().all(|w| !w.tabs.is_empty())));
+        assert_eq!(g, Grid::default(), "the default is left as it is");
+        let mut moved = two().dropped(Tab::Agents, Drop::Col(2)).dropped(Tab::Files, Drop::Row(1, 1));
+        let before = tabs(&moved);
+        moved.agents_first();
+        assert_eq!(tabs(&moved), before, "nothing is pulled together");
+        assert_eq!(moved.win(moved.find(Tab::Agents).unwrap()).unwrap().front, Some(Tab::Agents));
+    }
+
+    #[test]
+    fn the_default_is_agents_files_over_editor_and_app() {
+        let mut g = Grid::default();
+        assert_eq!(tabs(&g)[0], vec![vec![Tab::Agents]]);
+        assert_eq!(tabs(&g)[1], vec![vec![Tab::Files], vec![Tab::Editor]]);
+        assert_eq!(g.win((2, 0)).unwrap().front, Some(Tab::App));
+        let before = g.clone();
+        g.mend();
+        assert_eq!(g, before, "mend leaves it as it is");
+        for t in Tab::ALL {
+            assert!(g.find(t).is_some(), "{t:?}");
+        }
     }
 
     /// A layout saved with Install (removed 2026-12-03) loads without it.
     #[test]
     fn a_saved_install_tab_leaves() {
-        let mut g = Grid::default();
+        let mut g = two();
         g.cols[1][0].tabs.insert(1, Tab::Install);
         g.mend();
         assert!(g.find(Tab::Install).is_none());

@@ -23,9 +23,11 @@ pub(crate) mod account_tab;
 pub(crate) mod sidebar;
 pub(crate) mod db;
 pub(crate) mod dock;
+pub(crate) mod follow;
 pub(crate) mod gitview;
 pub(crate) mod jobs;
 pub(crate) mod localstack;
+pub(crate) mod rename;
 pub(crate) mod settings_tab;
 pub(crate) mod tabs;
 pub(crate) mod term;
@@ -240,6 +242,7 @@ enum TabAct {
     Move(String, bool),
     Nudge(String, isize),
     Close(Vec<String>),
+    Rename(String),
 }
 
 struct TabResp {
@@ -1943,6 +1946,8 @@ pub struct Ide {
     choosing: Option<Choosing>,
     /// The New project dialog's name, while it is open (new_project_dialog).
     naming: Option<String>,
+    /// The tab menu's Rename window (ide/rename.rs), while it is open.
+    renaming: Option<rename::Renaming>,
     /// The open project's Build / Up / Down (app_strip, Query::AppAction):
     /// what it is and whether it runs, asked every 10 s and after each job;
     /// the job in its domain's slot; and whether its log is open.
@@ -2484,6 +2489,7 @@ impl Ide {
             launch: None,
             choosing: None,
             naming: None,
+            renaming: None,
             app_status: Default::default(),
             app_status_kept: Default::default(),
             run_log: Default::default(),
@@ -8357,6 +8363,12 @@ impl Ide {
             }
             ui.label(RichText::new("or drag the tab").size(12.5).color(theme::text()));
         }
+        // Rename: on the server that serves it (cove.ndexr.io), where the
+        // name is published.
+        if !self.backend.is_local() {
+            theme::menu_sep(ui);
+            item(ui, true, "Rename…".into(), TabAct::Rename(h.clone()));
+        }
         theme::menu_sep(ui);
         item(ui, true, "Close tab".into(), TabAct::Close(vec![h.clone()]));
         let others = self.tabs.others(host);
@@ -8391,6 +8403,7 @@ impl Ide {
             TabAct::Reload => self.site_seq += 1,
             TabAct::Outside(h) => crate::ui::kit::links::new_tab(ctx, format!("https://{h}/")),
             TabAct::Copy(h) => ctx.copy_text(format!("https://{h}/")),
+            TabAct::Rename(h) => self.start_rename(&h),
             TabAct::Pin(h) => self.tabs.toggle_pin(&h),
             TabAct::Favorite(h) => self.tabs.toggle_favorite(&h),
             TabAct::Live(h) => {
@@ -8684,6 +8697,8 @@ impl Ide {
     /// second half) and draws its windows (Git, the job log) every frame. Its
     /// controls are the App pane's toolbar (app_inline).
     pub fn app_strip(&mut self, ctx: &egui::Context) {
+        // The App's site naming the file behind what was clicked (ide/follow.rs).
+        self.follow_app(ctx);
         // Background jobs: followed every frame; a job just started (Publish)
         // brings the Jobs tab forward on it.
         let b = self.backend.clone();

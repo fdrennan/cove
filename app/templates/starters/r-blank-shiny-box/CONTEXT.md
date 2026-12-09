@@ -18,6 +18,9 @@ from the ndexr stack.
   - registry.R - finds the apps in src/r/apps/
 - src/css/style.css - the look, served at `app-css/`
 - src/js/app.js - browser code, served at `app-js/`
+- src/js/cove-source.js - tells Cove which file draws the page on screen, so
+  Cove's Files and Editor follow the App: every page is marked
+  `data-cove-source="<its file>"` and `data-cove-page`
 - r/log.r - Cove's logger
 - .cove/ - how Cove builds, starts and stops it (APP-CONTRACT.md)
 
