@@ -20,11 +20,11 @@ if systemctl --user cat "$unit" >/dev/null 2>&1; then
 fi
 
 pid="$(cat .cove/run/app.pid 2>/dev/null || true)"
-# No pid file, but something serves the port: stop that process's group. A lost
-# pid file made Down say "not running" while the app served (2026-12-03).
-if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
-  held="$(ss -ltnpH "sport = :${APP_PORT:-0}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
-  [ -n "$held" ] && pid="$(ps -o pgid= -p "$held" | tr -d ' ')"
+# Check if something is listening on the port first, before checking the pid file.
+# A stale or missing pid file made Down say "not running" while the app served (2026-12-03).
+held="$(ss -ltnpH "sport = :${APP_PORT:-0}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
+if [ -n "$held" ]; then
+  pid="$(ps -o pgid= -p "$held" | tr -d ' ')"
 fi
 if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   rm -f .cove/run/app.pid
@@ -32,12 +32,26 @@ if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   exit 0
 fi
 
-kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid"
+# Kill the process - try process group first, then individual process
+# The setsid in up.sh creates a session leader, so we need to kill the session too
+kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+
+# Wait for the process to die
 for _ in $(seq 1 10); do
-  kill -0 "$pid" 2>/dev/null || break
-  sleep 1
+  if kill -0 "$pid" 2>/dev/null; then
+    # Process still running, try killing the session leader
+    kill -TERM "$pid" 2>/dev/null || true
+    sleep 0.5
+  else
+    break
+  fi
 done
-kill -0 "$pid" 2>/dev/null && kill -KILL -- "-$pid" 2>/dev/null
+
+# Force kill if still running
+if kill -0 "$pid" 2>/dev/null; then
+  kill -KILL "$pid" 2>/dev/null || true
+fi
+
 rm -f .cove/run/app.pid
 # Said in the app's log too, as up.sh says its start (up.sh mark).
 printf '%s %-7s [cove] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" INFO "stopped (pid $pid)" >>.cove/run/app.log 2>/dev/null || true
