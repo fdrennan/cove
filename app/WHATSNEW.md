@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-10 21:03Z · Share: picking who can view a project, adding a person or changing their level shows at once; no more waiting on "Saving…"
 - 2026-12-09 07:09Z · Files and Editor follow the App: a site can tell Cove which of its files draws what you click, and Cove opens that file (at its line) with Files at its folder. The Shiny with box starter does it for every app page; on a box project, "Make Cove follow the app" asks the agent to add it.
 - 2026-12-09 06:57Z · One layout for every project: Agents on the left, Files over the Editor in the middle, and App in front on the right with Logs, Jobs, Environment, Plots, Viewer, Settings and the Console. Cove opens on it once; what you change after stays. View › Reset window layout brings it back.
 - 2026-12-09 06:57Z · Rename a project from its tab: right-click › Rename…, type the new name ("roman" or roman.ndexr.io). The folder, the registry and the web address move, and the old address sends visitors to the new one.

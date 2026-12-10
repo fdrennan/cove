@@ -46,6 +46,10 @@ pub struct Access {
     /// and why the last change did not take, if it did not.
     pending: Slot<String>,
     failed: Slot<String>,
+    /// A level picked while another was still saving: sent when that one
+    /// answers, so the last pick wins and no pick waits (operator,
+    /// 2026-12-10: "selecting options in these cannot take time").
+    next: Option<String>,
     /// What is typed in the people search.
     find: String,
     /// The search last sent, and what it found.
@@ -86,6 +90,7 @@ const LEVELS: [(&str, &str, &str); 3] = [
 impl Access {
     pub fn open_for(&mut self, host: &str, backend: &Backend, ctx: &egui::Context) {
         self.host = Some(host.to_owned());
+        self.next = None;
         self.find.clear();
         self.asked.clear();
         *self.found.lock().unwrap() = None;
@@ -175,12 +180,12 @@ impl Access {
                     }
                 };
                 // The pick shows at once; the server catches up behind it.
-                let now = self.pending.lock().unwrap().clone().unwrap_or(now);
+                let now = self.next.clone().or_else(|| self.pending.lock().unwrap().clone()).unwrap_or(now);
                 if now == "admin" {
                     ui.label(RichText::new("Admins only: an ndexr admin set this. Choose below to open it up.").size(13.5).color(theme::amber()));
                 }
                 for (level, word, meaning) in LEVELS {
-                    let r = crate::ui::ide::settings_tab::option_row(ui, word, meaning, now == level, !busy);
+                    let r = crate::ui::ide::settings_tab::option_row(ui, word, meaning, now == level, true);
                     if level == "login" {
                         crate::ui::tour::mark(ui, "settings.access.login", r.rect);
                     }
@@ -189,10 +194,12 @@ impl Access {
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
+                    // While it saves the pick already shows chosen: no
+                    // spinner, no word. A refusal puts the old level back.
                     if busy {
-                        ui.spinner();
-                        ui.label(RichText::new("Saving…").size(13.0).color(theme::text()));
-                    } else if let Some(e) = self.failed.lock().unwrap().clone() {
+                        return;
+                    }
+                    if let Some(e) = self.failed.lock().unwrap().clone() {
                         ui.label(RichText::new(format!("Not changed: {e}")).size(13.0).color(theme::warn()));
                     } else if let Some(Ok(v)) = &view {
                         if !v.said.is_empty() {
@@ -319,7 +326,17 @@ impl Access {
             inbox.send(backend, ctx, a);
         }
         if let Some(l) = level_pick {
-            self.ask(backend, ctx, l);
+            if busy {
+                self.next = Some(l);
+            } else {
+                self.ask(backend, ctx, l);
+            }
+        } else if !busy {
+            if let Some(l) = self.next.take() {
+                if self.view.lock().unwrap().as_ref().is_some_and(|v| v.as_ref().is_ok_and(|v| v.level != l)) {
+                    self.ask(backend, ctx, l);
+                }
+            }
         }
         if !open {
             self.host = None;

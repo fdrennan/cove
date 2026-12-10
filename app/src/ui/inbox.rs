@@ -1665,6 +1665,22 @@ fn show_now(v: &mut InboxView, act: &InboxAct, pending: i64, now: &str) {
             }
         }
         InboxAct::ShareRevoke { id } => v.shares.retain(|sh| sh.id != *id),
+        // A new share, or a level changed: offered again at that level
+        // (operator, 2026-12-10: "selecting options in these cannot take
+        // time"). A group is named from my groups; the server's row with its
+        // real id replaces this one on the refresh.
+        InboxAct::Share { domain, to, group, role } => {
+            let role = if role.is_empty() { "use".to_owned() } else { role.clone() };
+            let to = if *group != 0 { v.groups.iter().find(|g| g.id == *group).map(|g| g.name.clone()).unwrap_or_default() } else { to.clone() };
+            let same = |sh: &crate::api::ShareView| sh.mine && sh.domain == *domain && sh.group == *group && sh.to.eq_ignore_ascii_case(&to);
+            match v.shares.iter_mut().find(|sh| same(sh)) {
+                Some(sh) => {
+                    sh.role = role;
+                    sh.status = "offered".into();
+                }
+                None => v.shares.push(crate::api::ShareView { id: pending, domain: domain.clone(), role, status: "offered".into(), owner: me, mine: true, to, group: *group, at: now.to_owned() }),
+            }
+        }
         InboxAct::Privacy { question, audience } => {
             v.privacy.insert(question.clone(), audience.clone());
         }
@@ -1707,5 +1723,15 @@ mod show_now_tests {
         show_now(&mut v, &InboxAct::Dm { to: "ana".into(), body: "hi".into(), kind: String::new(), file: None }, -5, now);
         assert_eq!((v.chat[0].id, v.chat[0].at.as_str()), (-5, now));
         assert_eq!(v.unread(), 0);
+    }
+
+    #[test]
+    fn a_share_shows_before_the_server_answers() {
+        let mut v = InboxView { me: "freddy".into(), ..Default::default() };
+        let now = "2026-12-10 21:00";
+        show_now(&mut v, &InboxAct::Share { domain: "a.ndexr.io".into(), to: "ana".into(), group: 0, role: String::new() }, -1, now);
+        assert_eq!((v.shares.len(), v.shares[0].role.as_str(), v.shares[0].id), (1, "use", -1));
+        show_now(&mut v, &InboxAct::Share { domain: "a.ndexr.io".into(), to: "Ana".into(), group: 0, role: "edit".into() }, -2, now);
+        assert_eq!((v.shares.len(), v.shares[0].role.as_str()), (1, "edit"), "a level change edits the row in place");
     }
 }
