@@ -1,0 +1,10 @@
+/*-- scss:defaults --*/
+// The deck's look: colours and type for every slide. Quarto compiles this
+// with the Reveal.js theme named in index.qmd.
+$presentation-heading-color: #1f3a5f;
+$link-color: #1f5fbf;
+
+/*-- scss:rules --*/
+.reveal .slide-number {
+  font-size: 0.6em;
+}

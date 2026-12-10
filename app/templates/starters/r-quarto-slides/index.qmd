@@ -1,0 +1,89 @@
+---
+title: "__HOST__"
+subtitle: "A slide deck in Quarto"
+format:
+  revealjs:
+    theme: [default, custom.scss]
+    slide-number: true
+    preview-links: auto
+    footer: "__HOST__"
+engine: knitr
+---
+
+```{r}
+#| include: false
+# r/log.r: a line in the app log on every render.
+box::use(./r/log)
+log$log_info("rendering index.qmd")
+```
+
+## Every `##` heading is a slide
+
+- Write in Markdown; save, and the deck in the App pane reloads
+- Press **S** for the speaker view, **F** for full screen, **O** for the overview
+- Arrow keys move between slides
+
+::: notes
+Speaker notes: only you see these, in the speaker view (press S).
+:::
+
+## Points one at a time
+
+::: {.incremental}
+- The first point
+- Then the second
+- Then the third
+:::
+
+# A section {background-color="#1f3a5f"}
+
+A `#` heading starts a section with its own title slide.
+
+## Code that runs
+
+```{r}
+#| echo: true
+set.seed(1)
+x <- rnorm(500)
+summary(x)
+```
+
+## A figure from R
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+hist(x, breaks = 30, main = "500 draws from a normal distribution", xlab = "x", col = "grey70", border = "white")
+abline(v = mean(x), lwd = 3, lty = 2)
+legend("topright", legend = "mean (dashed)", lty = 2, lwd = 3, bty = "n")
+```
+
+## Two columns
+
+:::: {.columns}
+
+::: {.column width="50%"}
+**Left**
+
+- Prose, a list
+- or a table
+:::
+
+::: {.column width="50%"}
+**Right**
+
+| Step | Takes |
+|------|------:|
+| Write | minutes |
+| Present | now |
+:::
+
+::::
+
+## Something appears
+
+Then [this appears]{.fragment} and [then this]{.fragment .grow}.
+
+## Thank you
+
+Questions?

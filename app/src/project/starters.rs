@@ -147,6 +147,7 @@ pub const FOLDER_STARTERS: &[&str] = &[
     "julia-map-quakes",
     "r-blank-shiny-box",
     "r-blank-quarto",
+    "r-quarto-slides",
     "r-inlet-ide",
     "ide-vscode",
     "r-inlet-source",
@@ -334,11 +335,14 @@ pub const CATEGORIES: &[Category] = &[
     Category {
         title: "Reports & Notebooks",
         world: World::Create,
-        what: "Documents that run their code - R Markdown, Quarto and Jupyter - published as pages. Every save renders again.",
+        what: "Documents and slide decks that run their code - R Markdown, Quarto and Jupyter - published as pages. Every save renders again.",
         ways: &[
             ready("R", "R Markdown", "A report with parameters from the address (?points=1000&seed=7)", "r-blank-rmarkdown"),
             ready("R", "R Markdown, runtime: shiny", "An interactive document: prose and code with live inputs", "r-blank-interactive"),
             ready("R", "Quarto", "A Quarto document with R, rendered again on every save", "r-blank-quarto"),
+            // A deck to present from (operator, 2026-12-10: "a slide deck ...
+            // something slide based in quarto to start as a template project").
+            ready("R", "Quarto slides", "A Reveal.js slide deck: a slide per heading, speaker notes, code and figures from R, reloads on every save", "r-quarto-slides"),
             ready("Python", "Quarto", "A Quarto document with Python, rendered again on every save", "python-blank-quarto"),
             ready("Python", "Jupyter notebook", "A notebook published as a page; every save runs it again", "python-blank-jupyter"),
             waiting("Python", "Voilà", "Waits on the stack: its Python install lacks Jupyter's page templates (#753 to ndexr.ndexr.io)"),
