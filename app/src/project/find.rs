@@ -7,25 +7,55 @@
 /// What is looked for.
 pub struct Matcher {
     re: regex_lite::Regex,
+    regex: bool,
 }
 
 impl Matcher {
     /// `query` as typed: a regular expression when `regex`, else the text
     /// itself; `case` matches case exactly.
     pub fn new(query: &str, case: bool, regex: bool) -> Result<Matcher, String> {
+        Matcher::with_word(query, case, regex, false)
+    }
+
+    /// As `new`; `word`: only where the match is a whole word.
+    pub fn with_word(query: &str, case: bool, regex: bool, word: bool) -> Result<Matcher, String> {
         if query.is_empty() {
             return Err("nothing to find".into());
         }
         let pat = if regex { query.to_owned() } else { regex_lite::escape(query) };
+        let pat = if word { format!(r"\b(?:{pat})\b") } else { pat };
         // ^ and $ at each line, as a find in an editor means them.
         let pat = if case { format!("(?m){pat}") } else { format!("(?mi){pat}") };
-        regex_lite::Regex::new(&pat).map(|re| Matcher { re }).map_err(|e| format!("not a regular expression: {e}"))
+        regex_lite::Regex::new(&pat).map(|re| Matcher { re, regex }).map_err(|e| format!("not a regular expression: {e}"))
     }
 
     /// Each match in `text` as byte ranges, at most `limit` (empty matches,
     /// which a pattern like `x*` makes everywhere, are left out).
     pub fn find_all(&self, text: &str, limit: usize) -> Vec<(usize, usize)> {
         self.re.find_iter(text).filter(|m| m.end() > m.start()).take(limit).map(|m| (m.start(), m.end())).collect()
+    }
+
+    /// What one match (`a..b` in `text`) becomes: `with` as typed, or with
+    /// $1, ${name} filled in from the match for a regular expression.
+    pub fn replacement(&self, text: &str, a: usize, b: usize, with: &str) -> String {
+        if !self.regex {
+            return with.to_owned();
+        }
+        match self.re.captures_at(text, a).filter(|c| c.get(0).is_some_and(|m| m.start() == a && m.end() == b)) {
+            Some(c) => {
+                let mut out = String::new();
+                c.expand(with, &mut out);
+                out
+            }
+            None => with.to_owned(),
+        }
+    }
+
+    /// Every match replaced; the text and how many were.
+    pub fn replace_all(&self, text: &str, with: &str) -> (String, usize) {
+        let n = self.find_all(text, usize::MAX).len();
+        let out = if self.regex { self.re.replace_all(text, with).into_owned() } else { self.re.replace_all(text, regex_lite::NoExpand(with)).into_owned() };
+        (out, n)
     }
 
     pub fn is_match(&self, text: &str) -> bool {
@@ -230,5 +260,21 @@ mod tests {
         assert_eq!(m.find_all("axb a.b", 10).len(), 2);
         assert!(Matcher::new("(", false, true).is_err());
         assert!(Matcher::new("x*", false, true).unwrap().find_all("abc", 10).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::Matcher;
+
+    #[test]
+    fn whole_words_and_replacements() {
+        let m = Matcher::with_word("x", true, false, true).unwrap();
+        assert_eq!(m.find_all("x <- max(x, xy)", 10), vec![(0, 1), (9, 10)]);
+        assert_eq!(m.replace_all("x <- max(x, xy)", "$y").0, "$y <- max($y, xy)", "plain text is taken as typed");
+        let r = Matcher::new(r"(\w+)\.csv", true, true).unwrap();
+        let t = "read(a.csv); read(b.csv)";
+        assert_eq!(r.replacement(t, 5, 10, "$1.parquet"), "a.parquet");
+        assert_eq!(r.replace_all(t, "$1.parquet"), ("read(a.parquet); read(b.parquet)".to_owned(), 2));
     }
 }

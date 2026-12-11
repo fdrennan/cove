@@ -585,7 +585,7 @@ fn call(name: &str, a: &Value, user: &str, scopes: &[String], host: &dyn Host) -
         "get_project" => {
             let (h, dir) = folder(host, user, a)?;
             let app = host.ask(user, Query::AppStatus { host: h.clone() }).unwrap_or(Value::Null);
-            let files = host.ask(user, Query::ListDir { path: dir.clone() }).map(|v| names(&v)).unwrap_or_default();
+            let files = host.ask(user, Query::ListDir { path: dir.clone(), all: false }).map(|v| names(&v)).unwrap_or_default();
             let mut docs = serde_json::Map::new();
             for f in ["CONTEXT.md", "CLAUDE.md", "README.md"] {
                 if files.iter().any(|n| n == f) {
@@ -599,7 +599,7 @@ fn call(name: &str, a: &Value, user: &str, scopes: &[String], host: &dyn Host) -
         }
         "list_files" => {
             let (_, dir) = folder(host, user, a)?;
-            let v = host.ask(user, Query::ListDir { path: inside(&dir, &arg(a, "path"))? })?;
+            let v = host.ask(user, Query::ListDir { path: inside(&dir, &arg(a, "path"))?, all: false })?;
             let list: Vec<Value> = v["entries"].as_array().map(|e| e.iter().map(|x| json!({ "name": x["name"], "dir": x["dir"], "size": x["size"] })).collect()).unwrap_or_default();
             Ok(Value::from(list))
         }

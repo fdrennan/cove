@@ -343,7 +343,9 @@ pub enum Query {
     /// aloud as it is - no choosing, unlike Speak. Answers with the text read
     /// and its mp3.
     ReadAloud { text: String },
-    ListDir { path: String },
+    /// A folder's entries. `all`: dotfiles and what .gitignore names too
+    /// (Files' Show hidden files); left out by default for a clean listing.
+    ListDir { path: String, #[serde(default)] all: bool },
     ReadFile { path: String },
     /// The end of a project's app log (host.rs `app_log`): what its run.sh
     /// writes, as up.sh redirects it - the Logs tab follows it.
@@ -570,6 +572,11 @@ pub enum Query {
     /// `revise`): a module of the person's own, written once.
     EnvRevise { dir: String },
     WriteFile { path: String, text: String },
+    /// The Files pane's explorer (host/fileops.rs), as the person: `op` is
+    /// "file" (a new empty file), "folder", "rename" and "copy" (`path` to
+    /// the absolute `to`; nothing is overwritten) or "trash" (moved to the
+    /// person's trash, never deleted outright). Answers the path it made.
+    FileOp { op: String, path: String, #[serde(default)] to: String },
     /// The Data tab (db.rs): a SQLite database's tables, views, columns and
     /// row counts. `path` "" is the person's own database (db.rs `own_db`),
     /// made on first open. Every Db* query reads only: the connection is

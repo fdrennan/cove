@@ -9,6 +9,7 @@ pub(crate) mod boxcomplete;
 pub(crate) mod boxes;
 pub(crate) mod brief;
 pub(crate) mod envs;
+pub(crate) mod fileops;
 pub(crate) mod git;
 pub(crate) mod kernel;
 #[cfg(unix)]
@@ -260,7 +261,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Account => serde_json::to_value(account_as(&session_owner(), "")?),
         Query::RevokeKey { key_id } => serde_json::to_value(account_as(&session_owner(), key_id)?),
         Query::SendRequest { domain, what, trying, blocked, files } => serde_json::to_value(send_request(domain, what, trying, *blocked, files)?),
-        Query::ListDir { path } => serde_json::to_value(list_dir(path)?),
+        Query::ListDir { path, all } => serde_json::to_value(list_dir(path, *all)?),
         Query::Grep { root, query, case, regex } => serde_json::to_value(grep(root, query, *case, *regex)?),
         Query::Glimpse { path } => serde_json::to_value(glimpse(path)?),
         Query::ReadFile { path } => serde_json::to_value(read_file(path)?),
@@ -283,6 +284,10 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::CandidateJob => serde_json::to_value(stack::jobs::view(crate::catalog::source::JOB)),
         Query::EnvRevise { dir } => serde_json::to_value(crate::catalog::source::revise(dir)?),
         Query::WriteFile { path, text } => serde_json::to_value(write_file(path, text)?),
+        Query::FileOp { op, path, to } => {
+            let (p, t) = (resolve(path)?, if to.is_empty() { PathBuf::new() } else { resolve(to)? });
+            serde_json::to_value(FileText { path: fileops::run(op, &p, &t, Path::new(&home()))?.display().to_string(), text: String::new() })
+        }
         Query::DbSchema { path } => serde_json::to_value(crate::ui::ide::db::schema(path)?),
         Query::DbRows { path, table, offset, limit, filter, sort, desc, count } => {
             serde_json::to_value(crate::ui::ide::db::rows(path, table, *offset, *limit, filter, sort.as_deref(), *desc, *count)?)
@@ -5211,7 +5216,7 @@ pub fn archive_cmd(host: &str) -> Result<String, String> {
     Ok(cmd)
 }
 
-fn list_dir(path: &str) -> Result<Listing, String> {
+fn list_dir(path: &str, all: bool) -> Result<Listing, String> {
     let p = resolve(path)?.canonicalize().map_err(|e| format!("{path}: {e}"))?;
     let rd = std::fs::read_dir(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let ignored = ignored_names(&p);
@@ -5219,7 +5224,7 @@ fn list_dir(path: &str) -> Result<Listing, String> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || ignored.contains(&name) {
+            if !all && (name.starts_with('.') || ignored.contains(&name)) {
                 return None;
             }
             let m = e.metadata().ok()?;
@@ -5932,7 +5937,7 @@ mod tests {
             std::fs::create_dir_all(d.join(sub)).unwrap();
         }
         std::fs::write(d.join(".gitignore"), "target/\n/dist\n*.log\nsrc/gen/\n# logs\n").unwrap();
-        let names: Vec<String> = super::list_dir(&d.display().to_string()).unwrap().entries.into_iter().map(|e| e.name).collect();
+        let names: Vec<String> = super::list_dir(&d.display().to_string(), false).unwrap().entries.into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["logs", "src"]);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -6611,7 +6616,7 @@ mod tests {
         let f = d.join("a.R").display().to_string();
         write_file(&f, "x <- 1\n").unwrap();
         assert_eq!(read_file(&f).unwrap().text, "x <- 1\n");
-        let l = list_dir(&d.display().to_string()).unwrap();
+        let l = list_dir(&d.display().to_string(), false).unwrap();
         assert_eq!(l.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["a.R"]);
         std::fs::remove_dir_all(&d).unwrap();
     }

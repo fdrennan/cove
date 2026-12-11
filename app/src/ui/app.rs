@@ -1518,6 +1518,10 @@ impl App {
                             self.ide.save_current(ctx);
                             ui.close();
                         }
+                        if item(ui, "Save as…", "Ctrl+Shift+S") {
+                            self.ide.save_as_current();
+                            ui.close();
+                        }
                         if item(ui, "Close file", "") {
                             self.ide.close_current();
                             ui.close();
@@ -5370,6 +5374,8 @@ impl eframe::App for App {
         self.project_settings_dialog(ctx);
         self.ide.push_dialog(ctx);
         self.ide.rename_dialog(ctx);
+        self.ide.explorer_dialog(ctx);
+        self.ide.close_dialog(ctx);
         if !crate::backend::session_ended() {
             let env = crate::ui::setup::Env {
                 backend: &self.backend,

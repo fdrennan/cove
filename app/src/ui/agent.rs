@@ -2381,7 +2381,7 @@ fn load_know(know: &Arc<Mutex<Know>>, backend: &Backend, ctx: &egui::Context, d:
     }
     *know.lock().unwrap() = Know { loaded_for: d.host.clone(), loading: true, ..Default::default() };
     let (k, host, root, b, c) = (know.clone(), d.host.clone(), d.path.clone(), backend.clone(), ctx.clone());
-    backend.query(Query::ListDir { path: root.clone() }, ctx, move |r: Result<Listing, String>| {
+    backend.query(Query::ListDir { path: root.clone(), all: false }, ctx, move |r: Result<Listing, String>| {
         let Ok(l) = r else {
             k.lock().unwrap().loading = false;
             return;
@@ -2420,7 +2420,7 @@ fn load_know(know: &Arc<Mutex<Know>>, backend: &Backend, ctx: &egui::Context, d:
         }
         if has_docs {
             let (k, host, root) = (k.clone(), host.clone(), root.clone());
-            b.query(Query::ListDir { path: format!("{root}/docs") }, &c, move |r: Result<Listing, String>| {
+            b.query(Query::ListDir { path: format!("{root}/docs"), all: false }, &c, move |r: Result<Listing, String>| {
                 let Ok(l) = r else { return };
                 let mut g = k.lock().unwrap();
                 if g.loaded_for == host {

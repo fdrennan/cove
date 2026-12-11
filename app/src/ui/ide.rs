@@ -22,7 +22,9 @@ pub(crate) mod access;
 pub(crate) mod account_tab;
 pub(crate) mod sidebar;
 pub(crate) mod db;
+pub(crate) mod closing;
 pub(crate) mod dock;
+pub(crate) mod explorer;
 pub(crate) mod follow;
 pub(crate) mod gitview;
 pub(crate) mod jobs;
@@ -564,6 +566,11 @@ struct FindBar {
     query: String,
     case: bool,
     regex: bool,
+    /// Whole words only.
+    word: bool,
+    /// Replace is open (Ctrl+H), and what a match becomes.
+    replacing: bool,
+    with: String,
     at: usize,
     /// Put the cursor in the query box next frame.
     focus: bool,
@@ -1799,6 +1806,8 @@ pub struct Ide {
     cur: usize,
     serial: u64,
     save_as: Option<String>,
+    /// Go to line (Ctrl+G): what is typed.
+    line_ask: Option<String>,
     memo: HashMap<egui::Id, (u64, LayoutJob)>,
     consoles: [Console; 4],
     /// The console in front: R (Python inside it) or the shell.
@@ -1948,6 +1957,19 @@ pub struct Ide {
     naming: Option<String>,
     /// The tab menu's Rename window (ide/rename.rs), while it is open.
     renaming: Option<rename::Renaming>,
+    /// Files' New file / Rename / trash window, and the host's answers.
+    file_ask: Option<explorer::Ask>,
+    file_done: explorer::Done,
+    /// A close waiting on Save / Don't save (closing.rs), files to close once
+    /// their save lands, the last ones closed (Ctrl+Shift+T), save answers.
+    close_ask: Option<String>,
+    /// Files shows dotfiles and what .gitignore names (Show hidden files).
+    files_all: bool,
+    /// Files' order: 0 name, 1 size, 2 modified; and descending.
+    files_sort: (u8, bool),
+    close_when_saved: Vec<String>,
+    closed_files: Vec<String>,
+    save_back: closing::SaveBack,
     /// The open project's Build / Up / Down (app_strip, Query::AppAction):
     /// what it is and whether it runs, asked every 10 s and after each job;
     /// the job in its domain's slot; and whether its log is open.
@@ -2378,12 +2400,22 @@ impl Tab {
 enum NewFile {
     Script(Lang),
     Document(bool),
+    /// Any name and extension, asked for (explorer.rs).
+    Named,
+    Folder,
 }
 
 /// The + menu of new files, shared by the editor's tabs and a phone's tree.
 fn new_file_menu(ui: &mut egui::Ui, label: RichText) -> Option<NewFile> {
     let mut made = None;
     ui.menu_button(label, |ui| {
+        if ui.button("New file…").on_hover_text("any name and extension; a path like src/r/plot.R makes its folders").clicked() {
+            made = Some(NewFile::Named);
+        }
+        if ui.button("New folder…").clicked() {
+            made = Some(NewFile::Folder);
+        }
+        ui.separator();
         for (word, n) in [("R Script", NewFile::Script(Lang::R)), ("Python Script", NewFile::Script(Lang::Python)), ("Shell Script", NewFile::Script(Lang::Shell))] {
             if ui.button(word).clicked() {
                 made = Some(n);
@@ -2419,6 +2451,7 @@ impl Ide {
             cur: 0,
             serial: 0,
             save_as: None,
+            line_ask: None,
             memo: HashMap::new(),
             consoles: Default::default(),
             lang: Lang::R,
@@ -2490,6 +2523,14 @@ impl Ide {
             choosing: None,
             naming: None,
             renaming: None,
+            file_ask: None,
+            file_done: Default::default(),
+            close_ask: None,
+            files_all: false,
+            files_sort: (0, false),
+            close_when_saved: Vec::new(),
+            closed_files: Vec::new(),
+            save_back: Default::default(),
             app_status: Default::default(),
             app_status_kept: Default::default(),
             run_log: Default::default(),
@@ -2996,6 +3037,8 @@ impl Ide {
     /// every 1.5 s otherwise.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.follow_debugger(ctx);
+        self.save_poll();
+        self.file_keys(ctx);
         // The editor's code, once the console's last run has stopped. Still
         // busy 4 s after the interrupt: that run ignores it - the console
         // starts again, then the code runs.
@@ -3478,7 +3521,7 @@ impl Ide {
 
     pub fn close_current(&mut self) {
         if !self.docs.is_empty() {
-            self.close(self.cur);
+            self.ask_close(self.cur);
         }
     }
 
@@ -3576,9 +3619,10 @@ impl Ide {
     fn find_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Vec<(usize, usize, usize)> {
         let doc_id = self.docs[self.cur].id;
         let text = self.docs[self.cur].text.clone();
-        let matcher = crate::project::find::Matcher::new(&self.find.query, self.find.case, self.find.regex);
+        let matcher = crate::project::find::Matcher::with_word(&self.find.query, self.find.case, self.find.regex, self.find.word);
         let spans = matcher.as_ref().map(|m| m.find_all(&text, 5000)).unwrap_or_default();
         let (mut step, mut close) = (0i32, false);
+        let (mut replace_one, mut replace_all) = (false, false);
         let box_id = egui::Id::new("editor-find");
         egui::Frame::new().fill(theme::surface()).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -3603,6 +3647,7 @@ impl Ide {
                 }
                 ui.toggle_value(&mut self.find.case, RichText::new("Aa").monospace().size(11.5)).on_hover_text("match case");
                 ui.toggle_value(&mut self.find.regex, RichText::new(".*").monospace().size(11.5)).on_hover_text("regular expression");
+                ui.toggle_value(&mut self.find.word, RichText::new("ab").monospace().underline().size(11.5)).on_hover_text("whole words only");
                 let count = match &matcher {
                     Err(e) if !self.find.query.is_empty() => RichText::new(e).size(11.0).color(theme::alt()),
                     _ if spans.is_empty() => RichText::new(if self.find.query.is_empty() { "" } else { "no matches" }).size(11.0).color(theme::muted()),
@@ -3615,11 +3660,48 @@ impl Ide {
                 if ui.small_button("↓").on_hover_text("next · Enter").clicked() {
                     step = 1;
                 }
+                ui.toggle_value(&mut self.find.replacing, RichText::new("Replace").size(11.5)).on_hover_text("find and replace · Ctrl+H");
                 if ui.small_button("✕").on_hover_text("close · Esc").clicked() {
                     close = true;
                 }
             });
+            if self.find.replacing {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.find.with).hint_text(if self.find.regex { "replace with ($1 for a group)" } else { "replace with" }).desired_width(220.0));
+                    if ui.add_enabled(!spans.is_empty(), egui::Button::new("Replace")).on_hover_text("this match, then the next").clicked() {
+                        replace_one = true;
+                    }
+                    if ui.add_enabled(!spans.is_empty(), egui::Button::new("Replace all")).clicked() {
+                        replace_all = true;
+                    }
+                });
+            }
         });
+        // A replacement is an edit like any other: Ctrl+Z takes it back.
+        if (replace_one || replace_all) && !spans.is_empty() {
+            if let Ok(m) = &matcher {
+                let at = self.find.at.min(spans.len() - 1);
+                let (new, caret) = if replace_all {
+                    (m.replace_all(&text, &self.find.with).0, 0)
+                } else {
+                    let (a, b) = spans[at];
+                    let with = m.replacement(&text, a, b, &self.find.with);
+                    (format!("{}{with}{}", &text[..a], &text[b..]), text[..a].chars().count() + with.chars().count())
+                };
+                let mut st = egui::text_edit::TextEditState::load(ctx, doc_id).unwrap_or_default();
+                let mut undo = st.undoer();
+                let was = st.cursor.char_range().unwrap_or_default();
+                undo.add_undo(&(was, text.clone()));
+                st.set_undoer(undo);
+                st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(caret))));
+                st.store(ctx, doc_id);
+                self.docs[self.cur].text = new;
+                if replace_all {
+                    self.find.at = 0;
+                }
+                return Vec::new();
+            }
+        }
         if close {
             self.find.open = false;
             ctx.memory_mut(|m| m.request_focus(doc_id));
@@ -4148,6 +4230,13 @@ impl Ide {
         });
     }
 
+    /// Save As: the file in front under any name or folder.
+    pub fn save_as_current(&mut self) {
+        if let Some(d) = self.docs.get(self.cur).filter(|d| d.table.is_none()) {
+            self.save_as = Some(if d.untitled() { format!("{}/{}", self.files_path.trim_end_matches('/'), d.name()) } else { d.path.clone() });
+        }
+    }
+
     pub fn save_current(&mut self, ctx: &egui::Context) {
         if !self.docs.is_empty() {
             self.save(ctx);
@@ -4158,6 +4247,8 @@ impl Ide {
     /// control was clicked.
     pub fn source(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, zoomed: bool) -> bool {
         let (mut zoom, mut pick, mut close, mut new, mut new_doc) = (false, None, None, None, None);
+        let mut explore = None;
+        let mut tab_acts: Vec<closing::TabAct> = Vec::new();
         // The open files scroll sideways when they outrun the strip, the one
         // in front kept in view; + and zoom stay pinned at the right. A
         // narrow pane cuts names shorter. Each tab's light: its kind's
@@ -4180,6 +4271,13 @@ impl Ide {
                             r.scroll_to_me(None);
                         }
                         let tip = if d.dirty() { format!("{} · unsaved", d.path) } else { d.path.clone() };
+                        // Middle-click closes, right-click has the tab menu,
+                        // as in any editor (closing.rs).
+                        if r.middle_clicked() {
+                            close = Some(i);
+                        }
+                        let (n, titled) = (self.docs.len(), !d.untitled() && d.table.is_none());
+                        r.context_menu(|ui| closing::tab_menu(ui, i, n, titled, &mut tab_acts));
                         if r.on_hover_text(tip).clicked() {
                             pick = Some(i);
                         }
@@ -4194,6 +4292,8 @@ impl Ide {
                 match n {
                     NewFile::Script(l) => new = Some(l),
                     NewFile::Document(quarto) => new_doc = Some(quarto),
+                    NewFile::Named => explore = Some(explorer::Act::NewFile(self.files_path.clone())),
+                    NewFile::Folder => explore = Some(explorer::Act::NewFolder(self.files_path.clone())),
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| zoom = theme::zoom_button(ui, zoomed));
@@ -4203,13 +4303,19 @@ impl Ide {
             self.save_as = None;
         }
         if let Some(i) = close {
-            self.close(i);
+            self.ask_close(i);
+        }
+        for a in tab_acts {
+            self.file_tab_act(a, ctx);
         }
         if let Some(l) = new {
             self.new_script(l);
         }
         if let Some(q) = new_doc {
             self.new_document(q);
+        }
+        if let Some(a) = explore {
+            self.explorer_act(a, ctx);
         }
         if self.docs.is_empty() {
             ui.add_space(12.0);
@@ -4239,6 +4345,15 @@ impl Ide {
         // Ctrl/Cmd+F: the find bar, with the selection in it.
         if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::F))) {
             self.open_find(ctx);
+        }
+        // Ctrl/Cmd+H: find and replace. Ctrl/Cmd+G (or Alt+Shift+G, as
+        // RStudio has it): go to a line.
+        if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::H))) {
+            self.open_find(ctx);
+            self.find.replacing = true;
+        }
+        if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Key::G)) || i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::G))) {
+            self.line_ask = Some(String::new());
         }
         // A Find in Files hit: the cursor to its line once its file is in front.
         if let Some((p, line)) = self.goto.clone() {
@@ -4288,6 +4403,11 @@ impl Ide {
             if run_all && !self.docs[self.cur].document && self.docs[self.cur].text.lines().any(is_cell_marker) {
                 run_all = false;
                 run_cell = true;
+            }
+            // Ctrl+Shift+S: Save As, for any file (closing.rs; it was only
+            // offered for an untitled one).
+            if take_key(ui, Key::S, |m| m.command && m.shift) {
+                self.save_as_current();
             }
             save = take_key(ui, Key::S, |m| m.command) || vim_save;
             // RStudio: Ctrl+Alt+R runs every chunk, Ctrl+Shift+K renders.
@@ -4431,6 +4551,29 @@ impl Ide {
             ctx.request_repaint();
         }
 
+        if let Some(typed) = &mut self.line_ask {
+            let (mut go, mut cancel) = (false, false);
+            let lines = self.docs[self.cur].text.lines().count().max(1);
+            theme::strip(ui, theme::TOOL_H + 4.0, theme::pane_hdr(), |ui| {
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("Go to line (1-{lines})")).size(11.5).color(theme::text()));
+                let r = ui.add(egui::TextEdit::singleline(typed).font(egui::TextStyle::Monospace).desired_width(90.0));
+                if !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                cancel = ui.input(|i| i.key_pressed(Key::Escape)) || ui.small_button("Cancel").clicked();
+            });
+            if cancel {
+                self.line_ask = None;
+            } else if go {
+                let n = typed.trim().split(':').next().and_then(|n| n.trim().parse::<usize>().ok());
+                self.line_ask = None;
+                if let Some(n) = n {
+                    self.goto = Some((self.docs[self.cur].path.clone(), n.clamp(1, lines)));
+                }
+            }
+        }
         if let Some(path) = &mut self.save_as {
             let (mut go, mut cancel) = (false, false);
             theme::strip(ui, theme::TOOL_H + 4.0, theme::pane_hdr(), |ui| {
@@ -5271,8 +5414,9 @@ impl Ide {
             self.save_as = Some(format!("{}/{}", dir.trim_end_matches('/'), doc.name()));
             return;
         }
-        let (path, text) = (doc.path.clone(), doc.text.clone());
+        let (path, text, before) = (doc.path.clone(), doc.text.clone(), doc.saved.clone());
         self.docs[self.cur].saved = text.clone();
+        let back = (self.save_back.clone(), path.clone(), before, text.clone(), ctx.clone());
         self.docs[self.cur].disk = None;
         // The platform reloads a domain's .r files on the next request: a
         // save inside the open domain reloads its site in the Viewer.
@@ -5284,14 +5428,21 @@ impl Ide {
         let listing = self.listing.clone();
         // Learn hears which file of the open project was saved, never what is in it.
         let saved_in = self.domain.as_ref().and_then(|d| path.strip_prefix(&format!("{}/", d.path.trim_end_matches('/'))).map(|rel| (d.host.clone(), rel.to_owned())));
-        self.backend.query(Query::WriteFile { path: path.clone(), text }, ctx, move |r: Result<FileText, String>| match r {
-            Ok(_) => {
-                *listing.lock().unwrap() = None;
-                if let Some((host, rel)) = &saved_in {
-                    crate::ui::learn::event("file.saved", host, "", rel);
+        self.backend.query(Query::WriteFile { path: path.clone(), text }, ctx, move |r: Result<FileText, String>| {
+            let (slot, p, before, sent, c) = back;
+            slot.lock().unwrap().push((p, before, sent, r.is_ok()));
+            c.request_repaint();
+            match r {
+                Ok(_) => {
+                    *listing.lock().unwrap() = None;
+                    if let Some((host, rel)) = &saved_in {
+                        crate::ui::learn::event("file.saved", host, "", rel);
+                    }
                 }
+                // The file stays unsaved (closing.rs save_poll), so closing
+                // it still asks.
+                Err(e) => Ide::fail(&errors, format!("not saved, your changes are still open: {e}")),
             }
-            Err(e) => Ide::fail(&errors, format!("not saved: {e}")),
         });
         if self.listing.lock().unwrap().is_none() {
             let p = self.files_path.clone();
@@ -5351,12 +5502,20 @@ impl Ide {
         let tree = egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
                 made = new_file_menu(ui, RichText::new("+ New file").size(14.0));
+                // Dotfiles and what .gitignore names, shown on request, as
+                // RStudio's Show Hidden Files does.
+                if ui.checkbox(&mut self.files_all, "Hidden files").on_hover_text("show dotfiles (.gitignore, .env, .cove) and the folders .gitignore leaves out").changed() {
+                    let p = self.files_path.clone();
+                    self.list(&p, ctx);
+                }
             });
             self.files(ui, ctx);
         });
         match made {
             Some(NewFile::Script(l)) => self.new_script(l),
             Some(NewFile::Document(quarto)) => self.new_document(quarto),
+            Some(NewFile::Named) => self.explorer_act(explorer::Act::NewFile(self.files_path.clone()), ctx),
+            Some(NewFile::Folder) => self.explorer_act(explorer::Act::NewFolder(self.files_path.clone()), ctx),
             None => {}
         }
         crate::ui::tour::mark_at(ctx, "files-tree", tree.response.rect);
@@ -7047,7 +7206,7 @@ impl Ide {
     fn list(&mut self, path: &str, ctx: &egui::Context) {
         let (listing, errors, seq) = (self.listing.clone(), self.errors.clone(), self.list_seq.clone());
         let mine = seq.fetch_add(1, Ordering::Relaxed) + 1;
-        self.backend.query(Query::ListDir { path: path.to_owned() }, ctx, move |r: Result<Listing, String>| {
+        self.backend.query(Query::ListDir { path: path.to_owned(), all: self.files_all }, ctx, move |r: Result<Listing, String>| {
             // Only the newest ask lands: an older folder's answer arriving
             // late put Files back on the domain just left (operator,
             // 2026-10-19: "i opened a new domain in cove but it didnt look like
@@ -7095,7 +7254,7 @@ impl Ide {
         }
         let (opened, backend, c) = (self.opened.clone(), self.backend.clone(), ctx.clone());
         let (dir, names): (String, Vec<String>) = (dir.to_owned(), names.iter().map(|n| (*n).to_owned()).collect());
-        self.backend.query(Query::ListDir { path: dir.clone() }, ctx, move |r: Result<Listing, String>| {
+        self.backend.query(Query::ListDir { path: dir.clone(), all: false }, ctx, move |r: Result<Listing, String>| {
             let Ok(l) = r else { return };
             let Some(name) = names.iter().find(|n| l.entries.iter().any(|e| !e.dir && e.name == **n)) else { return };
             backend.query(Query::ReadFile { path: format!("{dir}/{name}") }, &c, move |r: Result<FileText, String>| {
@@ -7331,8 +7490,10 @@ impl Ide {
             _ => self.files_path.clone(),
         };
         self.files_path = path.clone();
+        self.explorer_poll(ctx);
         let mut go: Option<String> = None;
         let mut download: Option<(String, &str)> = None;
+        let mut explore: Vec<explorer::Act> = Vec::new();
         // Where the agents are writing (request #165): both panes' running
         // turns, matched to this listing by their place in the project.
         let host = self.domain.as_ref().map(|d| d.host.clone()).unwrap_or_default();
@@ -7463,6 +7624,7 @@ impl Ide {
         let mut picked = false;
         let open_paths: std::collections::HashSet<&str> = self.docs.iter().map(|d| d.path.as_str()).collect();
         let dirty_paths: std::collections::HashSet<&str> = self.docs.iter().filter(|d| d.dirty()).map(|d| d.path.as_str()).collect();
+        let mut new_sort = None;
         egui::ScrollArea::both().id_salt("files").auto_shrink([false, false]).show(ui, |ui| match &current {
             None => {
                 ui.spinner();
@@ -7484,15 +7646,39 @@ impl Ide {
                 ui.set_min_width(icon_w + name_w + size_w + mod_w + dl_w + 16.0);
                 let size_x = icon_w + name_w + 4.0;
                 let mod_x = size_x + size_w + 12.0;
-                let head = |t: &str| RichText::new(t).size(11.0).color(theme::hush());
+                // A header's click sorts by it; again, the other way. The
+                // column sorted by says so with an arrow and bold, not hue.
+                let (by, desc) = self.files_sort;
+                let head = |t: &str, col: u8| {
+                    let t = if by == col { format!("{t} {}", if desc { "↓" } else { "↑" }) } else { t.to_owned() };
+                    let r = RichText::new(t).size(11.0).color(if by == col { theme::text_strong() } else { theme::hush() });
+                    if by == col { r.strong() } else { r }
+                };
                 let hr = table_head(ui, ROW_H);
-                cell(ui, hr, icon_w, name_w, head("Name"), false);
-                if show_size {
-                    cell(ui, hr, size_x, size_w, head("Size"), true);
+                let mut sort_by = None;
+                for (col, x, cw, word, right, on) in [(0u8, icon_w, name_w, "Name", false, true), (1, size_x, size_w, "Size", true, show_size), (2, mod_x, mod_w, "Modified (UTC)", false, show_mod)] {
+                    if !on {
+                        continue;
+                    }
+                    cell(ui, hr, x, cw, head(word, col), right);
+                    let rect = egui::Rect::from_min_size(egui::pos2(hr.left() + x, hr.top()), egui::vec2(cw.max(1.0), hr.height()));
+                    if ui.interact(rect, ui.id().with(("files-sort", col)), egui::Sense::click()).on_hover_text("sort by this").clicked() {
+                        sort_by = Some(col);
+                    }
                 }
-                if show_mod {
-                    cell(ui, hr, mod_x, mod_w, head("Modified (UTC)"), false);
+                if let Some(col) = sort_by {
+                    new_sort = Some(if by == col { (col, !desc) } else { (col, col != 0) });
                 }
+                // Folders first, then the column chosen.
+                let mut entries: Vec<&crate::api::DirEntry> = l.entries.iter().collect();
+                entries.sort_by(|a, b| {
+                    let o = match by {
+                        1 => a.bytes.cmp(&b.bytes),
+                        2 => a.modified.cmp(&b.modified),
+                        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                    };
+                    b.dir.cmp(&a.dir).then(if desc { o.reverse() } else { o })
+                });
                 let mut i = 0;
                 if l.path != "/" {
                     let (r, resp) = table_row(ui, i, ROW_H);
@@ -7503,7 +7689,7 @@ impl Ide {
                     }
                     i += 1;
                 }
-                for e in &l.entries {
+                for e in entries {
                     let full = format!("{}/{}", l.path.trim_end_matches('/'), e.name);
                     let (icon, color) = file_glyph(&e.name, e.dir);
                     // A name that is only spaces (there is a " " in ~) still shows as something.
@@ -7552,7 +7738,19 @@ impl Ide {
                             download = Some((full.clone(), f));
                         }
                     });
+                    // The menu any IDE's explorer has (explorer.rs), then
+                    // the downloads.
                     resp.context_menu(|ui| {
+                        if ui.button("Open").clicked() {
+                            if e.dir {
+                                go = Some(full.clone());
+                            } else {
+                                self.open(full.clone(), ctx);
+                                picked = true;
+                            }
+                        }
+                        explorer::row_menu(ui, &full, e.dir, &mut explore);
+                        ui.separator();
                         if let Some(f) = download_choices(ui, e.dir) {
                             download = Some((full.clone(), f));
                         }
@@ -7571,8 +7769,18 @@ impl Ide {
                 if l.entries.is_empty() {
                     ui.label(RichText::new("empty folder").italics().color(theme::hush()));
                 }
+                // The space under the rows: New file / New folder here.
+                let rest = ui.available_rect_before_wrap();
+                let space = ui.interact(egui::Rect::from_min_size(rest.min, egui::vec2(rest.width(), rest.height().max(40.0))), ui.id().with("files-space"), egui::Sense::click());
+                space.context_menu(|ui| explorer::space_menu(ui, &l.path, &mut explore));
             }
         });
+        if let Some(s) = new_sort {
+            self.files_sort = s;
+        }
+        for a in explore {
+            self.explorer_act(a, ctx);
+        }
         if let Some((p, f)) = download {
             self.download(p, f, ctx);
         }
