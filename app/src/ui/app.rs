@@ -5155,6 +5155,10 @@ impl eframe::App for App {
         self.sync_look(ctx);
         // Which Claude the agent runs on: at start, then every ten minutes.
         self.setup.refresh(&self.backend, ctx, 600.0);
+        // Credentials of their own: Claude (theirs, or a plan or the
+        // operator's), their OpenAI key, or an AWS sign-in for Bedrock.
+        let has = matches!(self.setup.status(), Some(Ok(v)) if v.own() || matches!(v.kind.as_str(), "plan" | "operator")) || self.openai.ready(false) || matches!(self.credentials.signed_in(), Some(Some(_)));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::ui::agent::HAS_CREDENTIALS), has));
         self.backdrop.paint(ctx);
         self.ide.refresh_every = self.settings.lock().unwrap().as_ref().map_or(3.0, |v| v.settings.refresh_every());
         self.ide.poll(ctx);

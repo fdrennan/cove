@@ -595,17 +595,27 @@ fn pick_default(chosen: &str, internal: Option<String>) -> String {
 /// harness around ndexr's own is still being built, so credentials are the
 /// smooth path for now. Said in the agent pane while a thread runs on an
 /// internal model, and on the AI providers page (setup and Settings).
-pub const INTERNAL_NOTE: (&str, &str) = (
+pub const INTERNAL_NOTE: (&str, &str, &str) = (
     "The default model is ndexr's own, and it is not ready for every task yet",
     "Larger models from Claude, Amazon Bedrock and ChatGPT are more capable, and we are still building a better harness for ours. Add your credentials for one of them for the smoothest experience.",
+    "On ndexr's own model. Your Claude, Bedrock or ChatGPT model does more: pick it in the model menu below.",
 );
+
+/// Set by the app each frame: the person has their own Claude, OpenAI or
+/// AWS sign-in, so the short line stands in for the card.
+pub const HAS_CREDENTIALS: &str = "cove-has-credentials";
 
 /// Asks the app to open Credentials (app.rs takes it each frame).
 pub const WANT_CREDENTIALS: &str = "cove-want-credentials";
 
 /// The note as a card, with a button to add credentials; `hide` adds
-/// "Not now". True when Not now was clicked.
+/// "Not now". True when Not now was clicked. With credentials of their own,
+/// the one line instead.
 pub fn internal_note(ui: &mut egui::Ui, hide: bool) -> bool {
+    if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(HAS_CREDENTIALS))).unwrap_or(false) {
+        ui.add(egui::Label::new(RichText::new(INTERNAL_NOTE.2).size(12.5).color(theme::text())).wrap());
+        return false;
+    }
     let mut hidden = false;
     egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::amber())).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1739,6 +1749,23 @@ impl AgentPane {
                         });
                     });
                 }
+                // On an internal model, the end of the thread says the
+                // larger models do more. In the thread, not over the
+                // composer: there it changed the composer's measured height,
+                // which sizes the thread, and the pane flickered on a phone
+                // (operator's video, 2026-12-11; the likely cause, not
+                // measured). Someone with credentials
+                // gets one line pointing at the model menu, not the card.
+                if self.model.starts_with("local:") {
+                    let note_id = egui::Id::new("agent-internal-note-hidden");
+                    let has = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(HAS_CREDENTIALS))).unwrap_or(false);
+                    if has || !ui.ctx().data_mut(|d| d.get_persisted::<bool>(note_id)).unwrap_or(false) {
+                        ui.add_space(6.0);
+                        if internal_note(ui, true) {
+                            ui.ctx().data_mut(|d| d.insert_persisted(note_id, true));
+                        }
+                    }
+                }
                 ui.add_space(8.0);
                 if jump {
                     let (end, _) = ui.allocate_exact_size(egui::vec2(1.0, 1.0), egui::Sense::hover());
@@ -2048,18 +2075,6 @@ impl AgentPane {
         // and the full row (operator's video, 2026-12-03).
         let fold_id = egui::Id::new("agent-exec-folded");
         self.exec_folded = ui.ctx().data(|d| d.get_temp(fold_id)).unwrap_or(self.exec_folded);
-        // On an internal model: say the larger ones do more, once a browser
-        // until Not now.
-        let note_id = egui::Id::new("agent-internal-note-hidden");
-        if self.model.starts_with("local:") && !ui.ctx().data_mut(|d| d.get_persisted::<bool>(note_id)).unwrap_or(false) {
-            ui.scope(|ui| {
-                ui.set_max_width(w);
-                if internal_note(ui, true) {
-                    ui.ctx().data_mut(|d| d.insert_persisted(note_id, true));
-                }
-            });
-            ui.add_space(4.0);
-        }
         ui.horizontal(|ui| {
             ui.set_max_width(w);
             let mut clip = ui.clip_rect();

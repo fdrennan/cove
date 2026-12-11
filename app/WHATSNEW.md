@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-11 20:13Z · The note about ndexr's own model sits at the end of the thread, not over the message box; with your own Claude, OpenAI or AWS connected it is one line pointing at the model menu
 - 2026-12-11 00:22Z · On ndexr's own model, the agent pane and AI providers say the larger Claude, Bedrock and ChatGPT models do more for now, with Add credentials one click away
 - 2026-12-10 21:03Z · Share: picking who can view a project, adding a person or changing their level shows at once; no more waiting on "Saving…"
 - 2026-12-09 07:09Z · Files and Editor follow the App: a site can tell Cove which of its files draws what you click, and Cove opens that file (at its line) with Files at its folder. The Shiny with box starter does it for every app page; on a box project, "Make Cove follow the app" asks the agent to add it.
