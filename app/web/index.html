@@ -523,19 +523,27 @@
       if (!navigator.mediaDevices || !window.MediaRecorder) { st.result = "ERROR:this browser cannot record"; return; }
       st.state = "starting";
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
-        stream = s; chunks = [];
-        var t = type();
-        rec = t ? new MediaRecorder(s, { mimeType: t }) : new MediaRecorder(s);
-        rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-        rec.onstop = function () {
-          stream.getTracks().forEach(function (x) { x.stop(); });
-          var blob = new Blob(chunks, { type: rec.mimeType || t || "audio/webm" });
+        // Each recording keeps its own recorder, stream and pieces. They were
+        // shared: a tap while the last one was still packing put its final
+        // piece at the head of the new one, a file with no header that
+        // Whisper refused as "Invalid file format" (operator's iPhone,
+        // 2026-12-11, voice-2026-12-11-212709.webm began a3 c1, a bare block).
+        var mine = [], me, t = type();
+        stream = s; chunks = mine;
+        me = rec = t ? new MediaRecorder(s, { mimeType: t }) : new MediaRecorder(s);
+        me.ondataavailable = function (e) { if (e.data && e.data.size) mine.push(e.data); };
+        me.onstop = function () {
+          s.getTracks().forEach(function (x) { x.stop(); });
+          var blob = new Blob(mine, { type: me.mimeType || t || "audio/webm" });
           var fr = new FileReader();
           fr.onload = function () { st.result = fr.result; st.state = "idle"; };
           fr.onerror = function () { st.result = "ERROR:could not read the recording"; st.state = "idle"; };
           fr.readAsDataURL(blob);
         };
-        rec.start(250);
+        // One piece, handed over at stop: iPhone Safari's 250 ms slices,
+        // glued into one Blob, made a file neither FFmpeg nor Whisper could
+        // read ("Invalid file format", operator's screenshot 2026-12-11).
+        rec.start();
         st.state = "recording";
         if (st.stopAsked) { st.stopAsked = false; st.stop(); }
       }).catch(function (e) { st.result = "ERROR:" + (e && e.message || e); st.state = "idle"; });

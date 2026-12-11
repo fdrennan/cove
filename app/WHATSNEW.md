@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-11 21:33Z · Fixed: tapping the mic again while the last recording was still being packed could break the new one ("Invalid file format"); each recording now keeps its own pieces, and one that arrives broken this way is mended before it is transcribed
+- 2026-12-11 21:33Z · The mic records in one piece, so an iPhone's recording reaches speech to text whole; an unreadable recording says so in plain words instead of OpenAI's error
 - 2026-12-11 21:19Z · Agents can hear and watch recordings: put an audio or video file in the project and ask; any agent sends it to OpenAI's GPT-6.3 Astra, which takes in the sound and the moving picture, not a transcript and stills, and answers about timing, tone, background sound and whether audio lines up with the action
 - 2026-12-11 21:18Z · Agents can hear and watch recordings: drop an audio or video file in and any agent, Claude included, asks OpenAI's GPT-6.3 Astra about its timing, tone, sound and movement (cove media ask; needs an OpenAI key)
 - 2026-12-11 20:13Z · The note about ndexr's own model sits at the end of the thread, not over the message box; with your own Claude, OpenAI or AWS connected it is one line pointing at the model menu

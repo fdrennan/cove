@@ -4627,6 +4627,20 @@ fn audio_kind(b: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// The recording from its own header on: unchanged when it starts with one
+/// (or has none to find), else cut where a WebM header begins in its first
+/// 256 KiB.
+fn headed(bytes: Vec<u8>) -> Vec<u8> {
+    if audio_kind(&bytes).is_some() {
+        return bytes;
+    }
+    let head = [0x1A, 0x45, 0xDF, 0xA3];
+    match bytes[..bytes.len().min(256 * 1024)].windows(4).position(|w| w == head) {
+        Some(i) => bytes[i..].to_vec(),
+        None => bytes,
+    }
+}
+
 /// A recording (a browser's data URL: `data:audio/webm;codecs=opus;base64,…`)
 /// as text, for `owner`.
 /// As `transcribe_as`, on `own_key` (the person's OpenAI key) when given,
@@ -4654,6 +4668,10 @@ pub fn transcribe_with(owner: &str, data_url: &str, own_key: Option<String>) -> 
     // What the bytes are, over what the browser said: an iPhone's Safari
     // labelled its recording one thing and Whisper refused it as "Invalid
     // file format" (operator's screenshot, 2026-11-26).
+    // A recording with a stray piece of the one before it at its head (the
+    // page shared one recorder's pieces between takes until 2026-12-11): its
+    // own WebM header follows a few kilobytes in, so it starts there.
+    let bytes = headed(bytes);
     let ext = audio_kind(&bytes).unwrap_or(ext);
     let f = platform_file(&format!("voice-{}-{}.{ext}", std::process::id(), unique()), &bytes)?;
     // Then 16 kHz mono FLAC through the stack's FFmpeg, a format Whisper
@@ -4666,7 +4684,16 @@ pub fn transcribe_with(owner: &str, data_url: &str, own_key: Option<String>) -> 
         shell_quote(&f.display().to_string()),
         shell_quote(&flac.display().to_string())
     );
-    let send = if capture_within(&convert, Duration::from_secs(60)).is_some_and(|o| o.trim().ends_with("converted")) && flac.is_file() { flac.clone() } else { f.clone() };
+    let said = crate::host::runner::output_within(&convert, &[], Duration::from_secs(60));
+    let converted = said.as_deref().is_some_and(|o| o.trim().ends_with("converted")) && flac.is_file();
+    if !converted {
+        // Why, in the journal: a recording that FFmpeg cannot read is one
+        // Whisper refuses too, and the reason went nowhere (2026-12-11).
+        let head: String = bytes.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        let why: String = said.as_deref().unwrap_or("ran past 60 s").trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
+        eprintln!("voice: FFmpeg did not convert a {mime} recording ({} bytes, starts {head}): {why}", bytes.len());
+    }
+    let send = if converted { flac.clone() } else { f.clone() };
     let mine = own_key.is_some();
     let got = match own_key {
         Some(k) => whisper_direct(&k, &send),
@@ -4728,6 +4755,8 @@ pub(crate) fn voice_error(raw: &str, mine: bool) -> String {
         ("key", if mine { "OpenAI did not accept your API key. Replace it in Credentials and connections (the key at the top right).".to_owned() } else { "ndexr's OpenAI key was refused.".to_owned() })
     } else if l.contains("openai_api_key not set") || l.contains(&localagent::ON_ITS_OWN[..30].to_ascii_lowercase()) {
         ("no-service", "This Cove has no speech-to-text service of its own.".to_owned())
+    } else if l.contains("invalid file format") || l.contains("unsupported file format") {
+        ("format", "This browser handed over a recording in a form that could not be read. Record again, or use the browser's dictation.".to_owned())
     } else if l.contains("could not reach") || l.contains("timed out") || l.contains("timeout") {
         ("offline", "Could not reach OpenAI to turn the recording into text.".to_owned())
     } else {
@@ -5580,6 +5609,7 @@ mod voice_error_tests {
         assert!(voice_error("Whisper error 429: Rate limit reached", false).starts_with("voice-busy|"));
         assert!(voice_error("could not reach OpenAI", true).starts_with("voice-offline|"));
         assert!(voice_error("something odd", false).starts_with("voice-failed|"));
+        assert!(voice_error(r#"Whisper error 400: {"error":{"message":"Invalid file format. Supported formats: ['flac']"}}"#, false).starts_with("voice-format|"));
     }
 }
 
@@ -5594,6 +5624,17 @@ mod audio_kind_tests {
         assert_eq!(super::audio_kind(b"OggS\0\0"), Some("ogg"));
         assert_eq!(super::audio_kind(b"RIFF\0\0\0\0WAVEfmt "), Some("wav"));
         assert_eq!(super::audio_kind(b"hello"), None);
+    }
+
+    #[test]
+    fn a_stray_piece_before_the_header_is_cut_off() {
+        // voice-2026-12-11-212709.webm: a3 c1 ..., its header 6,717 bytes in.
+        let mut b = vec![0xA3, 0xC1, 0x81, 0x0F, 9, 9];
+        b.extend_from_slice(&[0x1A, 0x45, 0xDF, 0xA3, 7]);
+        assert_eq!(super::headed(b), vec![0x1A, 0x45, 0xDF, 0xA3, 7]);
+        let whole = vec![0x1A, 0x45, 0xDF, 0xA3, 0x1A, 0x45, 0xDF, 0xA3];
+        assert_eq!(super::headed(whole.clone()), whole, "a recording that starts right is left as it is");
+        assert_eq!(super::headed(b"noise".to_vec()), b"noise".to_vec());
     }
 }
 

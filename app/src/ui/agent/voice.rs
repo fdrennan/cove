@@ -321,6 +321,7 @@ impl Mic {
             "offline" => "Speech to text could not be reached",
             "dictate" => "The browser's dictation stopped",
             "empty" => "Nothing was heard",
+            "format" => "The recording could not be read",
             _ => "The recording did not become text",
         };
         let kept = self.retry.is_some();
@@ -350,7 +351,7 @@ impl Mic {
                         let done = this.done.clone();
                         backend.transcribe_via(ctx, clip.clone(), via, move |r| *done.lock().unwrap() = Some(r));
                     };
-                    if !self.tried_own && kind != "no-key" && ui.add(theme::primary_button("Try with my OpenAI key")).on_hover_text("the same recording, on your own OpenAI account: it bills you, not ndexr").clicked() {
+                    if !self.tried_own && kind != "no-key" && kind != "format" && ui.add(theme::primary_button("Try with my OpenAI key")).on_hover_text("the same recording, on your own OpenAI account: it bills you, not ndexr").clicked() {
                         again("own", true, self);
                     } else if ui.button(if self.tried_own { "Try my key again" } else { "Try again" }).clicked() {
                         let (via, own) = if self.tried_own { ("own", true) } else { ("", false) };
