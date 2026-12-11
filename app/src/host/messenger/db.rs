@@ -492,6 +492,38 @@ fn request_of(c: &mut Client, email: &str, id: i64) -> Result<Option<(String, St
     Ok(c.query_opt("select lower(email), status from complaints where id = $1", &[&id])?.map(|r| (r.get(0), r.get(1), admin)))
 }
 
+/// What Fix in exec gives the agent: one request, read by an admin.
+pub struct FixAsk {
+    pub who: String,
+    pub domain: String,
+    pub what: String,
+    pub trying: String,
+    pub page_url: String,
+    pub upload_dir: String,
+}
+
+pub fn request_for_fix(email: &str, id: i64) -> Result<FixAsk, String> {
+    with(|c| {
+        let (_, admin) = me(c, email)?;
+        if !admin {
+            return Ok(None);
+        }
+        Ok(c.query_opt(
+            &format!(
+                "select {who}, c.domain, c.what_sucks, coalesce(c.trying_to, ''), coalesce(c.page_url, ''), coalesce(c.upload_dir, '') \
+                 from complaints c where c.id = $1",
+                who = name("c.email")
+            ),
+            // $2 is NAME's "the viewer is an admin": the sender's email when
+            // they have no username.
+            &[&id, &admin],
+        )?
+        .map(|r| Some(FixAsk { who: r.get(0), domain: r.get(1), what: r.get(2), trying: r.get(3), page_url: r.get(4), upload_dir: r.get(5) })))
+    })?
+    .ok_or_else(|| format!("no request #{id}, or only an admin fixes one in exec"))?
+    .ok_or_else(|| "only an admin fixes a request in exec".into())
+}
+
 /// A site's address, as a request names it.
 pub fn host_ok(h: &str) -> bool {
     let h = h.trim();
@@ -649,4 +681,15 @@ mod tests {
         assert!(name("d.from_email").contains("lower(d.from_email)"));
         assert!(!name("x").contains("EMAIL"));
     }
+}
+
+/// Test-only SQL for the live Fix in exec test (messenger.rs).
+#[cfg(test)]
+pub fn test_sql_one(sql: &str) -> i64 {
+    with(|c| Ok(c.query_one(sql, &[])?.get::<_, i64>(0))).unwrap()
+}
+
+#[cfg(test)]
+pub fn test_sql_rows(sql: &str) -> Vec<String> {
+    with(|c| Ok(c.query(sql, &[])?.iter().filter_map(|r| r.try_get::<_, String>(0).ok()).collect())).unwrap()
 }

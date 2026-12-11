@@ -276,8 +276,12 @@ impl Requests {
                             self.send(s, Query::RequestStatus { id: r.id, status: st.into() });
                         }
                     }
-                    if view.admin {
-                        ui.hyperlink_to(RichText::new("Fix in exec").color(look::accent()), format!("https://exec.ndexr.io/?domain={}&complaint={}", r.domain, r.id));
+                    // Exec works on it here in Cove, and its result comes
+                    // back to this thread (host/messenger.rs fix): never a
+                    // link out to exec.ndexr.io, the old site (operator,
+                    // 2026-12-10).
+                    if view.admin && matches!(r.status.as_str(), "open" | "working") && look::quiet(ui, "Fix in exec") && !busy {
+                        self.send(s, Query::RequestFix { id: r.id });
                     }
                 });
             });
@@ -529,7 +533,7 @@ fn welcome(ui: &mut egui::Ui, admin: bool, composing: &mut bool) {
                 ui.label(RichText::new(if admin { "Requests to the ndexr team" } else { "Ask the ndexr team" }).size(21.0).strong().color(look::text()));
                 ui.add_space(4.0);
                 let text = if admin {
-                    "Everything people asked for, from every site and from Cove. Pick one to answer it, move it along, or open the fix in exec."
+                    "Everything people asked for, from every site and from Cove. Pick one to answer it, move it along, or have exec fix it: its result is posted back in the request."
                 } else {
                     "Something broken, or something you need? Send a request. Freddy gets a text, and the answer comes back here."
                 };

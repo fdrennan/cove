@@ -53,6 +53,12 @@ pub enum Query {
     RequestStatus { id: i64, status: String },
     /// The sender has read their request's thread.
     RequestSeen { id: i64 },
+    /// An admin's Fix in exec: the exec agent works on the request in Cove,
+    /// on its site's thread, and its result is posted to the request's thread
+    /// as the team's update (operator, 2026-12-10: "this should end in an
+    /// update inside the requests to the ndexr team section, absolute not a
+    /// redirect to the old site").
+    RequestFix { id: i64 },
 }
 
 /// One person in the list.
