@@ -590,6 +590,40 @@ fn pick_default(chosen: &str, internal: Option<String>) -> String {
     internal.unwrap_or_else(|| MODELS[0].0.into())
 }
 
+/// What a person is told about the internal models (operator, 2026-12-11):
+/// Claude's, Bedrock's and ChatGPT's larger models are more capable, and the
+/// harness around ndexr's own is still being built, so credentials are the
+/// smooth path for now. Said in the agent pane while a thread runs on an
+/// internal model, and on the AI providers page (setup and Settings).
+pub const INTERNAL_NOTE: (&str, &str) = (
+    "The default model is ndexr's own, and it is not ready for every task yet",
+    "Larger models from Claude, Amazon Bedrock and ChatGPT are more capable, and we are still building a better harness for ours. Add your credentials for one of them for the smoothest experience.",
+);
+
+/// Asks the app to open Credentials (app.rs takes it each frame).
+pub const WANT_CREDENTIALS: &str = "cove-want-credentials";
+
+/// The note as a card, with a button to add credentials; `hide` adds
+/// "Not now". True when Not now was clicked.
+pub fn internal_note(ui: &mut egui::Ui, hide: bool) -> bool {
+    let mut hidden = false;
+    egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::amber())).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(format!("! {}", INTERNAL_NOTE.0)).size(13.5).strong().color(theme::text_strong())).wrap());
+        ui.add(egui::Label::new(RichText::new(INTERNAL_NOTE.1).size(13.0).color(theme::text())).wrap());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.add(theme::primary_button("Add credentials")).clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(WANT_CREDENTIALS), true));
+            }
+            if hide && ui.button("Not now").clicked() {
+                hidden = true;
+            }
+        });
+    });
+    hidden
+}
+
 /// The model menu for a default (setup and Settings): "Automatic" - the
 /// order above - and every model the picker offers.
 pub fn default_model_menu(ui: &mut egui::Ui, model: &mut String) {
@@ -2014,6 +2048,18 @@ impl AgentPane {
         // and the full row (operator's video, 2026-12-03).
         let fold_id = egui::Id::new("agent-exec-folded");
         self.exec_folded = ui.ctx().data(|d| d.get_temp(fold_id)).unwrap_or(self.exec_folded);
+        // On an internal model: say the larger ones do more, once a browser
+        // until Not now.
+        let note_id = egui::Id::new("agent-internal-note-hidden");
+        if self.model.starts_with("local:") && !ui.ctx().data_mut(|d| d.get_persisted::<bool>(note_id)).unwrap_or(false) {
+            ui.scope(|ui| {
+                ui.set_max_width(w);
+                if internal_note(ui, true) {
+                    ui.ctx().data_mut(|d| d.insert_persisted(note_id, true));
+                }
+            });
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             ui.set_max_width(w);
             let mut clip = ui.clip_rect();

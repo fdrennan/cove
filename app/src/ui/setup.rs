@@ -798,6 +798,8 @@ impl Setup {
     /// stands and who bills it, and Connect / Manage opening its own panel.
     fn providers(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, env: &mut Env<'_>) {
         Self::title(ui, "AI providers", "Connect one or more, or continue without AI. Each says who bills you for it.");
+        crate::ui::agent::internal_note(ui, false);
+        ui.add_space(8.0);
         let platform = env.settings.lock().unwrap().as_ref().is_some_and(|v| v.platform);
         self.refresh(env.backend, ctx, 30.0);
         self.aws.look(env.backend, ctx);

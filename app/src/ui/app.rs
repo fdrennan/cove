@@ -5328,6 +5328,9 @@ impl eframe::App for App {
         let platform = self.settings.lock().unwrap().as_ref().is_some_and(|v| v.platform);
         let mut line = None;
         self.openai.show(ctx, &self.backend, platform, &mut line);
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(crate::ui::agent::WANT_CREDENTIALS))).unwrap_or(false) {
+            self.credentials.open = true;
+        }
         self.credentials.show(ctx, &self.backend);
         if let Some(l) = line {
             self.ide.run_in_terminal(&l);
