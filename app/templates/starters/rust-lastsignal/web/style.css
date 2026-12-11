@@ -81,4 +81,6 @@ kbd{border:1px solid #2a3240;background:#141a23;color:#d9dee6;padding:.05rem .4r
   .brand small{display:none}
   .clock{white-space:nowrap}.clock b{font-size:1.25rem}
   .dialog{padding:1rem 1.1rem}.dialog h2{font-size:1.25rem}.dialog p{font-size:.92rem}
+  /* Labels stay readable on a phone: at the 14px root, .66-.72rem was 9-10px. */
+  .hud small,.group h4,.panel button small,.board h3,.env summary{font-size:.8rem}
 }

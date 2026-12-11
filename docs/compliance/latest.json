@@ -1,6 +1,6 @@
 {
-  "at": "2026-12-10T06:02:38Z",
-  "cove_commit": "d9be9b09",
+  "at": "2026-12-11T06:03:13Z",
+  "cove_commit": "e2bd6e7c",
   "counts": {
     "pass": 13,
     "fail": 0,
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "95058 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
+      "evidence": "95284 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "95058 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
+      "summary": "95284 Cove lines (>= 20 chars) against 408860 distinct RStudio + Inlet lines; 32 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 95058,
+        "cove_lines": 95284,
         "reference_lines": 408860,
         "allow_listed": 32,
         "matches": []
@@ -78,10 +78,10 @@
       "duty": "No Posit mark (RStudio, Posit, Positron, Shiny) in any served ndexr hostname",
       "gate": true,
       "status": "pass",
-      "evidence": "506 vhosts, none names a Posit mark",
+      "evidence": "511 vhosts, none names a Posit mark",
       "check": "platform.no-marks-in-hostnames",
       "product": "platform",
-      "summary": "506 vhosts, none names a Posit mark",
+      "summary": "511 vhosts, none names a Posit mark",
       "details": {}
     },
     {
