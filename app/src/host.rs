@@ -15,6 +15,8 @@ pub(crate) mod kernel;
 pub(crate) mod limits;
 pub(crate) mod localagent;
 pub(crate) mod lsp;
+#[cfg(unix)]
+pub(crate) mod media;
 pub mod toolchain;
 pub(crate) mod messages;
 pub(crate) mod messenger;
@@ -3846,6 +3848,10 @@ fn project_brief(owner: &str, domain: &str) -> Option<String> {
 }
 
 fn brief_text(domain: &str, env: &str) -> String {
+    #[cfg(unix)]
+    let media = crate::host::media::command();
+    #[cfg(not(unix))]
+    let media = "cove media ask".to_owned();
     let field = |k: &str| env.lines().find_map(|l| l.trim().strip_prefix(&format!("{k}=")).map(|v| v.trim().trim_matches('"').to_owned())).unwrap_or_default();
     let live = if field("APP_KIND") == "port" {
         format!(
@@ -3866,6 +3872,9 @@ fn brief_text(domain: &str, env: &str) -> String {
          that note is out of date: do this, and correct the note. \
          For icons or pictures run ndexr-media (icon \"<what>\", generate \"<prompt>\" --name <file>, fetch <url>): \
          files land in images/ with their source and licence in images/SOURCES.md. \
+         To hear or watch a recording (audio or video, e.g. one the person put in supporting_docs/), run {media} <file> \"<question>\": \
+         OpenAI's GPT-6.3 Astra takes it as sound and moving picture, not a transcript and stills, and answers about timing, tone, \
+         background sound, movement and whether the audio lines up with the action. \
          The site's identity lives in .cove/site/ for every framework: site.json (name, short_name, description, theme_color, icon, preview) \
          with its own icon (ndexr-media --dir .cove/site icon \"<subject>\" writes it to .cove/site/images/; set \"icon\" to that file) and optionally preview.png (1200x630). \
          If .cove/site/site.json is missing, or marked \"placeholder\": true (Cove's starter default), write it on this first build from what the site is for: a description unique to this site, \

@@ -127,6 +127,10 @@ fn main() -> eframe::Result<()> {
         #[cfg(unix)]
         Some("seed") => std::process::exit(host::seed_cli(&args[2..])),
         Some("tools") => std::process::exit(host::toolchain::cli::cli(&args[2..])),
+        // `cove media ask <file> "<question>"`: a recording heard and
+        // watched by GPT-6.3 Astra (host/media.rs) - any agent runs it.
+        #[cfg(unix)]
+        Some("media") => std::process::exit(host::media::cli(&args[2..])),
         // Move projects made before .cove/ into it (dotcove.rs adopt):
         // `cove dotcove <project folder>...`, run once over every project.
         #[cfg(not(target_arch = "wasm32"))]

@@ -20,7 +20,7 @@ src/
   host.rs        machine side: answers a Query by looking at this machine
   host/            what it answers with, one subsystem a file
                    kernel runner envs stack apps record storage limits patches
-                   pkgflow boxes recap brief messages lsp boxcomplete zippack
+                   pkgflow boxes recap brief messages lsp boxcomplete zippack media
                    vitals localagent account shares update git secrets messenger
                    slurm (a project's jobs on the machine's Slurm cluster)
                    toolchain (registry.json: each language's format, diagnose,

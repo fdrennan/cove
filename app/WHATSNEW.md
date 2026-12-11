@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-11 21:19Z · Agents can hear and watch recordings: put an audio or video file in the project and ask; any agent sends it to OpenAI's GPT-6.3 Astra, which takes in the sound and the moving picture, not a transcript and stills, and answers about timing, tone, background sound and whether audio lines up with the action
+- 2026-12-11 21:18Z · Agents can hear and watch recordings: drop an audio or video file in and any agent, Claude included, asks OpenAI's GPT-6.3 Astra about its timing, tone, sound and movement (cove media ask; needs an OpenAI key)
 - 2026-12-11 20:13Z · The note about ndexr's own model sits at the end of the thread, not over the message box; with your own Claude, OpenAI or AWS connected it is one line pointing at the model menu
 - 2026-12-11 00:22Z · On ndexr's own model, the agent pane and AI providers say the larger Claude, Bedrock and ChatGPT models do more for now, with Add credentials one click away
 - 2026-12-10 21:03Z · Share: picking who can view a project, adding a person or changing their level shows at once; no more waiting on "Saving…"
