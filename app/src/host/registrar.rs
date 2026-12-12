@@ -106,6 +106,23 @@ fn availability(name: &str) -> Result<String, String> {
     Ok(a)
 }
 
+/// Whether the name is registered in one of ndexr's own registrar accounts
+/// (operator, 2026-12-12, on rxedn.com: "I own it I should be able to see it
+/// or create it"): Route 53 Domains answers get-domain-detail only for its
+/// account's names, Porkbun getNs only for its. Such a name is "ours" - set
+/// up, never bought - where the registrar alone says only "taken".
+fn ours(name: &str) -> bool {
+    static SEEN: Mutex<Option<HashMap<String, (Instant, bool)>>> = Mutex::new(None);
+    if let Some((at, a)) = SEEN.lock().unwrap().get_or_insert_with(HashMap::new).get(name) {
+        if at.elapsed() < Duration::from_secs(300) {
+            return *a;
+        }
+    }
+    let a = aws(&format!("get-domain-detail --domain-name {name}")).is_ok() || porkbun::held(name);
+    SEEN.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_owned(), (Instant::now(), a));
+    a
+}
+
 /// Porkbun's answer for a name, kept five minutes like Route 53's.
 fn porkbun_check(name: &str) -> Result<(bool, f64, f64), String> {
     static SEEN: Mutex<Option<HashMap<String, (Instant, (bool, f64, f64))>>> = Mutex::new(None);
@@ -146,6 +163,9 @@ pub fn quote(name: &str) -> Result<DomainQuote, String> {
             }
             .into();
         }
+    }
+    if q.state == "taken" && ours(&n) {
+        q.state = "ours".into();
     }
     Ok(q)
 }
@@ -192,13 +212,14 @@ pub fn register(admin: &str, id: i64) -> Result<String, String> {
     // Asked again now: the name may have gone, or its price moved, since.
     FREE.lock().unwrap().get_or_insert_with(HashMap::new).remove(&name);
     let q = quote(&name)?;
-    if q.state != "available" {
+    let held = q.state == "ours";
+    if !held && q.state != "available" {
         let now = if q.state == "unsold" { format!("not sold by {REGISTRAR} or {}", porkbun::NAME) } else { q.state.clone() };
         return Err(format!("{name} is {now} - not bought"));
     }
     // Porkbun's is bought here, before the provisioner: it buys only from
     // Route 53, and finds this one bought and its zone to make.
-    let at_porkbun = q.registrar == porkbun::NAME;
+    let at_porkbun = !held && q.registrar == porkbun::NAME;
     if at_porkbun {
         porkbun::buy(&name, q.price, id)?;
     }
@@ -210,10 +231,14 @@ pub fn register(admin: &str, id: i64) -> Result<String, String> {
     if at_porkbun {
         point_when_zoned(name.clone());
     }
-    let words = format!(
+    let words = if held {
+        format!("Approved: {name} is ndexr's already, so nothing was bought. It is set up as your site: its DNS and HTTPS follow on their own, and it is in your projects as {name}.")
+    } else {
+        format!(
         "Approved: {name} is being registered for you at {} (${:.2} for the first year, ${:.2} a year after). Its DNS and HTTPS follow on their own, usually within the hour; it is in your projects as {name}.",
-        q.registrar, q.price, q.renew
-    );
+            q.registrar, q.price, q.renew
+        )
+    };
     crate::host::messages::act(admin, &crate::api::InboxAct::Post { id, body: words })?;
     crate::host::messages::act(admin, &crate::api::InboxAct::Status { id, status: "resolved".into() })?;
     Ok(name)
@@ -266,6 +291,8 @@ mod tests {
         let q = super::quote("ndexr.org").expect("quote");
         assert!(q.price > 0.0 && q.renew > 0.0, "{q:?}");
         assert_eq!(super::quote("google.com").expect("quote").state, "taken");
+        // In ndexr's own Route 53 account: set up, not bought.
+        assert_eq!(super::quote("rxedn.com").expect("quote").state, "ours");
         // Not Route 53's ending: Porkbun answers for it.
         match super::quote("ndexr.science") {
             Ok(q) => assert_eq!(q.registrar, "Porkbun"),

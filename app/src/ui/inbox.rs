@@ -591,7 +591,7 @@ impl Inbox {
                     if let Some(Some(Err(e))) = &state {
                         ui.label(RichText::new(format!("✕ Not bought: {e}")).size(12.5).strong().color(theme::text_strong()));
                     }
-                    if ui.add(theme::primary_button(&format!("Approve and buy {}", r.domain))).on_hover_text("asks the registrar again, buys it for them at the price it says, and answers them").clicked() {
+                    if ui.add(theme::primary_button(&format!("Approve {}", r.domain))).on_hover_text("asks the registrar again, buys it for them at the price it says (or, when ndexr holds it already, buys nothing), sets it up, and answers them").clicked() {
                         self.buying.lock().unwrap().insert(r.id, None);
                         let (slot, id) = (self.buying.clone(), r.id);
                         backend.query(crate::api::Query::DomainRegister { request: r.id }, ctx, move |x: Result<String, String>| {
@@ -601,10 +601,10 @@ impl Inbox {
                 }
                 Some(None) => {
                     ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
-                    ui.label(RichText::new(format!("Buying {} - the platform's provisioner takes over", r.domain)).size(12.5).color(theme::text()));
+                    ui.label(RichText::new(format!("Setting up {} - the platform's provisioner takes over", r.domain)).size(12.5).color(theme::text()));
                 }
                 Some(Some(Ok(h))) => {
-                    ui.label(RichText::new(format!("✓ Bought {h} - they have been told; it closes on the next refresh")).size(12.5).strong().color(theme::text_strong()));
+                    ui.label(RichText::new(format!("✓ {h} approved and set up - they have been told; it closes on the next refresh")).size(12.5).strong().color(theme::text_strong()));
                 }
             });
             ui.add_space(4.0);

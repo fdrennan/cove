@@ -669,7 +669,8 @@ impl Query {
 }
 
 /// What registering a name would cost, read from the registrar
-/// (host/registrar.rs). `state`: "available", "taken", "unsold" (the
+/// (host/registrar.rs). `state`: "available", "ours" (in ndexr's own
+/// registrar account: set up, never bought), "taken", "unsold" (the
 /// registrar does not sell its ending) or "unknown" (it did not say).
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

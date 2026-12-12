@@ -90,6 +90,12 @@ pub fn buy(name: &str, price: f64, request: i64) -> Result<(), String> {
     call(&format!("domain/create/{name}"), json!({ "cost": cents, "agreeToTerms": "yes" }), true, Some(&format!("ndexr-request-{request}"))).map(|_| ())
 }
 
+/// Whether the name is in ndexr's Porkbun account: getNs answers only for
+/// the account's own names. No keys, or any refusal, is "not held".
+pub fn held(name: &str) -> bool {
+    keys().is_some() && call(&format!("domain/getNs/{name}"), json!({}), true, None).is_ok()
+}
+
 /// Hands the name's DNS to these name servers (the Route 53 zone's).
 pub fn point(name: &str, ns: &[String]) -> Result<(), String> {
     call(&format!("domain/updateNs/{name}"), json!({ "ns": ns }), true, None).map(|_| ())
