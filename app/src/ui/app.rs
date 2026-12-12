@@ -5376,6 +5376,7 @@ impl eframe::App for App {
         self.ide.rename_dialog(ctx);
         self.ide.explorer_dialog(ctx);
         self.ide.close_dialog(ctx);
+        self.ide.buy_dialog(ctx);
         if !crate::backend::session_ended() {
             let env = crate::ui::setup::Env {
                 backend: &self.backend,

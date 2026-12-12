@@ -682,6 +682,16 @@ pub struct DomainQuote {
     pub registrar: String,
 }
 
+/// A name bought on its own: one word and its ending (ndexr.org,
+/// a-lab.science), never ndexr's own - names under another are made, not
+/// bought (host/registrar.rs, the Projects search).
+pub fn registrable(name: &str) -> bool {
+    let n = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = n.split('.').collect();
+    let label_ok = |l: &str| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !l.starts_with('-') && !l.ends_with('-');
+    labels.len() == 2 && label_ok(labels[0]) && labels[1].len() >= 2 && labels[1].chars().all(|c| c.is_ascii_lowercase()) && n != "ndexr.io"
+}
+
 /// What a request filed from Projects to buy a name says it is (its
 /// `trying`), so an admin's Messages offers Approve on it.
 pub const REGISTER_TRYING: &str = "register a domain";

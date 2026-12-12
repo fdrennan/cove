@@ -20,6 +20,7 @@
 // The panes and pieces of the IDE.
 pub(crate) mod access;
 pub(crate) mod account_tab;
+pub(crate) mod buy;
 pub(crate) mod sidebar;
 pub(crate) mod db;
 pub(crate) mod closing;
@@ -2023,6 +2024,8 @@ pub struct Ide {
     /// The editor's extra cursors, beside egui's own (editor/multi.rs): the
     /// doc's id and each (anchor, cursor) in chars.
     multi: Option<(egui::Id, Vec<crate::ui::editor::multi::Sel>)>,
+    /// A name of their own to buy, from the Projects search (ide/buy.rs).
+    buy: buy::Buy,
     /// The verb last run, whether its Up has been routed, and the route's word.
     app_verb: String,
     /// Restart: the Start to run once the Stop it began with has worked.
@@ -2559,6 +2562,7 @@ impl Ide {
             snippet: None,
             vim: Default::default(),
             multi: None,
+            buy: Default::default(),
             app_verb: String::new(),
             app_then: None,
             app_routed: false,
@@ -9748,6 +9752,9 @@ impl Ide {
         let mut lib_acts: Vec<LibAct> = Vec::new();
         let facts = |h: &str| RowFacts { tab: open_tabs.iter().any(|t| t == h), going: busy.get(h).copied().unwrap_or(0), meta: lib_seen.meta(h) };
         let (mut open, mut create, mut restore, mut accept, mut close, mut step) = (None, None, None, None, false, None::<isize>);
+        // A word and its ending none of theirs has: a name to buy (ide/buy.rs).
+        let buy_line = if all.iter().any(|d| d.host == text) { None } else { self.buy_line(ctx, &text) };
+        let mut buy_pick: Option<api::DomainQuote> = None;
         let mut star_toggle: Option<String> = None;
         let mut fav_only = self.fav_only;
         egui::Modal::new(egui::Id::new("new-project")).show(ctx, |ui| {
@@ -9951,6 +9958,17 @@ impl Ide {
                     if !hits.is_empty() && !offers.is_empty() {
                         ui.add_space(4.0);
                     }
+                    match &buy_line {
+                        Some(buy::Line::Offer(q, words)) => {
+                            if row(ui, RichText::new(words).size(if desk { 16.0 } else { 13.5 }).color(theme::ok())).on_hover_text("see the price and ask an admin to buy it for you").clicked() {
+                                buy_pick = Some(q.clone());
+                            }
+                        }
+                        Some(buy::Line::Note(words)) => {
+                            ui.label(RichText::new(words).size(13.0).color(theme::text()));
+                        }
+                        None => {}
+                    }
                     for (i, h) in offers.iter().take(3).enumerate() {
                         let first = i == 0 && hits.is_empty() && !restorable;
                         let r = row(ui, RichText::new(format!("+ Create {h}{}", if first { "  ⏎" } else { "" })).size(if desk { 16.0 } else { 13.5 }).color(theme::ok()));
@@ -10012,6 +10030,9 @@ impl Ide {
         if done {
             self.domain_filter.clear();
             self.project_pick = 0;
+        }
+        if let Some(q) = buy_pick {
+            self.buy_pick(q);
         }
         if let Some(h) = create {
             self.choosing = Some(Choosing::new(&h));

@@ -25,6 +25,7 @@
 //! Polled every 4 s while open and every 30 s while closed: that keeps the
 //! toolbar's badge, and the person's presence, current.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, RichText};
@@ -82,6 +83,9 @@ pub struct Inbox {
     /// a refresh that left before an action landed carries the old state, so
     /// it is dropped and asked again instead of undoing what was shown.
     acts_out: Arc<std::sync::atomic::AtomicUsize>,
+    /// Approve and buy on a "register a domain" request: its id, and the
+    /// registrar's answer once there is one (None while it runs).
+    buying: Arc<Mutex<HashMap<i64, Option<Result<String, String>>>>>,
     acts_done: Arc<std::sync::atomic::AtomicU64>,
     again: Arc<std::sync::atomic::AtomicBool>,
     /// Ids for messages shown before the server has them (negative).
@@ -578,6 +582,33 @@ impl Inbox {
         // What can be done with it, above the thread so it is never scrolled
         // away. For an admin, one obvious first move: hand it to Exec.
         let mut to: Option<&str> = None;
+        // A name to buy, filed from Projects (ide/buy.rs): an admin's yes buys
+        // it for its sender and sets it up (host/registrar.rs).
+        if v.admin && r.trying == crate::api::REGISTER_TRYING && matches!(r.status.as_str(), "open" | "working") {
+            let state = self.buying.lock().unwrap().get(&r.id).cloned();
+            ui.horizontal_wrapped(|ui| match state {
+                None | Some(Some(Err(_))) => {
+                    if let Some(Some(Err(e))) = &state {
+                        ui.label(RichText::new(format!("✕ Not bought: {e}")).size(12.5).strong().color(theme::text_strong()));
+                    }
+                    if ui.add(theme::primary_button(&format!("Approve and buy {}", r.domain))).on_hover_text("asks the registrar again, buys it for them at the price it says, and answers them").clicked() {
+                        self.buying.lock().unwrap().insert(r.id, None);
+                        let (slot, id) = (self.buying.clone(), r.id);
+                        backend.query(crate::api::Query::DomainRegister { request: r.id }, ctx, move |x: Result<String, String>| {
+                            slot.lock().unwrap().insert(id, Some(x));
+                        });
+                    }
+                }
+                Some(None) => {
+                    ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
+                    ui.label(RichText::new(format!("Buying {} - the platform's provisioner takes over", r.domain)).size(12.5).color(theme::text()));
+                }
+                Some(Some(Ok(h))) => {
+                    ui.label(RichText::new(format!("✓ Bought {h} - they have been told; it closes on the next refresh")).size(12.5).strong().color(theme::text_strong()));
+                }
+            });
+            ui.add_space(4.0);
+        }
         if v.admin {
             let run = self.exec.get(&r.id).map(|x| (x.done, reply_part(&x.reply)));
             ui.horizontal_wrapped(|ui| {
