@@ -4755,7 +4755,13 @@ impl Ide {
                         char_w,
                         row_h,
                     };
-                    edc.after(ui, backend, here, ask_complete);
+                    // With several cursors the list would take Enter, Tab and
+                    // the arrows for the first cursor alone: it stays shut.
+                    if multi.as_ref().is_some_and(|(d, _)| *d == doc.id) {
+                        edc.close();
+                    } else {
+                        edc.after(ui, backend, here, ask_complete);
+                    }
                     if let Some(p) = ui.ctx().pointer_hover_pos().filter(|p| te.rect.contains(*p)) {
                         let c = galley.cursor_from_pos(p - gpos).index;
                         let click = te.clicked() && ui.input(|i| i.modifiers.command);

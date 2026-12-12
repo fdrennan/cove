@@ -93,7 +93,7 @@ impl EdComplete {
         ask
     }
 
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         self.shown.clear();
         self.all.clear();
         self.pending = None;

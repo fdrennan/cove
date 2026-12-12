@@ -1382,8 +1382,9 @@ impl App {
         }
         // Projects from anywhere (operator, 2026-12-01: "a quick project
         // switcher accessible from anywhere in Cove"): Ctrl+K, as browsers
-        // and chat apps jump.
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))) {
+        // and chat apps jump. Without Shift: egui's match ignores an extra
+        // Shift, and Ctrl+Shift+K (Render, delete line) opened Projects.
+        if ctx.input_mut(|i| !i.modifiers.shift && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))) {
             self.mode = Mode::Ide;
             self.ide.start_new_project();
         }
