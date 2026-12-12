@@ -23,6 +23,7 @@ pub(crate) mod account_tab;
 pub(crate) mod sidebar;
 pub(crate) mod db;
 pub(crate) mod closing;
+pub(crate) mod cursors;
 pub(crate) mod dock;
 pub(crate) mod explorer;
 pub(crate) mod follow;
@@ -2019,6 +2020,9 @@ pub struct Ide {
     snippet: Option<(egui::Id, crate::ui::editor::editkeys::Snippet)>,
     /// Vim's keys in the editor, when switched on (editor/vim.rs, Alt+V).
     vim: crate::ui::editor::vim::Vim,
+    /// The editor's extra cursors, beside egui's own (editor/multi.rs): the
+    /// doc's id and each (anchor, cursor) in chars.
+    multi: Option<(egui::Id, Vec<crate::ui::editor::multi::Sel>)>,
     /// The verb last run, whether its Up has been routed, and the route's word.
     app_verb: String,
     /// Restart: the Start to run once the Stop it began with has worked.
@@ -2554,6 +2558,7 @@ impl Ide {
             edc: Default::default(),
             snippet: None,
             vim: Default::default(),
+            multi: None,
             app_verb: String::new(),
             app_then: None,
             app_routed: false,
@@ -4643,8 +4648,11 @@ impl Ide {
                 _ => None,
             }
         };
-        let Ide { docs, cur, memo, edc, backend, .. } = self;
+        let Ide { docs, cur, memo, edc, backend, multi, .. } = self;
         let doc = &mut docs[*cur];
+        // egui's cursor before the box takes this frame's click: Alt+click
+        // keeps it as an extra cursor (ide/cursors.rs).
+        let before = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|st| st.cursor.char_range()).map(|r| (r.secondary.index.into(), r.primary.index.into()));
         let doc_lang = doc.lang;
         let doc_document = doc.document;
         let doc_kind = file_kind(doc);
@@ -4710,6 +4718,7 @@ impl Ide {
                     // (operator's screenshot, 2026-11-18): the editor's rows are
                     // not that height exactly, and the difference adds up.
                     let (galley, gpos) = (out.galley.clone(), out.galley_pos);
+                    Ide::cursor_paint(multi, ui, doc.id, &te, &galley, gpos, before);
                     if let Some(x) = gutter_x {
                         let clip = ui.clip_rect();
                         let font = FontId::monospace(EDITOR_FONT);
@@ -5072,14 +5081,18 @@ impl Ide {
     fn smart_keys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id) {
         use crate::ui::editor::editkeys as ek;
         let list = self.edc.open();
-        let doc = &self.docs[self.cur];
-        if doc.table.is_some() || doc.preview {
+        if self.docs[self.cur].table.is_some() || self.docs[self.cur].preview {
             return;
         }
         let Some(range) = egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()) else { return };
         let (anchor, cursor): (usize, usize) = (range.secondary.index.into(), range.primary.index.into());
+        let unit = ek::indent_unit(&self.docs[self.cur].text, file_kind(&self.docs[self.cur]));
+        // Line keys and several cursors first (ide/cursors.rs).
+        if self.cursor_keys(ui, ctx, id, anchor, cursor, &unit) {
+            return;
+        }
+        let doc = &self.docs[self.cur];
         let kind = file_kind(doc);
-        let unit = ek::indent_unit(&doc.text, kind);
         // The live snippet follows what is typed into its placeholder.
         if let Some((sid, s)) = &mut self.snippet {
             if *sid == id {

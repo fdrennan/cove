@@ -1626,6 +1626,14 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             }
         }
         Query::SendRequest { domain, what, trying, blocked, files } => crate::host::send_request_as(owner, domain, what, trying, *blocked, files).map(serde_json::Value::from),
+        // Buying a name of their own: the price and whether it is free for
+        // anyone signed in; buying it on an admin's yes alone (registrar.rs).
+        Query::DomainQuote { name } => crate::host::registrar::quote(name).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+        Query::DomainRegister { request } => {
+            let r = if is_admin(ctx, owner) || ndexr_admin_cached(owner) { crate::host::registrar::register(owner, *request) } else { Err("only an admin approves buying a domain".into()) };
+            audit(ctx, owner, "domain-register", &format!("#{request} {}", r.as_deref().unwrap_or("refused")));
+            r.map(serde_json::Value::from)
+        }
         // Save: their owner folder, committed and pushed by the platform
         // account (the ndexr CLI and the gitlab key are its) - every version
         // branch of their software projects with it. Inside the session it

@@ -50,7 +50,7 @@ src/
     ide/             its panes and parts: dock tabs term db gitview
                      settings_tab account_tab access localstack jobs
       gitview/         the Git window's drawing: render (the page), ruler, tree
-    editor/        the editor's language knowledge: syntax edcomplete editkeys
+    editor/        the editor's language knowledge: syntax edcomplete editkeys multi
     agent.rs       the agent tab and its conversation
     agent/           voice, spoken (where each word came from), drafts
     atlas.rs       Atlas mode   atlas/  inspect owners patched provenance serving

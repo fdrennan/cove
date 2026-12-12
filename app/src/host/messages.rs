@@ -637,6 +637,24 @@ r <- tryCatch(list(sent = m$share_notice(args[[1]], by = args[[2]])), error = fu
 cat(jsonlite::toJSON(r, auto_unbox = TRUE))
 "#;
 
+/// Request `id` as an admin's Approve needs it (registrar.rs): whether
+/// `owner` is an admin, and the request's name, purpose, status and sender.
+pub fn request_for_approval(owner: &str, id: i64) -> Result<Value, String> {
+    let v = json(
+        &format!(
+            "with {ME} select coalesce((select json_build_object('admin', coalesce((select admin from me), false), \
+               'domain', lower(coalesce(c.domain, '')), 'trying', coalesce(c.trying_to, ''), 'status', coalesce(c.status, ''), \
+               'sender', coalesce((select nu.username from ndexr_users nu where lower(nu.email) = lower(c.email) and nu.username <> '' limit 1), '')) \
+             from complaints c where c.id = :'rid'::bigint), 'null'::json)"
+        ),
+        &[("owner", owner), ("rid", &id.to_string())],
+    )?;
+    if v.is_null() {
+        return Err(format!("no request #{id}"));
+    }
+    Ok(v)
+}
+
 fn update_as(owner: &str, id: i64, status: &str, reply: &str, by: &str) -> Result<Value, String> {
     let v = crate::host::platform_r_with_file(owner, "inbox-update.R", UPDATE_R, &id.to_string(), status, reply, by)?;
     match v["error"].as_str() {

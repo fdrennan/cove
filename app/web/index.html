@@ -438,6 +438,16 @@
         if (st.pending === id) { st.pending = null; st.got.push("ERROR:the site did not answer - it may not load ndexr's capture script"); }
       }, 15000);
     };
+    // The editor's keys a browser keeps for itself (eframe claims only
+    // Ctrl+O/P/S): Ctrl+D bookmarks, Ctrl+H opens history, Ctrl+G finds
+    // next, Ctrl+Shift+L/K. Claimed in the capture phase, so the canvas
+    // still gets each key; a site's frame is its own document and keeps
+    // them.
+    document.addEventListener("keydown", function (e) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      var k = (e.key || "").toLowerCase();
+      if (k === "d" || k === "h" || k === "g" || (e.shiftKey && (k === "l" || k === "k"))) e.preventDefault();
+    }, true);
     document.addEventListener("paste", function (e) {
       var items = (e.clipboardData && e.clipboardData.items) || [];
       for (var i = 0; i < items.length; i++) {

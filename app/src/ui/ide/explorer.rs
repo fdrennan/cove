@@ -189,7 +189,7 @@ impl Ide {
         let mut open = true;
         let mut go = None;
         let mut cancel = false;
-        egui::Window::new(RichText::new(title).font(theme::display(15.0))).id(egui::Id::new("files-explorer-ask")).open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+        egui::Window::new(RichText::new(title).font(theme::display(15.0))).id(egui::Id::new("files-explorer-ask")).order(egui::Order::Foreground).open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
             let target = match a.kind {
                 Kind::Trash => Ok(a.at.clone()),
                 Kind::Rename => joined(parent(&a.at), &a.typed),

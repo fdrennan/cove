@@ -573,8 +573,113 @@ pub fn toggle_comment(text: &str, anchor: usize, cursor: usize, mark: &str) -> E
     }
 }
 
+/// The whole lines a selection touches, as (first char, end of last line):
+/// a selection ending at a line's very start leaves that line out.
+fn line_block(c: &[char], anchor: usize, cursor: usize) -> (usize, usize) {
+    let (a, b) = (anchor.min(cursor).min(c.len()), anchor.max(cursor).min(c.len()));
+    let last_end = if b > a && b > 0 && c.get(b - 1) == Some(&'\n') { b - 1 } else { b };
+    (line_start(c, a), line_end(c, last_end))
+}
+
+fn shifted(e: Vec<char>, anchor: usize, cursor: usize, by: isize) -> Edit {
+    let m = |x: usize| (x as isize + by).max(0) as usize;
+    edit(e, m(anchor), m(cursor))
+}
+
+/// Alt+Up / Alt+Down: the selection's lines swapped with the line above or
+/// below, the selection moving with them. None at the top or bottom.
+pub fn move_lines(text: &str, anchor: usize, cursor: usize, up: bool) -> Option<Edit> {
+    let c = chars(text);
+    let (first, last) = line_block(&c, anchor, cursor);
+    let block = &c[first..last];
+    if up {
+        if first == 0 {
+            return None;
+        }
+        let prev = line_start(&c, first - 1);
+        let mut out = c[..prev].to_vec();
+        out.extend_from_slice(block);
+        out.push('\n');
+        out.extend_from_slice(&c[prev..first - 1]);
+        out.extend_from_slice(&c[last..]);
+        Some(shifted(out, anchor, cursor, -((first - prev) as isize)))
+    } else {
+        if last >= c.len() {
+            return None;
+        }
+        let next_end = line_end(&c, last + 1);
+        let mut out = c[..first].to_vec();
+        out.extend_from_slice(&c[last + 1..next_end]);
+        out.push('\n');
+        out.extend_from_slice(block);
+        out.extend_from_slice(&c[next_end..]);
+        Some(shifted(out, anchor, cursor, (next_end - last) as isize))
+    }
+}
+
+/// Shift+Alt+Up / Down: the selection's lines copied above or below; the
+/// selection goes with the copy in the direction pressed.
+pub fn copy_lines(text: &str, anchor: usize, cursor: usize, up: bool) -> Edit {
+    let c = chars(text);
+    let (first, last) = line_block(&c, anchor, cursor);
+    let mut out = c[..last].to_vec();
+    out.push('\n');
+    out.extend_from_slice(&c[first..]);
+    shifted(out, anchor, cursor, if up { 0 } else { (last - first + 1) as isize })
+}
+
+/// Ctrl+Shift+K: the selection's lines removed; the cursor stays in its
+/// column on the line that takes their place.
+pub fn delete_lines(text: &str, anchor: usize, cursor: usize) -> Edit {
+    let c = chars(text);
+    let (first, last) = line_block(&c, anchor, cursor);
+    let col = cursor.min(c.len()) - line_start(&c, cursor.min(c.len()));
+    let (cut_a, cut_b) = if last < c.len() { (first, last + 1) } else if first > 0 { (first - 1, last) } else { (0, last) };
+    let mut out = c[..cut_a].to_vec();
+    out.extend_from_slice(&c[cut_b..]);
+    let start = line_start(&out, cut_a.min(out.len()));
+    let at = (start + col).min(line_end(&out, start));
+    edit(out, at, at)
+}
+
+/// The word round a char offset (letters, digits, `_`), as a range; empty
+/// when the offset is not on or just after one.
+pub fn word_at(text: &str, at: usize) -> (usize, usize) {
+    let c = chars(text);
+    let w = |x: &char| x.is_alphanumeric() || *x == '_';
+    let at = at.min(c.len());
+    let lo = c[..at].iter().rposition(|x| !w(x)).map_or(0, |i| i + 1);
+    let hi = c[at..].iter().position(|x| !w(x)).map_or(c.len(), |i| at + i);
+    (lo, hi)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn line_keys_move_copy_and_delete_whole_lines() {
+        use super::{copy_lines, delete_lines, move_lines, word_at};
+        let t = "a\nbb\nc";
+        let e = move_lines(t, 3, 3, true).unwrap();
+        assert_eq!((e.text.as_str(), e.cursor), ("bb\na\nc", 1), "up, the cursor on its char");
+        let e = move_lines(t, 3, 3, false).unwrap();
+        assert_eq!((e.text.as_str(), e.cursor), ("a\nc\nbb", 5));
+        assert!(move_lines(t, 0, 0, true).is_none() && move_lines(t, 6, 6, false).is_none(), "nothing past the ends");
+        // Two lines selected move together; a selection ending at a line's
+        // start leaves that line alone.
+        let e = move_lines(t, 0, 5, false).unwrap();
+        assert_eq!((e.text.as_str(), e.anchor, e.cursor), ("c\na\nbb", 2, 7));
+        let e = copy_lines(t, 3, 3, false);
+        assert_eq!((e.text.as_str(), e.cursor), ("a\nbb\nbb\nc", 6));
+        let e = copy_lines(t, 3, 3, true);
+        assert_eq!((e.text.as_str(), e.cursor), ("a\nbb\nbb\nc", 3));
+        let e = delete_lines(t, 3, 3);
+        assert_eq!((e.text.as_str(), e.cursor), ("a\nc", 3), "column kept, clamped to the line");
+        assert_eq!(delete_lines(t, 6, 6).text, "a\nbb", "the last line takes its newline before it");
+        assert_eq!(delete_lines("x", 0, 0).text, "");
+        assert_eq!(word_at("let my_var = 1", 6), (4, 10));
+        assert_eq!(word_at("a + b", 2), (2, 2));
+    }
+
     #[test]
     fn rstudio_operator_keys() {
         use super::{operator, pipe_for};

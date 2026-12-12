@@ -197,6 +197,9 @@ impl Ide {
         let (mut save, mut discard, mut cancel) = (false, false, false);
         egui::Window::new(RichText::new(format!("Save changes to {name}?")).font(theme::display(15.0)))
             .id(egui::Id::new("editor-close-ask"))
+            // Foreground, so app.rs `floating` hides the App pane's site: on
+            // the Middle layer the site was drawn over half of this question.
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .default_width(420.0)

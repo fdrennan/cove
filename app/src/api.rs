@@ -277,6 +277,14 @@ pub enum Query {
         #[serde(default)]
         files: Vec<Attachment>,
     },
+    /// A name of their own (ndexr.org): whether ndexr's registrar (Amazon
+    /// Route 53) sells it, and for how much, before anyone asks for it
+    /// (host/registrar.rs).
+    DomainQuote { name: String },
+    /// An admin's yes to request `request` (a "register a domain" one, filed
+    /// from Projects): the name is bought for its sender and set up as their
+    /// site (provision_start: zone, DNS, HTTPS, routing). Answers the host.
+    DomainRegister { request: i64 },
     /// Messages (inbox.rs): the person's requests and their threads (an
     /// admin's: everyone's, with `all`), who is live and public, and the chat
     /// with `chat` (a username, "" = none). Also stamps them as here.
@@ -648,6 +656,8 @@ impl Query {
                 | Query::ClaudeConnect { .. }
                 | Query::ClaudeForget
                 | Query::SendRequest { .. }
+                | Query::DomainQuote { .. }
+                | Query::DomainRegister { .. }
                 | Query::Inbox { .. }
                 | Query::Messenger { .. }
                 | Query::InboxAct { .. }
@@ -657,6 +667,24 @@ impl Query {
         )
     }
 }
+
+/// What registering a name would cost, read from the registrar
+/// (host/registrar.rs). `state`: "available", "taken", "unsold" (the
+/// registrar does not sell its ending) or "unknown" (it did not say).
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DomainQuote {
+    pub name: String,
+    pub state: String,
+    /// US dollars for the first year, and each year after.
+    pub price: f64,
+    pub renew: f64,
+    pub registrar: String,
+}
+
+/// What a request filed from Projects to buy a name says it is (its
+/// `trying`), so an admin's Messages offers Approve on it.
+pub const REGISTER_TRYING: &str = "register a domain";
 
 /// What a person's files take on ndexr's machine against their plan, as
 /// `cove multiuser` measured them (storage.rs).

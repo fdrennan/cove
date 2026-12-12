@@ -10,6 +10,8 @@ pub(crate) mod boxes;
 pub(crate) mod brief;
 pub(crate) mod envs;
 pub(crate) mod fileops;
+#[cfg(unix)]
+pub(crate) mod registrar;
 pub(crate) mod git;
 pub(crate) mod kernel;
 #[cfg(unix)]
@@ -261,6 +263,8 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Account => serde_json::to_value(account_as(&session_owner(), "")?),
         Query::RevokeKey { key_id } => serde_json::to_value(account_as(&session_owner(), key_id)?),
         Query::SendRequest { domain, what, trying, blocked, files } => serde_json::to_value(send_request(domain, what, trying, *blocked, files)?),
+        Query::DomainQuote { name } => serde_json::to_value(registrar::quote(name)?),
+        Query::DomainRegister { request } => serde_json::to_value(registrar::register(&session_owner(), *request)?),
         Query::ListDir { path, all } => serde_json::to_value(list_dir(path, *all)?),
         Query::Grep { root, query, case, regex } => serde_json::to_value(grep(root, query, *case, *regex)?),
         Query::Glimpse { path } => serde_json::to_value(glimpse(path)?),
@@ -3327,13 +3331,15 @@ out <- function(x) { cat(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null"));
 options(box.path = Sys.getenv("NDEXR_SRC"))
 box::use(ud = r/users/user_domains, reg = r/domains/registry, pg = r/connections/postgres, sp = r/users/site_provision)
 if (!grepl("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", h)) out(list(error = paste0(h, ": not a domain name")))
-if (!grepl("\\.ndexr\\.io$", h)) out(list(error = paste0(h, ": only names under ndexr.io publish from Cove - a domain of your own goes through route.ndexr.io")))
 email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
 }, error = function(e) "")
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
+# Beyond ndexr.io only a name already theirs: one bought from Projects on an
+# admin's yes (registrar.rs) - never a name nobody has paid for.
+if (!grepl("\\.ndexr\\.io$", h) && !isTRUE(ud$user_domains_owns(email, h))) out(list(error = paste0(h, ": a name of your own is bought from Projects first - type it there to see its price")))
 other <- tryCatch(reg$domain_owner(h), error = function(e) "")
 if (length(other) && nzchar(other[[1]]) && tolower(other[[1]]) != tolower(email)) out(list(error = paste0(h, " belongs to someone else")))
 # A project under a domain is the domain owner's to make (operator, 2026-10-19:
