@@ -17,7 +17,9 @@
 //!
 //! An ending Route 53 does not sell goes to Porkbun (registrar/porkbun.rs,
 //! operator 2026-12-12): bought there, then pointed at the Route 53 zone the
-//! provisioner makes, so the rest is the same.
+//! provisioner makes, so the rest is the same. An ending both sell stays
+//! with Route 53 even where Porkbun is cheaper (.com $11.81 there, about $15
+//! here): operator, 2026-12-12, "Keep Route 53 first". Do not pick by price.
 
 pub(crate) mod porkbun;
 

@@ -179,19 +179,25 @@ pub fn apply(text: &str, sels: &[Sel], op: &Op) -> (String, Vec<Sel>) {
     }
 }
 
-/// Every place `needle` occurs, as selections.
+/// Every place `needle` occurs, as selections. A needle that is a word
+/// matches only whole words, as in VS Code: `b` is not the b in `1b`
+/// (headless test, 2026-12-12).
 pub fn matches(text: &str, needle: &str) -> Vec<Sel> {
     if needle.is_empty() {
         return Vec::new();
     }
+    let whole = needle.chars().all(word);
     let mut v = Vec::new();
     let mut from = 0;
     while let Some(i) = text[from..].find(needle) {
         let b = from + i;
+        let e = b + needle.len();
+        from = e;
+        if whole && (text[..b].chars().next_back().is_some_and(word) || text[e..].chars().next().is_some_and(word)) {
+            continue;
+        }
         let a = text[..b].chars().count();
-        let len = needle.chars().count();
-        v.push((a, a + len));
-        from = b + needle.len();
+        v.push((a, a + needle.chars().count()));
     }
     v
 }
@@ -271,6 +277,8 @@ mod tests {
     fn matches_for_ctrl_d_and_cursors_beside() {
         let t = "x = x + x";
         assert_eq!(matches(t, "x"), vec![(0, 1), (4, 5), (8, 9)]);
+        assert_eq!(matches("b <- 1b + b_2 + b", "b"), vec![(0, 1), (16, 17)], "whole words only");
+        assert_eq!(matches("a.b a.b", "a.b"), vec![(0, 3), (4, 7)], "not a word: anywhere");
         assert_eq!(next_match(t, &[(0, 1)]), Some((4, 5)));
         assert_eq!(next_match(t, &[(4, 5), (0, 1)]), Some((8, 9)));
         assert_eq!(next_match(t, &[(8, 9), (4, 5), (0, 1)]), None, "all taken");

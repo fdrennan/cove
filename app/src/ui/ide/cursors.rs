@@ -183,12 +183,12 @@ impl Ide {
     /// A free function: the editor draws inside a borrow of `Ide`'s fields.
     pub(super) fn cursor_paint(multi: &mut Option<(egui::Id, Vec<Sel>)>, ui: &egui::Ui, id: egui::Id, te: &egui::Response, galley: &egui::Galley, gpos: egui::Pos2, before: Option<Sel>) {
         let extra_of = |m: &Option<(egui::Id, Vec<Sel>)>| m.as_ref().filter(|(d, _)| *d == id).map(|(_, v)| v.clone()).unwrap_or_default();
-        // On the press, as other editors do, and on Esc held down: Esc is
-        // taken first by the completion list when one is open, and a click
-        // under a loaded box's slow frames did not always read as one
-        // (headless test, 2026-12-12: the old cursors stayed and typing went
-        // to them too).
-        if ui.input(|i| i.keys_down.contains(&egui::Key::Escape)) {
+        // On the press, as other editors do, and when the editor loses focus
+        // (Esc takes it): a click under a loaded box's slow frames did not
+        // always read as one, and Esc pressed and let go within one frame
+        // is never "down" (headless test, 2026-12-12: the old cursors stayed
+        // and typing went to them too).
+        if !te.has_focus() {
             *multi = None;
         }
         if te.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
