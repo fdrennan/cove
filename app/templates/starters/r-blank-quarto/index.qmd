@@ -2,6 +2,10 @@
 title: "__HOST__"
 format: html
 engine: knitr
+execute:
+  # A save that changes only prose skips unchanged chunks. The cache keys on a
+  # chunk's code, so one reading a data file adds #| cache.extra: !expr file.mtime("data.csv")
+  cache: true
 ---
 
 A blank Quarto document with R. `quarto preview` renders it again on every
@@ -9,6 +13,7 @@ save and the page reloads itself.
 
 ```{r}
 #| include: false
+#| cache: false
 # r/log.r: a line in the app log on every render.
 box::use(./r/log)
 log$log_info("rendering index.qmd")

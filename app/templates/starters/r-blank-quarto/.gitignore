@@ -3,3 +3,4 @@
 _site/
 *_files/
 index.html
+*_cache/

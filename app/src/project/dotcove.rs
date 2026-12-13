@@ -277,9 +277,14 @@ fn refresh_verbs(dir: &Path, files: &dyn Fn(&str) -> Vec<(&'static str, &'static
     // gets shiny.autoreload; one a person wrote otherwise is theirs.
     let rr = cove.join("r").join("run.sh");
     if let Ok(t) = std::fs::read_to_string(&rr) {
-        if t.contains(R_RUN_BEFORE_AUTORELOAD) && !t.contains("shiny.autoreload") {
+        // Either line Cove wrote before is replaced; the 2026-12-03 one polled
+        // a project of a million files without end (allpkgs.ndexr.io).
+        let was = [R_RUN_BEFORE_AUTORELOAD, R_RUN_AUTORELOAD_1203]
+            .into_iter()
+            .find(|w| t.contains(w) && (*w == R_RUN_AUTORELOAD_1203 || !t.contains("shiny.autoreload")));
+        if let Some(w) = was {
             let _ = std::fs::write(cove.join("r").join("run.sh.prev"), &t);
-            changed |= std::fs::write(&rr, t.replace(R_RUN_BEFORE_AUTORELOAD, R_RUN_AUTORELOAD)).is_ok();
+            changed |= std::fs::write(&rr, t.replace(w, R_RUN_AUTORELOAD)).is_ok();
         }
     }
     if cove.join("app.env").is_file() {
@@ -333,12 +338,29 @@ fn stack_choice(cove: &Path, files: &dyn Fn(&str) -> Vec<(&'static str, &'static
 /// The line every R starter's run.sh ended with before shiny.autoreload, and
 /// what it is now (templates/starters/r-blank-shiny/run.sh).
 const R_RUN_BEFORE_AUTORELOAD: &str = "exec Rscript -e 'shiny::runApp(\".\", host = \"127.0.0.1\", port = as.integer(Sys.getenv(\"PORT\")), launch.browser = FALSE)'";
-const R_RUN_AUTORELOAD: &str = "# shiny.autoreload: an edit to any .r, .css, .js or .html under the project
+const R_RUN_AUTORELOAD_1203: &str = "# shiny.autoreload: an edit to any .r, .css, .js or .html under the project
 # reloads the app and every open page. Without it runApp re-reads app.R only
 # when app.R itself changes, so edits to r/*.r modules never reached the page
 # (fire-indicators, 2026-12-03: \"I have to refresh every time\"). Hidden folders
 # such as .cove/stage are not watched: build there, move into place, one reload.
 exec Rscript -e 'options(shiny.autoreload = TRUE, shiny.autoreload.pattern = \"\\\\.(r|R|css|js|html?)$\"); shiny::runApp(\".\", host = \"127.0.0.1\", port = as.integer(Sys.getenv(\"PORT\")), launch.browser = FALSE)'";
+/// Since 2026-12-13: off past 5,000 files (referral #1071, allpkgs.ndexr.io).
+const R_RUN_AUTORELOAD: &str = r#"# shiny.autoreload: an edit to any .r, .css, .js or .html under the project
+# reloads the app and every open page. Without it runApp re-reads app.R only
+# when app.R itself changes, so edits to r/*.r modules never reached the page
+# (fire-indicators, 2026-12-03: "I have to refresh every time"). Hidden folders
+# such as .cove/stage are not watched: build there, move into place, one reload.
+# Without the watcher package shiny lists every file under the project twice a
+# second, so a large tree keeps it off: allpkgs.ndexr.io, 1.06 M files under
+# it, sat at 81% CPU for 11 hours (2026-12). Past 5,000 files Up brings an edit live.
+n=$(find . -name '.*' ! -name . -prune -o -type f -print 2>/dev/null | head -n 5001 | wc -l) || true
+COVE_AUTORELOAD=1
+if [ $((n)) -gt 5000 ]; then
+  COVE_AUTORELOAD=0
+  echo "[cove] autoreload off: over 5,000 files under the project; Up brings an edit live"
+fi
+export COVE_AUTORELOAD
+exec Rscript -e 'options(shiny.autoreload = Sys.getenv("COVE_AUTORELOAD") == "1", shiny.autoreload.pattern = "\\.(r|R|css|js|html?)$"); shiny::runApp(".", host = "127.0.0.1", port = as.integer(Sys.getenv("PORT")), launch.browser = FALSE)'"#;
 
 const STACK_SH_HEADING: &str = "# Sourced by .cove/<language>/env.sh: which software stack";
 
@@ -589,9 +611,23 @@ mod tests {
         assert!(up.contains("flock 9") && up.contains("</dev/null 9>&- &"), "up.sh takes no lock, or hands it to the app");
         assert!(std::fs::read_to_string(d.join(DIR).join("down.sh")).unwrap().contains("sport = :${APP_PORT:-0}"));
         let run = std::fs::read_to_string(d.join(DIR).join("r").join("run.sh")).unwrap();
-        assert!(run.contains("options(shiny.autoreload = TRUE") && !run.contains(R_RUN_BEFORE_AUTORELOAD));
+        assert!(run.contains(R_RUN_AUTORELOAD) && !run.contains(R_RUN_BEFORE_AUTORELOAD));
         assert_eq!(std::fs::read_to_string(d.join(DIR).join("up.sh.prev")).unwrap(), old_up, "the old one is kept beside it");
         assert_eq!(std::fs::read_to_string(d.join(DIR).join("r").join("run.sh.prev")).unwrap(), old_run);
+        assert!(!refresh_verbs(&d, &crate::host::starter_files), "a second look changed something");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_r_app_with_the_unbounded_autoreload_gets_the_bound() {
+        let d = std::env::temp_dir().join(format!("cove-dot-arl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(DIR).join("r")).unwrap();
+        let old = format!("#!/usr/bin/env bash\nset -euo pipefail\n{R_RUN_AUTORELOAD_1203}\n");
+        std::fs::write(d.join(DIR).join("r").join("run.sh"), &old).unwrap();
+        assert!(refresh_verbs(&d, &crate::host::starter_files));
+        let run = std::fs::read_to_string(d.join(DIR).join("r").join("run.sh")).unwrap();
+        assert!(run.contains("COVE_AUTORELOAD") && !run.contains("shiny.autoreload = TRUE"), "{run}");
         assert!(!refresh_verbs(&d, &crate::host::starter_files), "a second look changed something");
         let _ = std::fs::remove_dir_all(&d);
     }

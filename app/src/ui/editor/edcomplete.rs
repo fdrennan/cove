@@ -15,9 +15,15 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, FontId, Key, RichText};
 
-use crate::api::{Completion, Lang, Query};
+use crate::api::{Completion, FileText, Lang, Query};
 use crate::backend::Backend;
 use crate::ui::kit::theme;
+
+mod refs;
+
+/// The .bib files read for citations: each one's keys and when it was read,
+/// and a count that moves when one arrives.
+type Bibs = Arc<Mutex<(u64, std::collections::HashMap<String, (f64, Vec<String>)>)>>;
 
 /// One choice: what it puts in, what it is, and the character column of its
 /// line it replaces from.
@@ -49,6 +55,9 @@ pub struct EdComplete {
     /// The text and cursor last seen, to tell typing from moving.
     seen: (u64, usize),
     accept: Option<usize>,
+    bibs: Bibs,
+    /// The bibs count the reference list was made with, while one is up.
+    refs_made: Option<u64>,
 }
 
 /// The editor's view of one frame, for `after`.
@@ -98,6 +107,7 @@ impl EdComplete {
         self.all.clear();
         self.pending = None;
         self.note.clear();
+        self.refs_made = None;
     }
 
     /// After the editor draws: put a choice in, follow the typing, ask when
@@ -152,7 +162,14 @@ impl EdComplete {
             }
         }
         let last = before.last().copied();
-        let trigger = typed && match last {
+        // A document's prose: @ opens its references (refs.rs).
+        let prose = lang.is_none() && is_document(h.path);
+        let reference = prose && refs::at(&before).is_some();
+        // A .bib arrived after the list was made: made again with its keys.
+        if reference && self.refs_made.is_some_and(|m| m != self.bibs.lock().unwrap().0) {
+            self.pending = Some((now - 1.0, cursor));
+        }
+        let trigger = typed && reference && !self.open() || typed && match last {
             Some(c) if c.is_alphanumeric() || c == '_' => word.chars().count() >= 2 && !self.open(),
             Some('.') | Some('$') | Some('@') => lang.is_some(),
             // HTML: a tag's name after '<'; CSS: a value after 'prop:' or a
@@ -207,6 +224,13 @@ impl EdComplete {
         self.line_at = line_at;
         self.row = row;
         // The file's own words at once; the language's when they come.
+        if lang.is_none() && is_document(h.path) {
+            if let Some(start) = refs::at(before) {
+                self.references(backend, ctx, h, start);
+                self.narrow(before);
+                return;
+            }
+        }
         let word = word_before(before, lang);
         let start = col - word.chars().count();
         self.all = file_words(h.text, &word).into_iter().map(|w| Item { text: w, detail: String::new(), start, from_file: true }).collect();
@@ -237,6 +261,40 @@ impl EdComplete {
         backend.query(q, ctx, move |r: Result<Completion, String>| {
             *slot.lock().unwrap() = Some((seq, r));
         });
+    }
+
+    /// The labels the document defines, then the keys of its .bib files;
+    /// a .bib not read in the last 30 seconds is asked for, and the list is
+    /// made again when it comes.
+    fn references(&mut self, backend: &Backend, ctx: &egui::Context, h: &Here, start: usize) {
+        let now = ctx.input(|i| i.time);
+        let mut items: Vec<Item> = refs::labels(h.text).into_iter().map(|(text, detail)| Item { text, detail, start, from_file: false }).collect();
+        let mut bibs = self.bibs.lock().unwrap();
+        for name in refs::bibliographies(h.text) {
+            let path = refs::beside(h.path, &name);
+            let fresh = bibs.1.get(&path).is_some_and(|(at, _)| now - at < 30.0);
+            if let Some((_, keys)) = bibs.1.get(&path) {
+                items.extend(keys.iter().map(|k| Item { text: k.clone(), detail: format!("citation · {name}"), start, from_file: false }));
+            }
+            if !fresh {
+                // Marked as read now, so one ask is out at a time.
+                let keys = bibs.1.get(&path).map(|(_, k)| k.clone()).unwrap_or_default();
+                bibs.1.insert(path.clone(), (now, keys));
+                let (shared, c) = (self.bibs.clone(), ctx.clone());
+                backend.query(Query::ReadFile { path: path.clone() }, ctx, move |r: Result<FileText, String>| {
+                    let keys = r.map(|f| refs::bib_keys(&f.text)).unwrap_or_default();
+                    let mut b = shared.lock().unwrap();
+                    b.1.insert(path, (c.input(|i| i.time), keys));
+                    b.0 += 1;
+                    c.request_repaint();
+                });
+            }
+        }
+        self.refs_made = Some(bibs.0);
+        drop(bibs);
+        items.dedup_by(|a, b| a.text == b.text);
+        self.all = items;
+        self.note.clear();
     }
 
     /// What the word before the cursor leaves of the list: an item stays when
@@ -348,6 +406,12 @@ fn lang_at(path: &str, text: &str, cursor: usize, document: bool, lang: Option<L
         return Some("rust".into());
     }
     lang.or_else(|| Lang::of_path(path)).map(|l| word(l).to_owned()).or_else(|| kind_of(path, text).map(|k| k.word().to_owned()))
+}
+
+/// A document Quarto reads references in.
+fn is_document(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.ends_with(".qmd") || p.ends_with(".rmd") || p.ends_with(".md")
 }
 
 /// A file syntax.rs knows (JS, HTML, CSS, SCSS, JSON, SQL, YAML …).

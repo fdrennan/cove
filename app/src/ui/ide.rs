@@ -2042,6 +2042,9 @@ pub struct Ide {
     /// launch window, and a frame loaded in between showed nginx's 502 for
     /// the name's old upstream (operator screenshot, 2026-10-28).
     site_fresh: Option<(String, f64, usize)>,
+    /// App showed Starting rather than the frame (site_view): the frame
+    /// loads afresh once the app answers.
+    site_waiting: bool,
     app_route: Arc<Mutex<Option<String>>>,
     /// Domains being created as Rust apps (create_domain), so their launch deploys.
     creating_rust: std::collections::HashSet<String>,
@@ -2570,6 +2573,7 @@ impl Ide {
             app_counted: false,
             want_tour: None,
             site_fresh: None,
+            site_waiting: false,
             app_route: Default::default(),
             creating_rust: Default::default(),
             goto: None,
@@ -11571,23 +11575,77 @@ impl Ide {
         // A port app that is not running has no page to show: the webview drew
         // a black and white block for it on a new laptop (operator's
         // screenshot, 2026-11-14). Say so, with the way to start it.
-        let stopped = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.kind == "port" && !s.running && s.verbs.iter().any(|v| v == "up"));
-        let busy = matches!(&*self.app_job.lock().unwrap(), Some(Ok(j)) if j.running);
+        let silent = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.kind == "port" && !s.running);
+        let stopped = silent && matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.verbs.iter().any(|v| v == "up"));
+        let job = self.app_job.lock().unwrap().clone().and_then(Result::ok);
+        let busy = job.as_ref().is_some_and(|j| j.running);
         if stopped && !busy {
+            // The start before this one failed: its last line, beside Start.
+            let failed = job.as_ref().filter(|j| j.what.starts_with("up ") && j.ok == Some(false)).and_then(|j| j.lines.last().cloned());
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(format!("{} is not running", d.host)).size(16.0).strong().color(theme::text_strong()));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Start runs its .cove/up.sh; the app shows here when it answers.").size(13.0).color(theme::text()));
-                ui.add_space(8.0);
-                let r = ui.add(theme::primary_button("Start").min_size(egui::vec2(96.0, 30.0)));
-                crate::ui::tour::mark(ui, "app:start-here", r.rect);
-                if r.clicked() {
-                    self.app_then = None;
-                    self.app_action("up", ctx);
+                match &failed {
+                    Some(line) => {
+                        ui.label(RichText::new("✕ The last start failed:").size(13.0).strong().color(theme::text_strong()));
+                        ui.add(egui::Label::new(RichText::new(line).font(egui::FontId::monospace(12.5)).color(theme::text())).wrap());
+                    }
+                    None => {
+                        ui.label(RichText::new("Start runs its .cove/up.sh; the app shows here when it answers.").size(13.0).color(theme::text()));
+                    }
                 }
+                ui.add_space(8.0);
+                let w = 96.0 * if failed.is_some() { 2.0 } else { 1.0 } + 8.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                    let r = ui.add(theme::primary_button("Start").min_size(egui::vec2(96.0, 30.0)));
+                    crate::ui::tour::mark(ui, "app:start-here", r.rect);
+                    if r.clicked() {
+                        self.app_then = None;
+                        self.app_action("up", ctx);
+                    }
+                    if failed.is_some() && ui.add(egui::Button::new("View log").min_size(egui::vec2(96.0, 30.0))).clicked() {
+                        self.bring(Tab::Logs);
+                    }
+                });
             });
             return;
+        }
+        // Its start or build is running and nothing answers yet: what is
+        // happening, where the person is looking, not the frame - it showed
+        // nginx's raw "502 Bad Gateway" beside the Up row's "Starting…" on a
+        // Shiny app's first start (referral #1023, a person's photo,
+        // 2026-12-01).
+        let waiting = job.filter(|j| silent && busy && (j.what.starts_with("up ") || j.what.starts_with("build ")));
+        if let Some(j) = waiting {
+            let (title, what) = if j.what.starts_with("up ") {
+                (format!("Starting {}", d.host), "Running .cove/up.sh; the app shows here when it answers. A first start compiles its packages.")
+            } else {
+                (format!("Building {}", d.host), "Running .cove/build.sh; start it when the build is done.")
+            };
+            self.site_waiting = true;
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Spinner::new().size(22.0));
+                ui.add_space(8.0);
+                ui.label(RichText::new(title).size(16.0).strong().color(theme::text_strong()));
+                ui.add_space(4.0);
+                ui.label(RichText::new(what).size(13.0).color(theme::text()));
+                if let Some(line) = j.lines.last() {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new(line).font(egui::FontId::monospace(12.5)).color(theme::text())).truncate());
+                }
+                ui.add_space(8.0);
+                if ui.add(egui::Button::new("View log").min_size(egui::vec2(96.0, 30.0))).clicked() {
+                    self.bring(Tab::Logs);
+                }
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        }
+        if std::mem::take(&mut self.site_waiting) {
+            self.site_seq += 1;
         }
         // A page password's form will not render inside a browser frame
         // (X-Frame-Options: SAMEORIGIN, on purpose). Its unlock cookie is

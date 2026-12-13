@@ -5,6 +5,10 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-13 20:31Z · While an app starts or builds, App says so, with its last log line and View log, instead of showing the server's "502 Bad Gateway"; a start that failed shows its last line beside Start
+- 2026-12-13 20:29Z · In a Quarto or R Markdown document, typing @ in the text offers the figures, tables, sections and equations the file labels, and the citation keys of the .bib files its front matter names
+- 2026-12-13 20:29Z · New R Quarto documents keep a cache: a save that changes only the writing skips the code chunks that did not change (10.4 s to 4.5 s on the starter)
+- 2026-12-13 20:29Z · An R Shiny app in a project of over 5,000 files no longer reloads itself on every edit, which kept it busy listing files twice a second; its log says so, and Up brings an edit live
 - 2026-12-12 04:41Z · A name ndexr holds already (in its own registrar account) no longer reads "registered by someone already" in Projects: it offers + Create, with nothing to buy. An admin's Create sets it up at once as their site; anyone else's asks an admin
 - 2026-12-12 02:25Z · A name of your own can end in what Amazon Route 53 does not sell: those come from Porkbun (.science among them), with its price shown before you ask, and once an admin approves, its DNS and HTTPS follow as for any other site
 - 2026-12-12 01:32Z · A name of your own: type one like ndexr.org in Projects and it shows the registrar's price for the first year and each year after, or says it is taken or that its ending is not sold. Buy asks an admin; on their Approve it is registered for you with its DNS and HTTPS, and it becomes a site of yours
