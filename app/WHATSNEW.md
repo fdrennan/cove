@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-13 20:39Z · Credentials and connections lists its three steps at the left (sign in to AWS, keys, Bedrock), each with ✓ done, and shows the one you pick; it opens on Keys once you are signed in
+- 2026-12-13 20:39Z · Each line run in a console is noted in the project's .cove/run/history.jsonl: the language, the code's fingerprint, when it ran, and whether it finished, failed or was stopped
 - 2026-12-13 20:31Z · While an app starts or builds, App says so, with its last log line and View log, instead of showing the server's "502 Bad Gateway"; a start that failed shows its last line beside Start
 - 2026-12-13 20:29Z · In a Quarto or R Markdown document, typing @ in the text offers the figures, tables, sections and equations the file labels, and the citation keys of the .bib files its front matter names
 - 2026-12-13 20:29Z · New R Quarto documents keep a cache: a save that changes only the writing skips the code chunks that did not change (10.4 s to 4.5 s on the starter)

@@ -53,6 +53,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::api::{shell_quote, EnvRow, KernelView, Lang, Line, LineKind, TableView};
 
+mod history;
+
 /// Starts every tagged line. Code that prints it verbatim confuses only itself.
 const SENT: &str = "\u{1}ndexr\u{2}";
 /// Transcript lines kept per kernel; older ones are dropped from the front.
@@ -111,6 +113,9 @@ struct State {
     dbg_from: usize,
     dbg_src: Vec<String>,
     dbg_next: Option<(String, usize, usize, Vec<String>)>,
+    /// Requests sent and not yet DONE, oldest first, for the project's
+    /// history (history.rs). `pending` also counts the start; this does not.
+    asked: std::collections::VecDeque<history::Asked>,
 }
 
 impl State {
@@ -185,6 +190,22 @@ mod pdb_stop_tests {
 }
 
 impl State {
+    /// The request DONE or ERR is about: none while the start's own is out.
+    fn current(&mut self) -> Option<&mut history::Asked> {
+        if self.pending > self.asked.len() {
+            return None;
+        }
+        self.asked.front_mut()
+    }
+
+    /// Every request still out, ended under it: the session stopped.
+    fn settle_all(&mut self) {
+        for mut a in self.asked.drain(..) {
+            a.end = history::End::Stopped;
+            a.settle();
+        }
+    }
+
     fn push(&mut self, kind: LineKind, text: impl Into<String>) {
         self.lines.push(Line { kind, text: text.into() });
         if self.lines.len() > KEEP {
@@ -222,11 +243,21 @@ impl State {
         let (t, rest) = tag.split_once('\t').unwrap_or((tag, ""));
         match t {
             "DONE" => {
+                if self.current().is_some() {
+                    if let Some(a) = self.asked.pop_front() {
+                        a.settle();
+                    }
+                }
                 self.pending = self.pending.saturating_sub(1);
                 self.forget_stop();
                 self.env = std::mem::take(&mut self.env_next);
             }
-            "ERR" => self.push(LineKind::Error, rest),
+            "ERR" => {
+                if let Some(a) = self.current().filter(|a| a.end == history::End::Ok) {
+                    a.end = history::End::Error;
+                }
+                self.push(LineKind::Error, rest)
+            }
             "WARN" => self.push(LineKind::Warning, rest),
             "BANNER" => self.banner = rest.to_owned(),
             "CWD" => self.cwd = rest.to_owned(),
@@ -675,6 +706,7 @@ fn start(lang: Lang) -> Result<(), String> {
     let generation = {
         let mut g = st.lock().unwrap();
         g.generation += 1;
+        g.settle_all();
         g.pending = 1;
         g.alive = true;
         g.banner.clear();
@@ -713,6 +745,7 @@ fn start(lang: Lang) -> Result<(), String> {
                     g.take(&text);
                 }
                 g.alive = false;
+                g.settle_all();
                 g.pending = 0;
                 g.partial.clear();
                 g.push(LineKind::System, format!("{} session ended — the next command starts a new one", lang.word()));
@@ -901,6 +934,16 @@ pub fn view(lang: Lang, name: &str) -> Result<(), String> {
 const PROMPT_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// Something is running and waiting for console input (`poll`'s prompt).
+/// The history's name for a language.
+fn lang_word(l: Lang) -> &'static str {
+    match l {
+        Lang::R => "r",
+        Lang::Python => "python",
+        Lang::Julia => "julia",
+        Lang::Shell => "shell",
+    }
+}
+
 fn waiting_in(g: &State) -> bool {
     g.pending > 0 && !g.partial.is_empty() && g.partial_at.is_some_and(|t| t.elapsed() >= PROMPT_SETTLE)
 }
@@ -939,6 +982,7 @@ fn send_at(lang: Lang, code: &str, echo: Option<(Lang, &str)>, at: Option<(&str,
         if let Err(e) = start(lang) {
             let st = state(lang);
             let mut g = st.lock().unwrap();
+            g.settle_all();
             g.pending = 0;
             g.push(LineKind::Error, e.clone());
             return Ok(());
@@ -966,9 +1010,15 @@ fn send_at(lang: Lang, code: &str, echo: Option<(Lang, &str)>, at: Option<(&str,
             return k.stdin.write_all(text.as_bytes()).and_then(|_| k.stdin.flush()).map_err(|e| format!("{} did not take the input: {e}", lang.word()));
         }
     }
+    // What the history records: the code as the person wrote it (Python's
+    // reaches R wrapped), in the language they wrote it in.
+    let project = crate::host::project_dir(&crate::host::saved_settings());
+    let (said_in, said) = echo.map_or((lang, code), |(l, text)| (l, text));
     {
         let st = state(lang);
         let mut g = st.lock().unwrap();
+        let asked = history::Asked::new(&project, lang_word(said_in), said, &g.cwd, g.mods.as_deref().unwrap_or(""));
+        g.asked.push_back(asked);
         // A request that stops in browser() shows that frame's objects.
         g.frame_wanted = true;
         g.forget_stop();
@@ -1077,9 +1127,15 @@ pub fn poll(lang: Lang, since: usize) -> KernelView {
 pub fn interrupt(lang: Lang) -> Result<(), String> {
     let lang = lang.session();
     let pid = procs().lock().unwrap().get(&lang).map(|k| k.child.id()).ok_or("not running")?;
-    let busy = state(lang).lock().unwrap().pending > 0;
-    if !busy {
-        return Ok(());
+    {
+        let st = state(lang);
+        let mut g = st.lock().unwrap();
+        if g.pending == 0 {
+            return Ok(());
+        }
+        if let Some(a) = g.current() {
+            a.end = history::End::Interrupted;
+        }
     }
     // The shell's work is its children: the whole group hears it, as a
     // terminal's ^C does; the driver traps it and keeps the session.
@@ -1097,6 +1153,7 @@ pub fn stop(lang: Lang) {
         let shared = state(lang);
         let mut st = shared.lock().unwrap();
         st.generation += 1;
+        st.settle_all();
         let n = st.lines.len();
         st.lines.clear();
         st.dropped += n;

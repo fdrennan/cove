@@ -42,7 +42,13 @@ pub struct Credentials {
     /// Posit Connect Cloud's account name and client ID, beside its secret.
     posit: [String; 2],
     polled: f64,
+    /// The step shown at the right (0 sign in, 1 keys, 2 Bedrock).
+    step: usize,
 }
+
+/// What a step does to the window: a query to ask, what it is called while
+/// it runs, and one to ask after it.
+type Act = Option<(Query, &'static str, Option<Query>)>;
 
 impl Credentials {
     fn ask(&mut self, q: Query, doing: &'static str, then: Option<Query>, backend: &Backend, ctx: &egui::Context) {
@@ -89,7 +95,7 @@ impl Credentials {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(620.0)
+            .default_width(780.0)
             .min_width(380.0)
             .frame(egui::Frame::window(&ctx.global_style()).fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
@@ -101,10 +107,8 @@ impl Credentials {
                 // this"). A fixed height, whatever is in it.
                 let h = (ctx.content_rect().height() - 140.0).clamp(240.0, 640.0);
                 ui.set_min_height(h);
-                egui::ScrollArea::vertical().max_height(h).auto_shrink([false, false]).show(ui, |ui| {
-                    ui.set_width(ui.available_width().min(600.0));
-                    self.body(ui, ctx, backend);
-                });
+                ui.set_width(ui.available_width().min(760.0));
+                self.body(ui, ctx, backend, h);
             });
         if !open {
             self.open = false;
@@ -168,7 +172,8 @@ impl Credentials {
         }
     }
 
-    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) {
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, h: f32) {
+        let top = ui.min_rect().top();
         self.look(backend, ctx);
         let busy = *self.busy.lock().unwrap();
         let v = match self.view.lock().unwrap().clone() {
@@ -184,6 +189,8 @@ impl Credentials {
         };
         if self.draft.is_none() {
             self.fill_draft(&v.setup);
+            // Signed in already: the keys are what one comes for.
+            self.step = usize::from(v.signed_in);
         }
         // A sign-in waiting on the person: ask again every two seconds.
         let now = ctx.input(|i| i.time);
@@ -224,171 +231,218 @@ impl Credentials {
         } else {
             status(ui, Mark::Bad, "✕ Not signed in to AWS", &v.error);
         }
+        ui.add_space(12.0);
 
-        // 1. The sign-in.
-        section(ui, 1, "Sign in to AWS", v.signed_in);
-        card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (i, (name, _)) in WAYS.iter().enumerate() {
-                    // Picked: ticked and bold, not only filled.
-                    let on = self.way == i;
-                    let text = if on { RichText::new(format!("✓ {name}")).font(theme::display(12.5)).color(theme::text_strong()) } else { RichText::new(*name).size(12.5).color(theme::text()) };
-                    if ui.selectable_label(on, text).clicked() {
-                        self.way = i;
-                    }
-                }
-            });
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(WAYS[self.way].1).size(12.5).color(theme::text())).wrap());
-            ui.add_space(8.0);
-            let draft = self.draft.get_or_insert_with(Default::default);
-            fields(ui, "aws-login", |ui, w| {
-                let field = |ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str| row(ui, label, |ui| { ui.add(egui::TextEdit::singleline(v).hint_text(hint).desired_width(w)); });
-                match self.way {
-                    0 => {
-                        let [a, b, c, d] = &mut self.ic;
-                        field(ui, "Access portal URL", a, "https://acme.awsapps.com/start");
-                        field(ui, "Portal region", b, "us-east-1");
-                        field(ui, "AWS account id", c, "123456789012");
-                        field(ui, "Role", d, "Developer (permission set)");
-                    }
-                    1 => {
-                        let [a, b, c, d] = &mut self.okta;
-                        field(ui, "Okta domain", a, "acme.okta.com");
-                        field(ui, "App client id", b, "0oa…");
-                        field(ui, "Auth server", c, "blank = the org server, or default");
-                        field(ui, "IAM role ARN", d, "arn:aws:iam::123456789012:role/Cove");
-                    }
-                    _ => {
-                        row(ui, "Profile", |ui| {
-                            egui::ComboBox::from_id_salt("aws-profile").width(w).selected_text(if self.profile.is_empty() { "pick one" } else { &self.profile }).show_ui(ui, |ui| {
-                                for p in &v.profiles {
-                                    ui.selectable_value(&mut self.profile, p.clone(), p);
-                                }
-                            });
-                        });
-                        if v.profiles.is_empty() {
-                            row(ui, "", |ui| {
-                                ui.label(RichText::new("No profiles in ~/.aws/config yet: aws configure sso makes one.").size(12.5).color(theme::text()));
-                            });
+        // The steps as a sidebar, the chosen one at the right: stacked in one
+        // scroll, steps 2 and 3 sat below the fold and nothing said they were
+        // there (referral #1030; operator, 2026-12-04: "make them a sidebar in
+        // the credentials to find them instead of scroll").
+        let steps = [("Sign in to AWS", v.signed_in), ("Keys and connections", v.secrets.iter().all(|r| r.stored)), ("Amazon Bedrock", !v.setup.bedrock_model.is_empty())];
+        let left = (h - (ui.min_rect().bottom() - top)).max(200.0);
+        let wide = ui.available_width() >= 560.0;
+        let body = |me: &mut Self, ui: &mut egui::Ui, act: &mut Act| {
+            egui::ScrollArea::vertical().id_salt("credentials-step").max_height(left).auto_shrink([false, false]).show(ui, |ui| me.step_body(ui, &v, busy, act));
+        };
+        if wide {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(200.0);
+                    for (i, (title, done)) in steps.iter().enumerate() {
+                        if step_tab(ui, i, title, *done, self.step == i, 200.0).clicked() {
+                            self.step = i;
                         }
                     }
-                }
-                field(ui, "Region", &mut draft.region, "us-east-1");
-                field(ui, "Secret names start", &mut draft.prefix, "cove/");
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| body(self, ui, &mut act));
             });
-            let mut setup = draft.clone();
-            setup.login = self.login();
-            actions(ui, |ui| {
-                let word = if busy == Some("sign in") { "Signing in…" } else if self.way == 2 { "Use this profile" } else { "Save and sign in" };
-                if ui.add_enabled(busy.is_none(), theme::primary_button(word)).clicked() {
-                    // A profile may already be signed in; an Identity Center or
-                    // Okta one always asks.
-                    let then = (self.way != 2).then_some(Query::AwsSignIn);
-                    act = Some((Query::AwsSave { setup: setup.clone() }, "sign in", then));
-                }
-                if self.way == 2 && !v.signed_in && v.setup.login != AwsLogin::None && ui.add_enabled(busy.is_none(), egui::Button::new("Sign in with AWS SSO")).clicked() {
-                    act = Some((Query::AwsSignIn, "sign in", None));
-                }
-                if (v.signed_in || v.pending.is_some()) && ui.add_enabled(busy.is_none(), egui::Button::new("Sign out").frame(false)).clicked() {
-                    act = Some((Query::AwsSignOut, "sign out", None));
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (i, (title, done)) in steps.iter().enumerate() {
+                    if step_tab(ui, i, title, *done, self.step == i, 170.0).clicked() {
+                        self.step = i;
+                    }
                 }
             });
-        });
+            ui.add_space(8.0);
+            body(self, ui, &mut act);
+        }
+        if let Some((q, doing, then)) = act {
+            self.ask(q, doing, then, backend, ctx);
+        }
+    }
+
+    /// The chosen step, and the note the last action left.
+    fn step_body(&mut self, ui: &mut egui::Ui, v: &AwsView, busy: Option<&'static str>, act: &mut Act) {
+        if self.step == 0 {
+            // 1. The sign-in.
+            section(ui, 1, "Sign in to AWS", v.signed_in);
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, (name, _)) in WAYS.iter().enumerate() {
+                        // Picked: ticked and bold, not only filled.
+                        let on = self.way == i;
+                        let text = if on { RichText::new(format!("✓ {name}")).font(theme::display(12.5)).color(theme::text_strong()) } else { RichText::new(*name).size(12.5).color(theme::text()) };
+                        if ui.selectable_label(on, text).clicked() {
+                            self.way = i;
+                        }
+                    }
+                });
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(RichText::new(WAYS[self.way].1).size(12.5).color(theme::text())).wrap());
+                ui.add_space(8.0);
+                let draft = self.draft.get_or_insert_with(Default::default);
+                fields(ui, "aws-login", |ui, w| {
+                    let field = |ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str| row(ui, label, |ui| { ui.add(egui::TextEdit::singleline(v).hint_text(hint).desired_width(w)); });
+                    match self.way {
+                        0 => {
+                            let [a, b, c, d] = &mut self.ic;
+                            field(ui, "Access portal URL", a, "https://acme.awsapps.com/start");
+                            field(ui, "Portal region", b, "us-east-1");
+                            field(ui, "AWS account id", c, "123456789012");
+                            field(ui, "Role", d, "Developer (permission set)");
+                        }
+                        1 => {
+                            let [a, b, c, d] = &mut self.okta;
+                            field(ui, "Okta domain", a, "acme.okta.com");
+                            field(ui, "App client id", b, "0oa…");
+                            field(ui, "Auth server", c, "blank = the org server, or default");
+                            field(ui, "IAM role ARN", d, "arn:aws:iam::123456789012:role/Cove");
+                        }
+                        _ => {
+                            row(ui, "Profile", |ui| {
+                                egui::ComboBox::from_id_salt("aws-profile").width(w).selected_text(if self.profile.is_empty() { "pick one" } else { &self.profile }).show_ui(ui, |ui| {
+                                    for p in &v.profiles {
+                                        ui.selectable_value(&mut self.profile, p.clone(), p);
+                                    }
+                                });
+                            });
+                            if v.profiles.is_empty() {
+                                row(ui, "", |ui| {
+                                    ui.label(RichText::new("No profiles in ~/.aws/config yet: aws configure sso makes one.").size(12.5).color(theme::text()));
+                                });
+                            }
+                        }
+                    }
+                    field(ui, "Region", &mut draft.region, "us-east-1");
+                    field(ui, "Secret names start", &mut draft.prefix, "cove/");
+                });
+                let mut setup = draft.clone();
+                setup.login = self.login();
+                actions(ui, |ui| {
+                    let word = if busy == Some("sign in") { "Signing in…" } else if self.way == 2 { "Use this profile" } else { "Save and sign in" };
+                    if ui.add_enabled(busy.is_none(), theme::primary_button(word)).clicked() {
+                        // A profile may already be signed in; an Identity Center or
+                        // Okta one always asks.
+                        let then = (self.way != 2).then_some(Query::AwsSignIn);
+                        *act = Some((Query::AwsSave { setup: setup.clone() }, "sign in", then));
+                    }
+                    if self.way == 2 && !v.signed_in && v.setup.login != AwsLogin::None && ui.add_enabled(busy.is_none(), egui::Button::new("Sign in with AWS SSO")).clicked() {
+                        *act = Some((Query::AwsSignIn, "sign in", None));
+                    }
+                    if (v.signed_in || v.pending.is_some()) && ui.add_enabled(busy.is_none(), egui::Button::new("Sign out").frame(false)).clicked() {
+                        *act = Some((Query::AwsSignOut, "sign out", None));
+                    }
+                });
+            });
+        }
 
         // 2. The kept keys: a card each, its state as a mark and words.
-        section(ui, 2, "Keys and connections", v.secrets.iter().all(|r| r.stored));
-        if !v.signed_in {
-            ui.label(RichText::new("Sign in to AWS above, then paste a key here to keep it.").size(13.0).color(theme::text_strong()));
-            ui.add_space(4.0);
-        }
-        for (i, row_) in v.secrets.iter().enumerate() {
-            let (name, what, hint) = match row_.kind.as_str() {
-                "claude" => ("Claude", "the agent, on Anthropic", "sk-ant-oat… or sk-ant-api…"),
-                "posit" => ("Posit Connect Cloud", "Publish", "client secret"),
-                _ => ("OpenAI", "Codex and Assist", "sk-…"),
-            };
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).font(theme::display(14.0)).color(theme::text_strong()));
-                    ui.label(RichText::new(format!("· {what}")).size(12.5).color(theme::text()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if row_.stored {
-                            theme::state_mark(ui, State::Good, "kept");
-                        } else {
-                            theme::state_mark(ui, State::Idle, "not kept");
-                        }
-                    });
-                });
-                let place = if row_.stored { format!("{} · {}", row_.masked, row_.name) } else { format!("kept as {}", row_.name) };
-                ui.label(RichText::new(place).monospace().size(11.5).color(theme::text()));
-                if !v.signed_in {
-                    return;
-                }
-                ui.add_space(8.0);
-                // Posit is three values (login.posit.cloud/identity/credentials,
-                // and the account connect.posit.cloud/whoami names).
-                let posit = row_.kind == "posit";
-                ui.add_enabled_ui(busy.is_none(), |ui| {
-                    fields(ui, ("key", i), |ui, w| {
-                        if posit {
-                            row(ui, "Account", |ui| { ui.add(egui::TextEdit::singleline(&mut self.posit[0]).hint_text("as connect.posit.cloud names it").desired_width(w)); });
-                            row(ui, "Client ID", |ui| { ui.add(egui::TextEdit::singleline(&mut self.posit[1]).hint_text("from login.posit.cloud › Credentials").desired_width(w)); });
-                        }
-                        row(ui, if posit { "Client secret" } else { "Key" }, |ui| { ui.add(egui::TextEdit::singleline(&mut self.paste[i]).password(true).hint_text(hint).desired_width(w)); });
-                    });
-                    actions(ui, |ui| {
-                        let ok = !self.paste[i].trim().is_empty() && (!posit || self.posit.iter().all(|f| !f.trim().is_empty()));
-                        let word = if busy == Some("store") { "Checking…" } else if row_.stored { "Replace" } else { "Check and keep" };
-                        if ui.add_enabled(ok, theme::primary_button(word)).clicked() {
-                            let value = if posit {
-                                let [a, b] = std::mem::take(&mut self.posit);
-                                serde_json::json!({ "account": a, "client_id": b, "client_secret": std::mem::take(&mut self.paste[i]) }).to_string()
+        if self.step == 1 {
+            section(ui, 2, "Keys and connections", v.secrets.iter().all(|r| r.stored));
+            if !v.signed_in {
+                ui.label(RichText::new("Sign in to AWS in step 1, then paste a key here to keep it.").size(13.0).color(theme::text_strong()));
+                ui.add_space(4.0);
+            }
+            for (i, row_) in v.secrets.iter().enumerate() {
+                let (name, what, hint) = match row_.kind.as_str() {
+                    "claude" => ("Claude", "the agent, on Anthropic", "sk-ant-oat… or sk-ant-api…"),
+                    "posit" => ("Posit Connect Cloud", "Publish", "client secret"),
+                    _ => ("OpenAI", "Codex and Assist", "sk-…"),
+                };
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).font(theme::display(14.0)).color(theme::text_strong()));
+                        ui.label(RichText::new(format!("· {what}")).size(12.5).color(theme::text()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if row_.stored {
+                                theme::state_mark(ui, State::Good, "kept");
                             } else {
-                                std::mem::take(&mut self.paste[i])
-                            };
-                            act = Some((Query::SecretPut { kind: row_.kind.clone(), value }, "store", None));
-                        }
-                        if row_.stored && ui.add(egui::Button::new(RichText::new("Remove").color(theme::alt())).frame(false)).clicked() {
-                            act = Some((Query::SecretRemove { kind: row_.kind.clone() }, "remove", None));
-                        }
-                        if row_.on_disk && ui.add(egui::Button::new("Move the key on this computer into AWS").frame(false)).on_hover_text("It is kept, read back, and only then the file on this computer is deleted").clicked() {
-                            act = Some((Query::SecretMove { kind: row_.kind.clone() }, "move", None));
-                        }
+                                theme::state_mark(ui, State::Idle, "not kept");
+                            }
+                        });
+                    });
+                    let place = if row_.stored { format!("{} · {}", row_.masked, row_.name) } else { format!("kept as {}", row_.name) };
+                    ui.label(RichText::new(place).monospace().size(11.5).color(theme::text()));
+                    if !v.signed_in {
+                        return;
+                    }
+                    ui.add_space(8.0);
+                    // Posit is three values (login.posit.cloud/identity/credentials,
+                    // and the account connect.posit.cloud/whoami names).
+                    let posit = row_.kind == "posit";
+                    ui.add_enabled_ui(busy.is_none(), |ui| {
+                        fields(ui, ("key", i), |ui, w| {
+                            if posit {
+                                row(ui, "Account", |ui| { ui.add(egui::TextEdit::singleline(&mut self.posit[0]).hint_text("as connect.posit.cloud names it").desired_width(w)); });
+                                row(ui, "Client ID", |ui| { ui.add(egui::TextEdit::singleline(&mut self.posit[1]).hint_text("from login.posit.cloud › Credentials").desired_width(w)); });
+                            }
+                            row(ui, if posit { "Client secret" } else { "Key" }, |ui| { ui.add(egui::TextEdit::singleline(&mut self.paste[i]).password(true).hint_text(hint).desired_width(w)); });
+                        });
+                        actions(ui, |ui| {
+                            let ok = !self.paste[i].trim().is_empty() && (!posit || self.posit.iter().all(|f| !f.trim().is_empty()));
+                            let word = if busy == Some("store") { "Checking…" } else if row_.stored { "Replace" } else { "Check and keep" };
+                            if ui.add_enabled(ok, theme::primary_button(word)).clicked() {
+                                let value = if posit {
+                                    let [a, b] = std::mem::take(&mut self.posit);
+                                    serde_json::json!({ "account": a, "client_id": b, "client_secret": std::mem::take(&mut self.paste[i]) }).to_string()
+                                } else {
+                                    std::mem::take(&mut self.paste[i])
+                                };
+                                *act = Some((Query::SecretPut { kind: row_.kind.clone(), value }, "store", None));
+                            }
+                            if row_.stored && ui.add(egui::Button::new(RichText::new("Remove").color(theme::alt())).frame(false)).clicked() {
+                                *act = Some((Query::SecretRemove { kind: row_.kind.clone() }, "remove", None));
+                            }
+                            if row_.on_disk && ui.add(egui::Button::new("Move the key on this computer into AWS").frame(false)).on_hover_text("It is kept, read back, and only then the file on this computer is deleted").clicked() {
+                                *act = Some((Query::SecretMove { kind: row_.kind.clone() }, "move", None));
+                            }
+                        });
                     });
                 });
-            });
+            }
         }
-
         // 3. Bedrock, and AWS for the agent.
-        let login = if v.setup.login == AwsLogin::None { self.login() } else { v.setup.login.clone() };
-        let draft = self.draft.get_or_insert_with(Default::default);
-        section(ui, 3, "Amazon Bedrock", !v.setup.bedrock_model.is_empty());
-        let mut save = None;
-        card(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new("Claude runs on your Bedrock with these AWS keys when you give the model id your account has enabled. Blank runs Claude on Anthropic.").size(12.5).color(theme::text())).wrap());
-            ui.add_space(8.0);
-            fields(ui, "bedrock", |ui, w| {
-                row(ui, "Model id", |ui| { ui.add(egui::TextEdit::singleline(&mut draft.bedrock_model).hint_text("us.anthropic.claude-sonnet-…").desired_width(w)); });
-            });
-            ui.add_space(4.0);
-            ui.checkbox(&mut draft.agents_use_aws, "Agents get my AWS keys too (terminals always do)");
-            if !draft.bedrock_model.trim().is_empty() {
-                ui.label(RichText::new("On Bedrock the agent runs with your AWS keys, so it can use AWS.").size(12.5).color(theme::text()));
-            }
-            let mut setup = draft.clone();
-            setup.login = login;
-            let changed = setup.bedrock_model.trim() != v.setup.bedrock_model || setup.agents_use_aws != v.setup.agents_use_aws;
-            if changed {
-                actions(ui, |ui| {
-                    if ui.add_enabled(busy.is_none(), theme::primary_button("Save")).clicked() {
-                        save = Some(setup);
-                    }
+        if self.step == 2 {
+            let login = if v.setup.login == AwsLogin::None { self.login() } else { v.setup.login.clone() };
+            let draft = self.draft.get_or_insert_with(Default::default);
+            section(ui, 3, "Amazon Bedrock", !v.setup.bedrock_model.is_empty());
+            let mut save = None;
+            card(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new("Claude runs on your Bedrock with these AWS keys when you give the model id your account has enabled. Blank runs Claude on Anthropic.").size(12.5).color(theme::text())).wrap());
+                ui.add_space(8.0);
+                fields(ui, "bedrock", |ui, w| {
+                    row(ui, "Model id", |ui| { ui.add(egui::TextEdit::singleline(&mut draft.bedrock_model).hint_text("us.anthropic.claude-sonnet-…").desired_width(w)); });
                 });
+                ui.add_space(4.0);
+                ui.checkbox(&mut draft.agents_use_aws, "Agents get my AWS keys too (terminals always do)");
+                if !draft.bedrock_model.trim().is_empty() {
+                    ui.label(RichText::new("On Bedrock the agent runs with your AWS keys, so it can use AWS.").size(12.5).color(theme::text()));
+                }
+                let mut setup = draft.clone();
+                setup.login = login;
+                let changed = setup.bedrock_model.trim() != v.setup.bedrock_model || setup.agents_use_aws != v.setup.agents_use_aws;
+                if changed {
+                    actions(ui, |ui| {
+                        if ui.add_enabled(busy.is_none(), theme::primary_button("Save")).clicked() {
+                            save = Some(setup);
+                        }
+                    });
+                }
+            });
+            if let Some(setup) = save {
+                *act = Some((Query::AwsSave { setup }, "save", None));
             }
-        });
-        if let Some(setup) = save {
-            act = Some((Query::AwsSave { setup }, "save", None));
         }
 
         let note = self.err.lock().unwrap().clone().map(|e| (e, Mark::Bad)).or_else(|| (!v.note.is_empty()).then(|| (v.note.clone(), Mark::Good)));
@@ -396,9 +450,6 @@ impl Credentials {
             ui.add_space(8.0);
             let c = if m == Mark::Bad { theme::warn() } else { theme::ok() };
             ui.add(egui::Label::new(RichText::new(format!("{} {t}", if m == Mark::Bad { "✕" } else { "✓" })).size(12.5).color(c)).wrap());
-        }
-        if let Some((q, doing, then)) = act {
-            self.ask(q, doing, then, backend, ctx);
         }
     }
 }
@@ -429,7 +480,7 @@ fn status(ui: &mut egui::Ui, m: Mark, head: &str, body: &str) {
 /// A step's heading: its number in a ring, its title, and "done" with a tick
 /// once it is - words, never a colour alone.
 fn section(ui: &mut egui::Ui, n: u32, title: &str, done: bool) {
-    ui.add_space(18.0);
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
         ui.painter().circle_stroke(r.center(), 10.0, egui::Stroke::new(1.5, theme::text_strong()));
@@ -440,6 +491,32 @@ fn section(ui: &mut egui::Ui, n: u32, title: &str, done: bool) {
         }
     });
     ui.add_space(6.0);
+}
+
+/// A step in the sidebar: its number in a ring, its title, and "✓ done"
+/// under it once it is. The chosen one is bold with a bar at its left - a
+/// shape and weight, never a colour alone.
+fn step_tab(ui: &mut egui::Ui, i: usize, title: &str, done: bool, on: bool, w: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 48.0), egui::Sense::click());
+    let p = ui.painter();
+    if on || resp.hovered() {
+        p.rect_filled(r, 8.0, if on { theme::surface() } else { theme::surface().gamma_multiply(0.6) });
+    }
+    if on {
+        p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(0.0, 8.0), egui::vec2(3.0, r.height() - 16.0)), 2.0, theme::text_strong());
+    }
+    let c = egui::pos2(r.left() + 22.0, r.center().y);
+    p.circle_stroke(c, 10.0, egui::Stroke::new(if on { 2.0 } else { 1.2 }, theme::text_strong()));
+    p.text(c, egui::Align2::CENTER_CENTER, (i + 1).to_string(), egui::FontId::proportional(12.0), theme::text_strong());
+    let x = r.left() + 40.0;
+    let font = if on { theme::display(13.5) } else { egui::FontId::proportional(13.0) };
+    let y = if done { r.center().y - 8.0 } else { r.center().y };
+    p.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, title, font, if on { theme::text_strong() } else { theme::text() });
+    if done {
+        p.text(egui::pos2(x, r.center().y + 9.0), egui::Align2::LEFT_CENTER, "✓ done", egui::FontId::proportional(11.5), theme::text());
+    }
+    ui.add_space(4.0);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// One group of controls on the surface colour.

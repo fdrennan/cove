@@ -843,7 +843,7 @@ impl Setup {
                     3 => {
                         ui.add(egui::Label::new(RichText::new("Sign in to AWS here. Then pick a model marked \"your Bedrock\" in the agent's model menu.").size(13.0).color(theme::text())).wrap());
                         ui.add_space(6.0);
-                        self.aws.body(ui, ctx, env.backend);
+                        self.aws.body(ui, ctx, env.backend, 560.0);
                     }
                     _ => self.openai_body(ui, ctx, env),
                 });
