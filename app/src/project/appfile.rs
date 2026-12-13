@@ -53,14 +53,32 @@ impl AppFile {
         let sh = |p: &str| format!("'{}'", p.replace('\'', "'\\''"));
         let dir = path.rsplit_once('/').map_or(".", |(d, _)| if d.is_empty() { "/" } else { d });
         Some(match self {
-            AppFile::ShinyR { dir: true } => Run::R(format!("shiny::runApp({}, launch.browser = FALSE)", q(dir))),
-            AppFile::ShinyR { dir: false } => Run::R(format!("shiny::runApp({}, launch.browser = FALSE)", q(path))),
+            AppFile::ShinyR { dir: true } => Run::R(format!("shiny::runApp({}, port = {}, launch.browser = FALSE)", q(dir), port_r(dir))),
+            AppFile::ShinyR { dir: false } => Run::R(format!("shiny::runApp({}, port = {}, launch.browser = FALSE)", q(path), port_r(path))),
             AppFile::ShinyDoc => return None,
             AppFile::ShinyPython => Run::Terminal(format!("cd {} && shiny run --reload {}", sh(dir), sh(path.rsplit('/').next().unwrap_or(path)))),
             AppFile::Streamlit => Run::Terminal(format!("cd {} && streamlit run {} --server.headless true", sh(dir), sh(path.rsplit('/').next().unwrap_or(path)))),
             AppFile::Dash => Run::Terminal(format!("cd {} && python {}", sh(dir), sh(path.rsplit('/').next().unwrap_or(path)))),
         })
     }
+}
+
+/// The port a Shiny app at `path` asks for: the same one every run, so the
+/// Viewer, the logs and a bookmark agree across restarts (claude.ndexr.io
+/// brief, 2026-11-29: debugger.ndexr.io's app moved 4951, 5761, 5095, 6736
+/// in 20 minutes and the Viewer pointed at one while the error named
+/// another). FNV-1a of the path into 20000-29999, below Linux's ephemeral
+/// range so an outgoing connection never holds it.
+pub fn stable_port(path: &str) -> u16 {
+    let h = path.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    20000 + (h % 10000) as u16
+}
+
+/// R for runApp's `port`: the stable one when it is free, else NULL, which
+/// leaves runApp its random pick rather than failing on a port another app
+/// already holds.
+fn port_r(path: &str) -> String {
+    format!("local({{p <- {}L; tryCatch({{close(serverSocket(p)); p}}, error = function(e) NULL)}})", stable_port(path))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,8 +166,17 @@ mod tests {
 
     #[test]
     fn run_app_runs_the_folder_or_the_file() {
-        assert_eq!(AppFile::ShinyR { dir: true }.run("/home/a/p/app.R"), Some(Run::R("shiny::runApp('/home/a/p', launch.browser = FALSE)".into())));
-        assert_eq!(AppFile::ShinyR { dir: false }.run("/home/a/p/it's.R"), Some(Run::R("shiny::runApp('/home/a/p/it\\'s.R', launch.browser = FALSE)".into())));
+        let r = |dir: bool, path: &str| match (AppFile::ShinyR { dir }).run(path) {
+            Some(Run::R(c)) => c,
+            other => panic!("{other:?}"),
+        };
+        let p = stable_port("/home/a/p");
+        assert_eq!(r(true, "/home/a/p/app.R"), format!("shiny::runApp('/home/a/p', port = local({{p <- {p}L; tryCatch({{close(serverSocket(p)); p}}, error = function(e) NULL)}}), launch.browser = FALSE)"));
+        assert!(r(false, "/home/a/p/it's.R").starts_with("shiny::runApp('/home/a/p/it\\'s.R', port = local({p <- "));
+        // The same folder asks for the same port on every run.
+        assert_eq!(stable_port("/home/a/p"), stable_port("/home/a/p"));
+        assert_ne!(stable_port("/home/a/p"), stable_port("/home/a/q"));
+        assert!((20000..30000).contains(&stable_port("/home/a/p")));
         assert_eq!(AppFile::ShinyPython.run("/home/a/p/app.py"), Some(Run::Terminal("cd '/home/a/p' && shiny run --reload 'app.py'".into())));
         assert_eq!(AppFile::ShinyDoc.run("/p/r.Rmd"), None);
     }

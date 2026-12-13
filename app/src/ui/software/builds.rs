@@ -1445,9 +1445,18 @@ fn machines_table(ui: &mut egui::Ui, cat: &Catalog, cv: &Curves) -> Option<u16> 
                     ui.label(thousands(n));
                     ui.label(RichText::new(c.failed.to_string()).color(if c.failed > 0 { theme::alt() } else { theme::muted() }));
                     ui.label(format!("{:.0}%", 100.0 * n as f64 / all.max(1) as f64));
-                    ui.label(fmt_dur(busy));
-                    ui.label(format!("{:.0}%", 100.0 * busy as f64 / all_secs.max(1) as f64));
-                    ui.label(d.get(d.len() / 2).map_or("-".into(), |m| fmt_dur(*m)));
+                    // A set whose builds carry no times reads "not timed",
+                    // never a 0s median or a 0% share: 16,369 builds at 0s
+                    // made the record look wrong (dream.exec referral #960).
+                    if busy > 0 {
+                        ui.label(fmt_dur(busy));
+                        ui.label(format!("{:.0}%", 100.0 * busy as f64 / all_secs.max(1) as f64));
+                        ui.label(d.get(d.len() / 2).map_or("-".into(), |m| fmt_dur(*m)));
+                    } else {
+                        for _ in 0..3 {
+                            ui.label(RichText::new("not timed").color(theme::muted()));
+                        }
+                    }
                 }
             }
             ui.end_row();

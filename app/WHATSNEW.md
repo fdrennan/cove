@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-13 22:50Z · Run App starts an R Shiny app on the same port every time for that folder, so the Viewer, the logs and a bookmark agree across restarts (another port only when that one is taken).
+- 2026-12-13 22:50Z · Builds › Curves: a set whose builds were never timed says "not timed" instead of a 0s median and a 0% share.
 - 2026-12-13 21:26Z · Messages sends photos, voice messages, audio, video and documents (up to 25 MB): + attaches, drop files on a chat or paste a picture, type a caption, and the mic records a voice message when the box is empty. Photos show in the chat and open full size; voice and audio play in place; every file can be opened or saved.
 - 2026-12-13 20:39Z · Credentials and connections lists its three steps at the left (sign in to AWS, keys, Bedrock), each with ✓ done, and shows the one you pick; it opens on Keys once you are signed in
 - 2026-12-13 20:39Z · Each line run in a console is noted in the project's .cove/run/history.jsonl: the language, the code's fingerprint, when it ran, and whether it finished, failed or was stopped
