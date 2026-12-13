@@ -1012,12 +1012,15 @@ fn send_at(lang: Lang, code: &str, echo: Option<(Lang, &str)>, at: Option<(&str,
     }
     // What the history records: the code as the person wrote it (Python's
     // reaches R wrapped), in the language they wrote it in.
-    let project = crate::host::project_dir(&crate::host::saved_settings());
+    let s = crate::host::saved_settings();
+    let project = crate::host::project_dir(&s);
+    // The modules the driver reported, else the ones it was started with.
+    let started_with = live().lock().unwrap().get(&lang.session()).cloned().unwrap_or_else(|| s.module(lang.session()).to_owned());
     let (said_in, said) = echo.map_or((lang, code), |(l, text)| (l, text));
     {
         let st = state(lang);
         let mut g = st.lock().unwrap();
-        let asked = history::Asked::new(&project, lang_word(said_in), said, &g.cwd, g.mods.as_deref().unwrap_or(""));
+        let asked = history::Asked::new(&project, lang_word(said_in), said, &g.cwd, g.mods.as_deref().unwrap_or(&started_with));
         g.asked.push_back(asked);
         // A request that stops in browser() shows that frame's objects.
         g.frame_wanted = true;

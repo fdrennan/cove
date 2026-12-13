@@ -173,7 +173,7 @@ impl Credentials {
     }
 
     pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, h: f32) {
-        let top = ui.min_rect().top();
+        let top = ui.cursor().top();
         self.look(backend, ctx);
         let busy = *self.busy.lock().unwrap();
         let v = match self.view.lock().unwrap().clone() {
@@ -227,7 +227,7 @@ impl Credentials {
             let renew = if v.expires_in == 0 { "Its keys renew themselves.".to_owned() } else { format!("Its keys last {mins} more minutes, and are renewed while the sign-in lasts.") };
             status(ui, Mark::Good, &format!("✓ Signed in to AWS · account {}", v.account), &format!("{}\n{renew}", v.who));
         } else if v.setup.login == AwsLogin::None {
-            status(ui, Mark::Bad, "✕ No AWS sign-in yet", "Choose how you sign in to AWS below.");
+            status(ui, Mark::Bad, "✕ No AWS sign-in yet", "Choose how you sign in to AWS in step 1.");
         } else {
             status(ui, Mark::Bad, "✕ Not signed in to AWS", &v.error);
         }
@@ -238,7 +238,8 @@ impl Credentials {
         // there (referral #1030; operator, 2026-12-04: "make them a sidebar in
         // the credentials to find them instead of scroll").
         let steps = [("Sign in to AWS", v.signed_in), ("Keys and connections", v.secrets.iter().all(|r| r.stored)), ("Amazon Bedrock", !v.setup.bedrock_model.is_empty())];
-        let left = (h - (ui.min_rect().bottom() - top)).max(200.0);
+        // The room under the header; min_rect already spans the window's set height.
+        let left = (h - (ui.cursor().top() - top)).max(200.0);
         let wide = ui.available_width() >= 560.0;
         let body = |me: &mut Self, ui: &mut egui::Ui, act: &mut Act| {
             egui::ScrollArea::vertical().id_salt("credentials-step").max_height(left).auto_shrink([false, false]).show(ui, |ui| me.step_body(ui, &v, busy, act));
