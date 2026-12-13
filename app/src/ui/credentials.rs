@@ -547,7 +547,9 @@ fn row(ui: &mut egui::Ui, label: &str, input: impl FnOnce(&mut egui::Ui)) {
 /// A card's buttons, at its right: the one primary first from the right.
 fn actions(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // One row high: right_to_left alone takes the height left, and in a step
+    // that fills the window the buttons sat halfway down it.
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         body(ui);
     });
