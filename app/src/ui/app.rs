@@ -5273,7 +5273,8 @@ impl eframe::App for App {
             self.shortcuts(ctx);
         }
 
-        self.ide.hold_shots = self.request.is_some();
+        // Send a request or Messages is open: what is pasted or dropped is for it.
+        self.ide.hold_shots = self.request.is_some() || self.messages_open;
         self.release.hold = self.setup.open || self.ide.no_project_yet();
         self.release.ui(root, ctx, &self.backend);
         #[cfg(not(target_arch = "wasm32"))]

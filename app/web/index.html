@@ -591,21 +591,29 @@
     };
   })();
   // Go's Briefing (src/voice.rs play): an mp3 made on the server (brief.rs),
-  // handed over as base64 and played through one <audio> element.
+  // handed over as base64 and played through one <audio> element. Chats'
+  // voice messages and audio (src/ui/messenger/media.rs) play through it too,
+  // with their own type: one sound at a time, as a phone plays them.
   window.covePlay = (function () {
     var el = null, url = null;
     function drop() { if (el) { el.pause(); el = null; } if (url) { URL.revokeObjectURL(url); url = null; } }
     return {
-      play: function (b64) {
+      play: function (b64, type) {
         drop();
         var bin = atob(String(b64)), bytes = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+        url = URL.createObjectURL(new Blob([bytes], { type: type || "audio/mpeg" }));
         el = new Audio(url);
         el.play().catch(function () {});
       },
       stop: function () { drop(); },
+      pause: function () { if (el) el.pause(); },
+      resume: function () { if (el) el.play().catch(function () {}); },
       playing: function () { return !!el && !el.paused && !el.ended; },
+      // How far through, 0 to 1 (a webm from MediaRecorder may not know its
+      // length until it has played: 0 until then).
+      progress: function () { return el && isFinite(el.duration) && el.duration > 0 ? el.currentTime / el.duration : 0; },
+      ended: function () { return !!el && el.ended; },
       // "1:05 / 4:32" while there is something to play.
       clock: function () {
         if (!el || !isFinite(el.duration)) return "";

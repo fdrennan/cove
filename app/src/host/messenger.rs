@@ -22,6 +22,8 @@ pub fn answer(owner: &str, q: &Query) -> Result<Value, String> {
         Query::Inbox { chat } => v(serde_json::to_value(db::inbox(email, chat)?)),
         Query::Find { text } => v(serde_json::to_value(db::find(email, text)?)),
         Query::Send { chat, body } => v(serde_json::to_value(db::send(email, chat, body)?)),
+        Query::SendFile { chat, name, data, caption } => v(serde_json::to_value(db::send_file(email, chat, name, data, caption)?)),
+        Query::File { id } => v(serde_json::to_value(db::file(email, *id)?)),
         Query::GroupNew { name } => v(serde_json::to_value(db::group_new(email, name)?)),
         Query::GroupInvite { id, who } => v(serde_json::to_value(db::group_invite(email, *id, who)?)),
         Query::GroupJoin { id, accept } => v(serde_json::to_value(db::group_join(email, *id, *accept)?)),

@@ -28,6 +28,13 @@ pub enum Query {
     Find { text: String },
     /// Send `body` to `chat` (a username or `#<id>`).
     Send { chat: String, body: String },
+    /// Send a file to `chat`: a photo, a voice message, audio, video or any
+    /// document, as WhatsApp does (operator, 2026-12-13). `data` is base64 (a
+    /// data URL's too); `caption`, when given, follows it as a text message.
+    SendFile { chat: String, name: String, data: String, caption: String },
+    /// A file sent in a chat (`Message.kind == "file"`), for its sender, the
+    /// person it went to, or the members of the group it went to.
+    File { id: i64 },
     /// Start a group with the viewer in it.
     GroupNew { name: String },
     /// Invite a username into a group the viewer is in.

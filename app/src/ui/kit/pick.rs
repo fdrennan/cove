@@ -103,3 +103,66 @@ pub fn save_text(name: &str, text: String) {
         let _ = web_sys::Url::revoke_object_url(&url);
     }
 }
+
+/// A file's bytes as a browser Blob of `mime`, behind an object URL.
+#[cfg(target_arch = "wasm32")]
+fn blob_url(bytes: &[u8], mime: &str) -> Option<String> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes).into());
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).ok()?;
+    web_sys::Url::create_object_url_with_blob(&blob).ok()
+}
+
+/// Bytes saved as a file named `name` - a photo or document from Messages:
+/// the system's save dialog on the desktop, a download in a browser.
+pub fn save_bytes(name: &str, mime: &str, bytes: Vec<u8>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mime;
+        let name = name.to_owned();
+        std::thread::spawn(move || {
+            if let Some(h) = pollster::block_on(rfd::AsyncFileDialog::new().set_file_name(&name).save_file()) {
+                let _ = std::fs::write(h.path(), bytes);
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(url) = blob_url(&bytes, mime) else { return };
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            if let Ok(a) = doc.create_element("a") {
+                let _ = a.set_attribute("href", &url);
+                let _ = a.set_attribute("download", name);
+                if let Ok(a) = a.dyn_into::<web_sys::HtmlElement>() {
+                    a.click();
+                }
+            }
+        }
+        // Revoked later: the download reads it after this returns.
+        let _ = url;
+    }
+}
+
+/// Bytes opened the way this device opens such a file - a video plays, a PDF
+/// shows: a new tab in a browser; on the desktop the system's own program,
+/// from a copy in the temporary folder.
+pub fn open_bytes(ctx: &eframe::egui::Context, name: &str, mime: &str, bytes: Vec<u8>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        if let Some(url) = blob_url(&bytes, mime) {
+            crate::ui::kit::links::new_tab(ctx, url);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mime;
+        let dir = std::env::temp_dir().join("cove-chat");
+        let path = dir.join(name.rsplit(['/', '\\']).next().unwrap_or("file"));
+        if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)).is_ok() {
+            ctx.open_url(eframe::egui::OpenUrl::new_tab(format!("file://{}", path.display())));
+        }
+    }
+}

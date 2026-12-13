@@ -2963,8 +2963,10 @@ pub struct GrepHit {
     pub text: String,
 }
 
-/// What a file sent in Chat may weigh.
-pub const DM_FILE_MAX: usize = 10 << 20;
+/// What a file sent in Chat may weigh: a phone's photo or a minute of its
+/// video (10 MB until 2026-12-13). Base64 makes it a third larger, inside the
+/// server's 40 MB request (server.rs, multiuser.rs BODY_MAX).
+pub const DM_FILE_MAX: usize = 25 << 20;
 
 /// Messages, all at once (Query::Inbox).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

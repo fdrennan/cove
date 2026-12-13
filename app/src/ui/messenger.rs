@@ -7,6 +7,7 @@
 
 pub(crate) mod chats;
 pub(crate) mod look;
+pub(crate) mod media;
 pub(crate) mod people;
 pub(crate) mod referrals;
 pub(crate) mod requests;
@@ -46,6 +47,12 @@ impl Net {
     pub fn load<T: serde::de::DeserializeOwned + Send + 'static>(&self, q: &Query, slot: &Slot<T>) {
         let slot = slot.clone();
         self.ask(q, move |r| *slot.lock().unwrap() = Some(r));
+    }
+
+    /// A line at the foot of Messages: `ok` false for a failure.
+    pub fn say(&self, msg: String, ok: bool) {
+        *self.note.lock().unwrap() = Some((msg, ok, self.ctx.input(|i| i.time)));
+        self.ctx.request_repaint();
     }
 
     /// A write: say how it went, reload the inbox if it took, then `then`.

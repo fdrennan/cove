@@ -36,6 +36,8 @@ pub struct Chats {
     /// Usernames matching `invite`, offered under the box as it is typed.
     invite_asked: String,
     invite_found: Slot<Vec<Person>>,
+    /// Photos, voice messages and files: sent from the box, shown in bubbles.
+    media: super::media::Media,
 }
 
 /// One line of the conversation list, groups and people alike.
@@ -53,6 +55,11 @@ impl Chats {
     pub fn ui(&mut self, ui: &mut egui::Ui, s: &mut Shared) {
         let inbox = s.inbox().unwrap_or_default();
         let off = look::offset_minutes();
+        self.media.tick(ui.ctx(), &s.net, &s.chat);
+        if !s.chat.is_empty() {
+            self.media.take_dropped(ui.ctx());
+        }
+        self.media.viewer(ui.ctx(), &s.net);
         if ui.available_width() < NARROW {
             if s.chat.is_empty() {
                 egui::CentralPanel::default().frame(Frame::new().fill(look::pane())).show(ui, |ui| self.list(ui, s, &inbox, off));
@@ -260,14 +267,45 @@ impl Chats {
                 }
             });
         });
-        // Composer: a white pill and a round send button.
-        let sent = egui::Panel::bottom("compose").frame(Frame::new().fill(look::canvas()).inner_margin(Margin::symmetric(16, 12))).show(ui, |ui| {
+        // Composer: 📎 to attach, a white pill, and send - or the mic when
+        // there is nothing to send, as WhatsApp's is.
+        let now = ui.input(|i| i.time);
+        let chat = s.chat.clone();
+        egui::Panel::bottom("compose").frame(Frame::new().fill(look::canvas()).inner_margin(Margin::symmetric(16, 12))).show(ui, |ui| {
+            self.media.staged_ui(ui);
             let mut go = false;
             ui.horizontal(|ui| {
+                if self.media.recording() {
+                    // Recording: a red dot and the word, the time, Cancel; the
+                    // round button sends it.
+                    Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())).corner_radius(22.0).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 64.0);
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                            ui.painter().circle_filled(r.center(), 6.0, look::bad());
+                            ui.label(RichText::new(format!("Recording  {}", self.media.recorded(now))).size(15.5).strong().color(look::text()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if look::quiet(ui, "Cancel") {
+                                    self.media.stop(false);
+                                }
+                            });
+                        });
+                    });
+                    let b = crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Send, 44.0, look::accent(), look::on_accent(), true);
+                    if b.on_hover_text("Stop and send").clicked() {
+                        self.media.stop(true);
+                    }
+                    return;
+                }
+                let attach = crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Plus, 40.0, look::pane(), look::accent(), true);
+                if attach.on_hover_text("Send photos, audio, video or documents (or drop them here, or paste a picture)").clicked() {
+                    self.media.pick(ui.ctx());
+                }
+                let ready = !self.draft.trim().is_empty() || !self.media.staged.is_empty();
                 Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())).corner_radius(22.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
                     let edit = ui.add(
                         egui::TextEdit::multiline(&mut self.draft)
-                            .hint_text("Message")
+                            .hint_text(if self.media.staged.is_empty() { "Message" } else { "Add a caption" })
                             .frame(Frame::NONE)
                             .margin(0.0)
                             .desired_rows(1)
@@ -278,12 +316,27 @@ impl Chats {
                         go = true;
                     }
                 });
-                go |= send_button(ui, !self.draft.trim().is_empty());
+                if !ready && super::media::Media::can_record() {
+                    let b = crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Mic, 44.0, look::accent(), look::on_accent(), true);
+                    if b.on_hover_text("Record a voice message").clicked() {
+                        self.media.record(now);
+                    }
+                } else {
+                    go |= send_button(ui, ready);
+                }
             });
-            go
+            if go {
+                let text = std::mem::take(&mut self.draft);
+                let text = text.trim_end_matches('\n').to_owned();
+                if !self.media.staged.is_empty() {
+                    self.media.send_staged(&s.net, &chat, text);
+                } else if !text.trim().is_empty() {
+                    s.net.act(&Query::Send { chat: chat.clone(), body: text }, |_| ());
+                }
+            }
         });
-        if sent.inner && !self.draft.trim().is_empty() {
-            s.net.act(&Query::Send { chat: s.chat.clone(), body: std::mem::take(&mut self.draft) }, |_| ());
+        if !s.chat.is_empty() && ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
+            drop_hint(ui);
         }
         let msgs = s.thread();
         wallpaper(ui);
@@ -319,7 +372,12 @@ impl Chats {
                 let first = new_day || i == 0 || msgs[i - 1].who != m.who;
                 let next_same = msgs.get(i + 1).is_some_and(|n| n.who == m.who && look::day_at(&n.at, &inbox.now, off) == last_day);
                 let group = gid.is_some();
-                bubble(ui, m, Look { name: group && first && !m.mine, face: group && !m.mine && !next_same, group, ticks: !group, tail: first }, off);
+                let lk = Look { name: group && first && !m.mine, face: group && !m.mine && !next_same, group, ticks: !group, tail: first };
+                if m.kind == "file" {
+                    self.media.bubble(ui, &s.net, m, lk, off);
+                } else {
+                    bubble(ui, m, lk, off);
+                }
                 ui.add_space(if next_same { 2.0 } else { 10.0 });
             }
             ui.add_space(8.0);
@@ -421,6 +479,7 @@ pub(crate) fn send_button(ui: &mut egui::Ui, ready: bool) -> bool {
 }
 
 /// What a bubble carries besides its message.
+#[derive(Clone, Copy)]
 pub(crate) struct Look {
     /// The sender's name on top (groups, first of a run).
     pub name: bool,
@@ -507,13 +566,22 @@ pub(crate) fn bubble(ui: &mut egui::Ui, m: &Message, look_: Look, off: i64) {
 }
 
 /// One check for sent, two for read, drawn from `at` (left, middle height).
-fn paint_ticks(p: &egui::Painter, at: Pos2, read: bool, colour: Color32) {
+pub(crate) fn paint_ticks(p: &egui::Painter, at: Pos2, read: bool, colour: Color32) {
     let stroke = Stroke::new(1.4, colour);
     let check = |x: f32| [at + egui::vec2(x, 0.0), at + egui::vec2(x + 3.0, 3.0), at + egui::vec2(x + 9.0, -4.0)];
     p.line(check(0.0).to_vec(), stroke);
     if read {
         p.line(check(5.0)[1..].to_vec(), stroke);
     }
+}
+
+/// Over the conversation while a file is dragged over the window.
+fn drop_hint(ui: &egui::Ui) {
+    let r = ui.max_rect().shrink(12.0);
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("chat-drop")));
+    p.rect_filled(r, 16.0, look::canvas().gamma_multiply(0.92));
+    p.rect_stroke(r, 16.0, Stroke::new(2.0, look::accent()), egui::StrokeKind::Inside);
+    p.text(r.center(), Align2::CENTER_CENTER, "Drop to send in this chat", FontId::proportional(20.0), look::text());
 }
 
 /// "last seen today at 1:10 AM", "last seen Sunday", or "on ndexr" when never.

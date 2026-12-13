@@ -582,7 +582,7 @@ fn checked(sql: &str, vars: &[(&str, &str)]) -> Result<Value, String> {
 
 /// Where Chat's files are kept: on the server that answers Messages (root,
 /// 0700), one file per message, named by its id.
-fn files_dir() -> Result<std::path::PathBuf, String> {
+pub(crate) fn files_dir() -> Result<std::path::PathBuf, String> {
     let dir = std::path::PathBuf::from(std::env::var_os("COVE_DM_FILES").unwrap_or_else(|| "/var/lib/cove/dm-files".into()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("no place for Chat's files ({}: {e})", dir.display()))?;
     #[cfg(unix)]
@@ -594,7 +594,7 @@ fn files_dir() -> Result<std::path::PathBuf, String> {
 }
 
 /// A file's name as sent: the last path part, no hidden or odd names.
-fn file_name(name: &str) -> Option<String> {
+pub(crate) fn file_name(name: &str) -> Option<String> {
     let n = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
     (!n.is_empty() && !n.starts_with('.') && n.len() <= 200 && crate::host::upload_name_ok(n)).then(|| n.to_owned())
 }

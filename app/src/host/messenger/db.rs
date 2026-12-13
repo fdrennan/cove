@@ -56,7 +56,15 @@ fn name(col: &str) -> String {
     NAME.replace("EMAIL", col)
 }
 
-const STAMP: &str = "case kind when 'file' then 'File: ' || body when 'site' then 'Site: ' || body else body end";
+/// A message as its chat's preview line: a file by what it is, as WhatsApp's
+/// list says "Photo" or "Voice message" (media.rs names them the same way).
+const STAMP: &str = "case kind when 'file' then case \
+    when lower(body) ~ '^voice-.*\\.(webm|m4a|ogg|mp4|wav)$' then 'Voice message' \
+    when lower(body) ~ '\\.(png|jpe?g|gif|webp|bmp)$' then 'Photo' \
+    when lower(body) ~ '\\.(mp4|mov|webm|m4v)$' then 'Video' \
+    when lower(body) ~ '\\.(mp3|m4a|ogg|oga|opus|wav|aac|flac)$' then 'Audio · ' || body \
+    else 'File · ' || body end \
+  when 'site' then 'Site: ' || body else body end";
 const AT: &str = "to_char(AT at time zone 'UTC', 'YYYY-MM-DD HH24:MI')";
 
 fn at(col: &str) -> String {
@@ -259,33 +267,93 @@ pub fn find(email: &str, text: &str) -> Result<Vec<Person>, String> {
 
 // ── Writes ────────────────────────────────────────────────────────────────────
 
+/// Who `chat` is for a message from `email`: (to_email, to_group), or why
+/// it cannot go there.
+fn target(c: &mut Client, email: &str, chat: &str) -> Result<Result<(String, Option<i64>), String>, postgres::Error> {
+    Ok(match group_id(chat) {
+        Some(g) if !is_member(c, g, email)? => Err("you are not in that group".to_owned()),
+        Some(g) => Ok((String::new(), Some(g))),
+        None => {
+            let to = email_of(c, chat)?;
+            if to.is_empty() {
+                Err(format!("no ndexr account named {chat}"))
+            } else if to == email {
+                Err("that is you".to_owned())
+            } else {
+                Ok((to, None))
+            }
+        }
+    })
+}
+
 pub fn send(email: &str, chat: &str, body: &str) -> Result<Done, String> {
     let body = clip(body);
     if body.is_empty() {
         return Err("write something first".into());
     }
     with(|c| {
-        let (to, group) = match group_id(chat) {
-            Some(g) => {
-                if !is_member(c, g, email)? {
-                    return Ok(Err("you are not in that group".to_owned()));
-                }
-                (String::new(), Some(g))
-            }
-            None => {
-                let to = email_of(c, chat)?;
-                if to.is_empty() {
-                    return Ok(Err(format!("no ndexr account named {chat}")));
-                }
-                if to == email {
-                    return Ok(Err("that is you".to_owned()));
-                }
-                (to, None)
-            }
+        let (to, group) = match target(c, email, chat)? {
+            Ok(t) => t,
+            Err(e) => return Ok(Err(e)),
         };
         c.execute("insert into direct_messages (from_email, to_email, body, kind, to_group) values ($1, $2, $3, 'text', $4)", &[&email, &to, &body, &group])?;
         Ok(Ok(Done::ok("")))
     })?
+}
+
+/// A file into `chat`, as Cove's Messages has always kept one: a 'file' row
+/// named for it, its bytes in the server's Chat files under the row's id
+/// (host/messages.rs `files_dir`). A caption follows it as text.
+pub fn send_file(email: &str, chat: &str, name: &str, data: &str, caption: &str) -> Result<Done, String> {
+    let name = crate::host::messages::file_name(name).ok_or("that file has no usable name")?;
+    let bytes = crate::api::b64_decode(data.split_once(";base64,").map_or(data, |(_, b)| b)).ok_or("that file did not arrive whole - send it again")?;
+    if bytes.is_empty() {
+        return Err(format!("{name} is empty"));
+    }
+    if bytes.len() > crate::api::DM_FILE_MAX {
+        return Err(format!("{name}: files in Chat are up to {} MB", crate::api::DM_FILE_MAX >> 20));
+    }
+    let dir = crate::host::messages::files_dir()?;
+    let caption = clip(caption);
+    let size = bytes.len() as i64;
+    with(|c| {
+        let (to, group) = match target(c, email, chat)? {
+            Ok(t) => t,
+            Err(e) => return Ok(Err(e)),
+        };
+        let id: i64 = c
+            .query_one(
+                "insert into direct_messages (from_email, to_email, body, kind, size, to_group) values ($1, $2, $3, 'file', $4, $5) returning id",
+                &[&email, &to, &name, &size, &group],
+            )?
+            .get(0);
+        if let Err(e) = std::fs::write(dir.join(id.to_string()), &bytes) {
+            c.execute("delete from direct_messages where id = $1", &[&id])?;
+            return Ok(Err(format!("{name} was not stored: {e}")));
+        }
+        if !caption.is_empty() {
+            c.execute("insert into direct_messages (from_email, to_email, body, kind, to_group) values ($1, $2, $3, 'text', $4)", &[&email, &to, &caption, &group])?;
+        }
+        Ok(Ok(Done::ok("")))
+    })?
+}
+
+/// A file sent in a chat, for its sender, the person it went to, or a member
+/// of the group it went to. Cove's older `dm_file` let group members miss
+/// theirs: it asked only for a sender or a recipient.
+pub fn file(email: &str, id: i64) -> Result<crate::api::Attachment, String> {
+    let name: Option<String> = with(|c| {
+        Ok(c.query_opt(
+            "select d.body from direct_messages d where d.id = $1 and d.kind = 'file' \
+               and (lower(d.from_email) = $2 or lower(d.to_email) = $2 \
+                    or exists (select 1 from people_group_members m where m.group_id = d.to_group and lower(m.email) = $2 and m.status = 'member'))",
+            &[&id, &email],
+        )?
+        .map(|r| r.get(0)))
+    })?;
+    let name = name.ok_or("no such file in your chats")?;
+    let bytes = std::fs::read(crate::host::messages::files_dir()?.join(id.to_string())).map_err(|e| format!("{name}: {e}"))?;
+    Ok(crate::api::Attachment { name, data: crate::api::b64_encode(&bytes) })
 }
 
 pub fn group_new(email: &str, name: &str) -> Result<Done, String> {
@@ -692,4 +760,45 @@ pub fn test_sql_one(sql: &str) -> i64 {
 #[cfg(test)]
 pub fn test_sql_rows(sql: &str) -> Vec<String> {
     with(|c| Ok(c.query(sql, &[])?.iter().filter_map(|r| r.try_get::<_, String>(0).ok()).collect())).unwrap()
+}
+
+/// A file sent and fetched again through the real database, in a throwaway
+/// group whose only member is a made-up address, so no person sees it; every
+/// row and file it makes is removed. `cargo test -- --ignored chat_file`.
+#[cfg(test)]
+mod live {
+    #[test]
+    #[ignore]
+    fn chat_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("cove-dm-test-{}", std::process::id()));
+        std::env::set_var("COVE_DM_FILES", &dir);
+        let me = format!("cove-test-{}@example.invalid", std::process::id());
+        let gid: i64 = super::with(|c| {
+            let id: i64 = c.query_one("insert into people_groups (name, created_by) values ('cove test', $1) returning id", &[&me])?.get(0);
+            c.execute("insert into people_group_members (group_id, email, status, invited_by) values ($1, $2, 'member', $2)", &[&id, &me])?;
+            Ok(id)
+        })
+        .unwrap();
+        let png = crate::api::b64_encode(b"\x89PNG not really");
+        let sent = super::send_file(&me, &format!("#{gid}"), "holiday.png", &format!("data:image/png;base64,{png}"), "the beach");
+        let rows: Vec<(i64, String, String)> = super::with(|c| Ok(c.query("select id, kind, body from direct_messages where to_group = $1 order by id", &[&gid])?.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect())).unwrap();
+        let last = super::with(|c| Ok(c.query_one(&format!("select {} from direct_messages where to_group = $1 and kind = 'file'", super::STAMP), &[&gid])?.get::<_, String>(0))).unwrap();
+        let got = rows.first().map(|r| super::file(&me, r.0));
+        let outsider = rows.first().map(|r| super::file("nobody@example.invalid", r.0));
+        // Clean up before asserting, so a failure leaves nothing behind.
+        super::with(|c| {
+            c.execute("delete from direct_messages where to_group = $1", &[&gid])?;
+            c.execute("delete from people_group_members where group_id = $1", &[&gid])?;
+            c.execute("delete from people_groups where id = $1", &[&gid])?;
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sent.is_ok(), "{sent:?}");
+        assert_eq!(rows.iter().map(|r| (r.1.as_str(), r.2.as_str())).collect::<Vec<_>>(), [("file", "holiday.png"), ("text", "the beach")]);
+        assert_eq!(last, "Photo");
+        let got = got.unwrap().unwrap();
+        assert_eq!((got.name.as_str(), got.bytes().unwrap()), ("holiday.png", b"\x89PNG not really".to_vec()));
+        assert!(outsider.unwrap().is_err());
+    }
 }
