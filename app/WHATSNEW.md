@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-14 15:10Z · A project whose app reports its own progress at /status.json (riemann.ndexr.io does) shows it at the top of App: percent done, items verified, the forecast range and what is blocked. "more" lists its streams, blockers and checks. Other projects show nothing new.
 - 2026-12-14 14:55Z · An app run from a console and stopped at browser() (or pdb, or a Julia breakpoint) is shown as paused, not dead: the Viewer says "Paused at app.R:92" over its last page, with Continue.
 - 2026-12-14 14:40Z · Builds › Pipeline: each stage on the track says what it means in plain words and a date ("built 2026-11-28", "matches the public repo"). The machine names, manifest hashes and exact times are in its hover and in a package's detail. A stage's fix command moves to the next line whole instead of breaking inside a version.
 - 2026-12-14 14:40Z · Builds › Curves: each line is named once ("Rust/1.96.0", not "Rust/1.96.0 Rust/1.96.0"), and restarts close together are drawn as one dashed line instead of a smear. A package's details no longer draw its group over env sets that run to a second line.
