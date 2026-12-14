@@ -16,6 +16,10 @@ serde_json = "1"
 # browser, a thread natively.
 ehttp = "0.7"
 # The kernels' plots (png, ide.rs).
+# Quarto and Markdown as a lossless syntax tree (jolars/panache, MIT; operator
+# 2026-12-14: "Panache now, q2 after its release"): every block keeps its byte
+# range, so chunks, the outline, folding and Visual edit only what they touch.
+panache-parser = "0.38"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "bmp"] }
 # The Files pane's Upload / Download dialogs (ide.rs): AppKit, the XDG desktop
 # portal (pure Rust over D-Bus - no GTK to link), Win32, and a file input in

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-14 23:17Z · Quarto and R Markdown: Run above (Ctrl+Alt+P) and Run below (Ctrl+Alt+E) beside Run All, and Insert chunk (Ctrl+Alt+I) in the document's main language. Chunks are now read by panache, so chunks inside callouts or lists, four-backtick fences and #| label: all count, and an example ```{r} inside a plain code block does not run.
 - 2026-12-14 15:10Z · A project whose app reports its own progress at /status.json (riemann.ndexr.io does) shows it at the top of App: percent done, items verified, the forecast range and what is blocked. "more" lists its streams, blockers and checks. Other projects show nothing new.
 - 2026-12-14 14:55Z · An app run from a console and stopped at browser() (or pdb, or a Julia breakpoint) is shown as paused, not dead: the Viewer says "Paused at app.R:92" over its last page, with Continue.
 - 2026-12-14 14:40Z · Builds › Pipeline: each stage on the track says what it means in plain words and a date ("built 2026-11-28", "matches the public repo"). The machine names, manifest hashes and exact times are in its hover and in a package's detail. A stage's fix command moves to the next line whole instead of breaking inside a version.

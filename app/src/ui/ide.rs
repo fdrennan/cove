@@ -864,64 +864,9 @@ fn highlight_into(job: &mut LayoutJob, src: &str, lang: Option<Lang>) {
     }
 }
 
-/// One executable chunk of a document: ```{r}, ```{python label}, ```{bash}.
-/// Lines are 0-based: the header, the body's first line, and `end` (the
-/// closing fence, or the line count when it never closes).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chunk {
-    pub engine: String,
-    pub lang: Option<Lang>,
-    pub header: usize,
-    pub body: usize,
-    pub end: usize,
-    pub closed: bool,
-    /// `eval=FALSE` in the header, or `#| eval: false` in the body: Run All
-    /// leaves it out, as render does.
-    pub eval: bool,
-}
-
-/// Every executable chunk, in order. A plain ``` block (no braces) is code to
-/// show, not to run, and is not a chunk.
-pub fn chunks(text: &str) -> Vec<Chunk> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut out = Vec::new();
-    let mut n = 0;
-    while n < lines.len() {
-        let t = lines[n].trim_start();
-        let Some(spec) = t.strip_prefix("```{").and_then(|r| r.split('}').next()) else {
-            // skip over a plain code block whole: a ```{r} written inside one
-            // is an example, not a chunk
-            if t.starts_with("```") {
-                n += 1;
-                while n < lines.len() && !lines[n].trim_start().starts_with("```") {
-                    n += 1;
-                }
-            }
-            n += 1;
-            continue;
-        };
-        let engine = spec.split([' ', ',', '}']).next().unwrap_or("").trim().to_owned();
-        let mut end = n + 1;
-        while end < lines.len() && lines[end].trim() != "```" {
-            end += 1;
-        }
-        let closed = end < lines.len();
-        let squash = spec.replace(' ', "").to_ascii_lowercase();
-        let off_in_body = lines[n + 1..end].iter().take_while(|l| l.trim_start().starts_with("#|")).any(|l| {
-            let o = l.trim_start().trim_start_matches("#|").replace(' ', "").to_ascii_lowercase();
-            o == "eval:false"
-        });
-        let eval = !(squash.contains("eval=false") || squash.contains("eval=f,") || squash.ends_with("eval=f") || off_in_body);
-        out.push(Chunk { lang: Lang::of_engine(&engine), engine, header: n, body: n + 1, end, closed, eval });
-        n = end + 1;
-    }
-    out
-}
-
-/// A chunk's code, by its lines.
-fn chunk_code(text: &str, c: &Chunk) -> String {
-    text.split('\n').skip(c.body).take(c.end - c.body).collect::<Vec<_>>().join("\n")
-}
+// Chunks are read by panache (project/qmd.rs), one parse for the editor,
+// Run All, the outline and Visual.
+pub use crate::project::qmd::{chunk_code, chunks, chunks_as};
 
 /// The 0-based line holding char index `cursor`.
 fn line_of(text: &str, cursor: usize) -> usize {
@@ -4198,6 +4143,26 @@ impl Ide {
         }
     }
 
+    /// Run above (every chunk ending before the cursor's line) or Run below
+    /// (the cursor's chunk and every one after it), each in its language.
+    fn run_chunks_from_cursor(&mut self, ctx: &egui::Context, above: bool) {
+        let Some(doc) = self.docs.get(self.cur).filter(|d| d.document) else { return };
+        let text = doc.text.clone();
+        let at = egui::text_edit::TextEditState::load(ctx, doc.id).and_then(|s| s.cursor.char_range()).map_or(0, |r| usize::from(r.primary.index));
+        let row = line_of(&text, at);
+        let all = chunks_as(&text, &doc.path);
+        let pick = if above { crate::project::qmd::above(&all, row) } else { crate::project::qmd::below(&all, row) };
+        let runs: Vec<(Lang, String)> = pick.into_iter().filter_map(|c| Some((c.lang?, chunk_code(&text, c)))).collect();
+        if runs.is_empty() {
+            Ide::fail(&self.errors, format!("no R, Python or bash chunks {} the cursor", if above { "above" } else { "from" }));
+        }
+        for (lang, code) in runs {
+            if !code.trim().is_empty() {
+                self.send(lang, code, ctx);
+            }
+        }
+    }
+
     /// Session › Clear Workspace.
     pub fn clear_workspace(&mut self, ctx: &egui::Context) {
         let lang = self.data_lang();
@@ -4360,6 +4325,7 @@ impl Ide {
         }
 
         let (mut run_line, mut run_all, mut save, mut run_chunks, mut render) = (false, false, false, false, false);
+        let (mut run_above, mut run_below) = (false, false);
         let (mut help_key, mut def_key, mut outline_key, mut run_cell) = (false, false, false, false);
         let mut run_app = false;
         let (mut format_key, mut check_key) = (false, false);
@@ -4434,6 +4400,10 @@ impl Ide {
             save = take_key(ui, Key::S, |m| m.command) || vim_save;
             // RStudio: Ctrl+Alt+R runs every chunk, Ctrl+Shift+K renders.
             run_chunks = take_key(ui, Key::R, |m| m.command && m.alt);
+            // Run every chunk above the cursor, or from the cursor's chunk to
+            // the end (RStudio's and Positron's Ctrl+Alt+P and Ctrl+Alt+E).
+            run_above = take_key(ui, Key::P, |m| m.command && m.alt);
+            run_below = take_key(ui, Key::E, |m| m.command && m.alt);
             render = take_key(ui, Key::K, |m| m.command && m.shift);
             // RStudio, PyCharm: F1 is help on what the cursor is on.
             help_key = take_key(ui, Key::F1, |m| m.is_none());
@@ -4482,6 +4452,8 @@ impl Ide {
                 ui.add_space(4.0);
                 if document {
                     run_chunks |= theme::tool(ui, "Run All", "every chunk, top to bottom, each in its own console · Ctrl+Alt+R").clicked();
+                    run_below |= theme::tool(ui, "Below", "the cursor's chunk and every one after it · Ctrl+Alt+E").clicked();
+                    run_above |= theme::tool(ui, "Above", "every chunk above the cursor · Ctrl+Alt+P").clicked();
                     run_all |= theme::tool(ui, "Run Chunk", "the chunk at the cursor · Ctrl+Shift+Enter").clicked();
                     run_line |= theme::tool(ui, "▶ Run", "the line or selection, in the chunk's language · Ctrl+Enter").clicked();
                 } else {
@@ -4952,6 +4924,9 @@ impl Ide {
         if run_chunks {
             self.run_all_chunks(ctx);
         }
+        if run_above || run_below {
+            self.run_chunks_from_cursor(ctx, run_above);
+        }
         if render {
             self.render_current(ctx);
         }
@@ -5132,6 +5107,8 @@ impl Ide {
         let snippet = &mut self.snippet;
         let mut out: Option<ek::Edit> = None;
         let mut jump: Option<usize> = None;
+        // Insert chunk (Ctrl+Alt+I) writes one in the document's main language.
+        let engine = doc.document.then(|| crate::project::qmd::main_engine(&chunks_as(&text, &doc.path)));
         ui.input_mut(|i| {
             i.events.retain(|e| {
                 if out.is_some() || jump.is_some() {
@@ -5178,6 +5155,11 @@ impl Ide {
                     }
                     egui::Event::Key { key: Key::M, pressed: true, modifiers, .. } if r_like && modifiers.command && modifiers.shift => {
                         out = Some(ek::operator(&text, anchor, cursor, ek::pipe_for(&text)));
+                        false
+                    }
+                    egui::Event::Key { key: Key::I, pressed: true, modifiers, .. } if modifiers.command && modifiers.alt && engine.is_some() => {
+                        let (t, at) = crate::project::qmd::insert_chunk(&text, anchor, cursor, engine.as_deref().unwrap_or("r"));
+                        out = Some(ek::Edit { text: t, anchor: at, cursor: at, marks: Vec::new() });
                         false
                     }
                     // What a Mac's Option+- types besides the key.
@@ -13296,19 +13278,6 @@ mod tests {
     fn brackets_in_strings_and_comments_do_not_count() {
         assert_eq!(bracket_depth("paste(\"(\", x) # )"), 0);
         assert_eq!(bracket_depth("c(1, 2,"), 1);
-    }
-
-    #[test]
-    fn chunks_carry_their_language_and_skip_plain_code() {
-        let doc = "---\ntitle: x\n---\n\n```{r setup, include=FALSE}\nlibrary(x)\n```\n\n```python\nnot a chunk\n```\n\n```{python}\n#| eval: false\nimport os\n```\n```{julia}\n1\n```\n```{bash}\nls";
-        let c = chunks(doc);
-        assert_eq!(c.iter().map(|c| c.engine.as_str()).collect::<Vec<_>>(), ["r", "python", "julia", "bash"]);
-        assert_eq!(c[0].lang, Some(Lang::R));
-        assert_eq!(chunk_code(doc, &c[0]), "library(x)");
-        assert!(c[0].eval && !c[1].eval, "#| eval: false is honoured");
-        assert_eq!(c[2].lang, Some(Lang::Julia));
-        assert!(!c[3].closed);
-        assert_eq!(chunk_code(doc, &c[3]), "ls");
     }
 
     #[test]

@@ -39,6 +39,18 @@ INLET_VER = "2026.04.0+526-foss-2024a-R-4.6.1"
 TRIPLE = "x86_64-pc-linux-gnu"
 INSTALL = f"/opt/ndexr/stack/{TRIPLE}/eb/software/Inlet/{INLET_VER}"
 RECORDS = "https://ndexr-stack-public.s3.us-east-2.amazonaws.com/stack/records/Inlet/" + INLET_VER.replace("+", "%2B")
+# Freddy's Quarto research clones (2026-12-14, onprem: /data/research/quarto-ide).
+# Three of the ten are not ours to copy: quarto-dev/quarto (AGPL - the visual
+# editor carries RStudio's panmirror), Positron (Elastic 2.0; only its own
+# folders - the rest is VS Code), and RStudio (already .rstudio-src). Their
+# lines join RStudio's below, so a copy from them fails the release too.
+RESEARCH = "/data/research/quarto-ide"
+RESTRICTED = [
+    os.path.join(RESEARCH, "quarto-dev--quarto", "apps"),
+    os.path.join(RESEARCH, "quarto-dev--quarto", "packages"),
+    os.path.join(RESEARCH, "posit-dev--positron", "extensions"),
+    os.path.join(RESEARCH, "posit-dev--positron", "src", "vs", "workbench", "contrib"),
+]
 MARKS = re.compile(r"(rstudio|posit|positron|shiny)", re.I)
 
 results = []
@@ -114,7 +126,7 @@ def run(args):
         return ("fail", "no notices in " + ", ".join(missing)) if missing else ("pass", "deb, dmg, linux and windows builds copy LICENSE + THIRD-PARTY-NOTICES.txt")
 
     # ---- Cove: not a derivative of RStudio or Inlet ------------------------------------------
-    @check("cove.not-derivative", "Cove", "No line of RStudio's or Inlet's code, text or CSS is in Cove (read for behaviour only)", gate=True)
+    @check("cove.not-derivative", "Cove", "No line of RStudio's, Inlet's, quarto-dev/quarto's or Positron's code, text or CSS is in Cove (read for behaviour only)", gate=True)
     def _():
         if not os.path.isdir(os.path.join(RSRC, "src")):
             return "skip", ".rstudio-src/ is not checked out (onprem/rstudio-src.sh)"
@@ -126,6 +138,16 @@ def run(args):
                     l = norm(line)
                     if len(l) >= 20:
                         theirs.add(l)
+        for root in RESTRICTED:
+            for f in glob.glob(os.path.join(root, "**", "*"), recursive=True):
+                # Positron's own folders only: VS Code's MIT code sits beside them.
+                if "posit-dev--positron" in f and "positron" not in os.path.relpath(f, root).lower():
+                    continue
+                if os.path.isfile(f) and re.search(r"\.(ts|tsx|js|css|scss|html?|json|py|R|rs)$", f) and "node_modules" not in f:
+                    for line in open(f, encoding="utf-8", errors="ignore"):
+                        l = norm(line)
+                        if len(l) >= 20:
+                            theirs.add(l)
         for f in glob.glob(os.path.join(KIT_INLET, "*.patch")):        # Inlet's own added lines too
             for line in open(f, encoding="utf-8", errors="ignore"):
                 if line.startswith("+") and not line.startswith("+++"):
@@ -133,7 +155,8 @@ def run(args):
                     if len(l) >= 20:
                         theirs.add(l)
         allow_path = os.path.join(OUTDIR, "derivation-allow.txt")
-        allow = {norm(l) for l in open(allow_path) if l.strip() and not l.startswith("#")} if os.path.exists(allow_path) else set()
+        # "#" starts a comment, but not a Rust attribute ("#[derive(...)]").
+        allow = {norm(l) for l in open(allow_path) if l.strip() and (not l.startswith("#") or l.startswith("#["))} if os.path.exists(allow_path) else set()
         # What ships: the program, its browser UI and the starter templates it
         # writes into people's projects. onprem/ is ops tooling that never
         # reaches a copy of Cove - and this checker quotes RStudio's strings to
@@ -160,7 +183,7 @@ def run(args):
                 ours += 1
                 if l in theirs and l not in allow:
                     hits.setdefault(l, f"{rel}:{n}")
-        ev = f"{ours} Cove lines (>= 20 chars) against {len(theirs)} distinct RStudio + Inlet lines; {len(allow)} allow-listed generic lines"
+        ev = f"{ours} Cove lines (>= 20 chars) against {len(theirs)} distinct RStudio + Inlet + restricted Quarto/Positron lines; {len(allow)} allow-listed generic lines"
         details = {"cove_lines": ours, "reference_lines": len(theirs), "allow_listed": len(allow),
                    "matches": [{"line": l, "where": w} for l, w in sorted(hits.items(), key=lambda x: x[1])]}
         if hits:
