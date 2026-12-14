@@ -182,6 +182,11 @@ pub enum Query {
     /// site page-password, whose form will not render inside a frame), "down",
     /// or "http <code>".
     SiteGate { host: String },
+    /// A project's own measured progress, when its app answers
+    /// GET /status.json with a `progress` object (riemann.ndexr.io's
+    /// riemann.status/1): from its port when it runs here (`port`), else its
+    /// public address. None for every other project. Read only.
+    SiteProgress { host: String, port: String },
     /// The person's own Claude (setup.rs, operator 2026-10-15: "a clear
     /// end-to-end setup on startup to get their claude credentials working
     /// with cove"): where they stand, connect a token or key, remove it. The
@@ -2219,6 +2224,65 @@ pub struct AppSupervision {
     pub last_error: Option<String>,
 }
 
+/// A project's measured progress, as its own app reports it at
+/// /status.json (dream referral #1033; riemann.ndexr.io's riemann.status/1).
+/// Cove reads it and draws it; it records and decides nothing.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjProgress {
+    pub schema: String,
+    pub objective: String,
+    pub percent: f64,
+    pub done: u64,
+    pub items: u64,
+    pub streams: Vec<ProgressStream>,
+    /// (title, reason)
+    pub blockers: Vec<(String, String)>,
+    /// The forecast's range, e.g. ("2026-12-19", "2027-01-29"), and what it assumes.
+    pub earliest: String,
+    pub latest: String,
+    pub assumes: String,
+    /// (title, state) of each verification check, any group.
+    pub checks: Vec<(String, String)>,
+    pub generated_at: String,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProgressStream {
+    pub stream: String,
+    pub percent: f64,
+    pub done: u64,
+    pub items: u64,
+}
+
+impl ProjProgress {
+    /// A status.json, or None when it has no `progress.percent`.
+    pub fn from_json(v: &serde_json::Value) -> Option<ProjProgress> {
+        let p = v.get("progress")?;
+        let percent = p.get("percent")?.as_f64()?;
+        let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+        let n = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+        let streams = p.get("by_stream").and_then(|x| x.as_array()).map(|a| a.iter().map(|b| ProgressStream { stream: s(b, "stream"), percent: b.get("percent").and_then(|x| x.as_f64()).unwrap_or(0.0), done: n(b, "done"), items: n(b, "items") }).collect()).unwrap_or_default();
+        let blockers = v.get("blockers").and_then(|x| x.as_array()).map(|a| a.iter().map(|b| (s(b, "title"), s(b, "reason"))).collect()).unwrap_or_default();
+        let f = v.get("forecast").cloned().unwrap_or_default();
+        let est = f.get("estimate").cloned().unwrap_or_default();
+        // verification: an array of checks, or an object of named arrays.
+        let mut checks = Vec::new();
+        let mut take = |a: &serde_json::Value| {
+            for c in a.as_array().into_iter().flatten() {
+                checks.push((s(c, "title"), s(c, "state")));
+            }
+        };
+        match v.get("verification") {
+            Some(serde_json::Value::Object(m)) => m.values().for_each(&mut take),
+            Some(a) => take(a),
+            None => {}
+        }
+        Some(ProjProgress { schema: s(v, "schema"), objective: s(v, "objective"), percent, done: n(p, "done"), items: n(p, "items"), streams, blockers, earliest: s(&est, "earliest"), latest: s(&est, "latest"), assumes: s(&f, "assumes"), checks, generated_at: s(v, "generated_at") })
+    }
+}
+
 /// A project by the app contract (apps.rs): its app.env's language, kind
 /// (port | module), port and health path; which of build.sh / up.sh / down.sh
 /// it has; whether APP_HEALTH answers on APP_PORT; and whether app.env was
@@ -2613,7 +2677,10 @@ pub struct PackageFlow {
 /// published, synced, installed or cvmfs; `state` ok, behind (there, but
 /// older or fewer than the stage before), gap (missing) or none (not
 /// expected - a combined set has no manifest); `fix` the operation that
-/// closes it, when there is one.
+/// closes it, when there is one. `note` is the whole of it (hosts, hashes,
+/// times) for the hover; `face` the few plain words the track shows (dream
+/// #959: "ip-172-31-12-175 · 2026-11-28T22:30:19" on a card face read as
+/// internals). An older server sends no `face`, and the track shows `note`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PfStage {
     pub key: String,
@@ -2621,6 +2688,8 @@ pub struct PfStage {
     pub value: String,
     pub note: String,
     pub fix: String,
+    #[serde(default)]
+    pub face: String,
 }
 
 /// A publish record (a current.json's head): who wrote it, when, from
@@ -3704,4 +3773,24 @@ pub struct OpenAiView {
     /// What to do next, when not ready.
     #[serde(default)]
     pub detail: String,
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::ProjProgress;
+
+    #[test]
+    fn a_status_json_reads_as_progress_and_others_do_not() {
+        let v = serde_json::json!({
+            "schema": "riemann.status/1", "objective": "Teach the proof.",
+            "progress": {"percent": 73.6, "done": 25, "items": 29, "by_stream": [{"stream": "discovery", "percent": 100, "done": 5, "items": 5}]},
+            "blockers": [{"title": "Endgame", "reason": "Needs Lean"}],
+            "forecast": {"assumes": "blockers clear", "estimate": {"earliest": "2026-12-19", "latest": "2027-01-29"}},
+            "verification": {"formal": [{"title": "Certified", "state": "verified externally"}]}
+        });
+        let p = ProjProgress::from_json(&v).expect("progress");
+        assert_eq!((p.done, p.items, p.streams.len(), p.blockers.len(), p.checks.len()), (25, 29, 1, 1, 1));
+        assert_eq!((p.earliest.as_str(), p.latest.as_str()), ("2026-12-19", "2027-01-29"));
+        assert!(ProjProgress::from_json(&serde_json::json!({"status": "ok"})).is_none());
+    }
 }

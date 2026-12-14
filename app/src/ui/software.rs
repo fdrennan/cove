@@ -620,9 +620,29 @@ pub(crate) fn short_set(s: &str) -> String {
     if s.starts_with("ndexr-app") {
         return "ndexr app".into();
     }
+    // "r4.6_py3.13-release" is "r4.6 rel"; any other set is its own name. The
+    // last '-' part was added to every name, which read "Rust/1.96.0
+    // Rust/1.96.0" and "R/4.5.3-bioc3.22 bioc3.22" in the legend (dream #960).
     let r = s.split('_').next().unwrap_or(s);
-    let kind = if s.ends_with("-release") { "rel" } else if s.ends_with("-devel") { "dev" } else { s.rsplit('-').next().unwrap_or("") };
-    format!("{r} {kind}")
+    match s.rsplit_once('-') {
+        Some((_, "release")) => format!("{r} rel"),
+        Some((_, "devel")) => format!("{r} dev"),
+        _ => s.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod short_set_tests {
+    use super::short_set;
+
+    #[test]
+    fn a_set_is_named_once() {
+        assert_eq!(short_set("r4.6_py3.13-release"), "r4.6 rel");
+        assert_eq!(short_set("r4.4_py3.10-devel"), "r4.4 dev");
+        assert_eq!(short_set("Rust/1.96.0"), "Rust/1.96.0");
+        assert_eq!(short_set("R/4.5.3-bioc3.22"), "R/4.5.3-bioc3.22");
+        assert_eq!(short_set("ndexr-app-x"), "ndexr app");
+    }
 }
 
 /// A group of sets as words: every R/Python set is "all N sets".
@@ -2377,56 +2397,62 @@ impl SoftwarePane {
                     });
                     ui.add_space(4.0);
                 }
-                egui::Grid::new(("sw-facts", i)).num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    let key = |ui: &mut egui::Ui, s: &str| ui.label(RichText::new(s).size(11.0).color(theme::hush()));
+                // One row per fact, its key in a fixed column. Not an
+                // egui::Grid: a grid sizes a row from one line, so env sets
+                // that wrap to a second line ran under the group row (dream
+                // #960, tfrmt).
+                fn fact(ui: &mut egui::Ui, k: &str, add: impl FnOnce(&mut egui::Ui)) {
+                    ui.horizontal_top(|ui| {
+                        ui.add_sized([72.0, 16.0], egui::Label::new(RichText::new(k).size(11.0).color(theme::hush())));
+                        ui.horizontal_wrapped(add);
+                    });
+                    ui.add_space(2.0);
+                }
+                ui.vertical(|ui| {
                     if !it.v.is_empty() {
-                        key(ui, if it.v.len() == 1 { "version" } else { "versions" });
-                        ui.label(RichText::new(it.v.iter().rev().take(12).cloned().collect::<Vec<_>>().join("  ·  ")).monospace().size(11.0).color(theme::text()));
-                        ui.end_row();
+                        fact(ui, if it.v.len() == 1 { "version" } else { "versions" }, |ui| {
+                            ui.label(RichText::new(it.v.iter().rev().take(12).cloned().collect::<Vec<_>>().join("  ·  ")).monospace().size(11.0).color(theme::text()));
+                        });
                     }
                     if !it.m.is_empty() {
-                        key(ui, "module");
-                        ui.label(RichText::new(&it.m).monospace().size(11.0));
-                        ui.end_row();
+                        fact(ui, "module", |ui| {
+                            ui.label(RichText::new(&it.m).monospace().size(11.0));
+                        });
                     }
                     if !it.a.is_empty() {
-                        key(ui, "built for");
-                        ui.horizontal_wrapped(|ui| {
+                        fact(ui, "built for", |ui| {
                             for a in &it.a {
                                 if chip(ui, a, theme::net(), false).on_hover_text(format!("everything built for {a}")).clicked() {
                                     search = Some(format!("a:{a}"));
                                 }
                             }
                         });
-                        ui.end_row();
                     }
                     if !it.s.is_empty() {
-                        key(ui, "env sets");
-                        ui.horizontal_wrapped(|ui| {
+                        fact(ui, "env sets", |ui| {
                             for s in &it.s {
                                 if chip(ui, s, theme::amber(), false).on_hover_text(format!("everything in {s} (ml env/{s})")).clicked() {
                                     search = Some(format!("set:{s}"));
                                 }
                             }
                         });
-                        ui.end_row();
                     }
                     if !it.g.is_empty() {
-                        key(ui, "group");
-                        if ui.link(RichText::new(&it.g).size(11.5)).clicked() {
-                            search = Some(format!("g:{}", it.g));
-                        }
-                        ui.end_row();
+                        fact(ui, "group", |ui| {
+                            if ui.link(RichText::new(&it.g).size(11.5)).clicked() {
+                                search = Some(format!("g:{}", it.g));
+                            }
+                        });
                     }
                     if !it.l.is_empty() {
-                        key(ui, "licence");
-                        ui.label(RichText::new(&it.l).size(11.5).color(theme::muted()));
-                        ui.end_row();
+                        fact(ui, "licence", |ui| {
+                            ui.label(RichText::new(&it.l).size(11.5).color(theme::muted()));
+                        });
                     }
                     if it.h.starts_with("http") {
-                        key(ui, "homepage");
-                        ui.hyperlink_to(RichText::new(elide(&it.h, 60)).size(11.5), &it.h);
-                        ui.end_row();
+                        fact(ui, "homepage", |ui| {
+                            ui.hyperlink_to(RichText::new(elide(&it.h, 60)).size(11.5), &it.h);
+                        });
                     }
                 });
 

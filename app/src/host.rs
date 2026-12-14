@@ -212,6 +212,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Archive { host } => serde_json::to_value(archive(host)?),
         Query::ArchiveJob => serde_json::to_value(stack::jobs::view("archive")),
         Query::SiteGate { host } => serde_json::to_value(site_gate(host)?),
+        Query::SiteProgress { host, port } => serde_json::to_value(site_progress(host, port)?),
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => serde_json::to_value(agent_run(domain, prompt, model, cwd.as_deref(), mode.as_deref())?),
         Query::AgentPoll { id, offset } => serde_json::to_value(agent_poll(id, *offset)?),
         Query::AgentStop { id } => serde_json::to_value(agent_stop(id)?),
@@ -3641,6 +3642,28 @@ fn push_kind(owner: &str) -> &'static str {
 /// Ask https://<host>/ as an anonymous visitor what is in front of it. The
 /// App panel frames the site; a page-password form refuses to be framed
 /// (X-Frame-Options: SAMEORIGIN, on purpose), so the panel has to know.
+/// A project's /status.json progress (Query::SiteProgress): its port here
+/// first, then its public address. Anything that is not JSON with a
+/// `progress.percent` (a login page, a 404, a site without one) is None.
+fn site_progress(host: &str, port: &str) -> Result<Option<crate::api::ProjProgress>, String> {
+    let host = host.trim().to_ascii_lowercase();
+    if !is_host_name(&host) {
+        return Err(format!("{host}: not a domain name"));
+    }
+    let mut urls = Vec::new();
+    if let Ok(p) = port.trim().parse::<u16>() {
+        urls.push(format!("http://127.0.0.1:{p}/status.json"));
+    }
+    urls.push(format!("https://{host}/status.json"));
+    for u in urls {
+        let Some(out) = capture_within(&format!("curl -sf -m 8 {} | head -c 2000000", shell_quote(&u)), Duration::from_secs(10)) else { continue };
+        if let Some(p) = serde_json::from_str::<serde_json::Value>(&out).ok().as_ref().and_then(crate::api::ProjProgress::from_json) {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
 fn site_gate(host: &str) -> Result<String, String> {
     let host = host.trim().to_ascii_lowercase();
     if !is_host_name(&host) {
@@ -6754,5 +6777,18 @@ mod mask_secrets_multibyte {
         assert_eq!(super::grep(&root, r"^server_\w+\(\)$", false, true).unwrap().hits.len(), 1, "regex");
         assert!(super::grep("relative", "x", false, false).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod site_progress_live {
+    /// riemann.ndexr.io on this host (dream #1033's example).
+    #[test]
+    #[ignore]
+    fn riemann_reports_its_progress() {
+        let p = super::site_progress("riemann.ndexr.io", "8921").unwrap().expect("riemann's progress");
+        eprintln!("{p:?}");
+        assert!(p.items > 0 && p.percent > 0.0 && !p.streams.is_empty());
+        assert!(super::site_progress("cove.ndexr.io", "").unwrap().is_none());
     }
 }

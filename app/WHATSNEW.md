@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-14 14:55Z · An app run from a console and stopped at browser() (or pdb, or a Julia breakpoint) is shown as paused, not dead: the Viewer says "Paused at app.R:92" over its last page, with Continue.
+- 2026-12-14 14:40Z · Builds › Pipeline: each stage on the track says what it means in plain words and a date ("built 2026-11-28", "matches the public repo"). The machine names, manifest hashes and exact times are in its hover and in a package's detail. A stage's fix command moves to the next line whole instead of breaking inside a version.
+- 2026-12-14 14:40Z · Builds › Curves: each line is named once ("Rust/1.96.0", not "Rust/1.96.0 Rust/1.96.0"), and restarts close together are drawn as one dashed line instead of a smear. A package's details no longer draw its group over env sets that run to a second line.
 - 2026-12-14 01:30Z · The Dolphin Jump game starter is listed by its name, Dolphin Jump, not as "React and Node".
 - 2026-12-13 22:50Z · Run App starts an R Shiny app on the same port every time for that folder, so the Viewer, the logs and a bookmark agree across restarts (another port only when that one is taken).
 - 2026-12-13 22:50Z · Builds › Curves: a set whose builds were never timed says "not timed" instead of a 0s median and a 0% share.

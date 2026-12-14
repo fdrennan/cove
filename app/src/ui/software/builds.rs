@@ -934,9 +934,15 @@ impl SoftwarePane {
                 c += step;
             }
             let mut last_label = f32::NEG_INFINITY;
+            let mut last_line = f32::NEG_INFINITY;
             for (c, resumed) in ax.cuts().filter(|(c, _)| *c >= c0 && *c <= c1) {
                 let x = cx(c);
-                p.extend(Shape::dashed_line(&[egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], Stroke::new(1.0, theme::muted().gamma_multiply(0.5)), 3.0, 4.0));
+                // Cuts a few pixels apart drew one thick smear of dashes
+                // (dream #960): one line stands for them.
+                if x - last_line >= 8.0 {
+                    p.extend(Shape::dashed_line(&[egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], Stroke::new(1.0, theme::muted().gamma_multiply(0.5)), 3.0, 4.0));
+                    last_line = x;
+                }
                 if x - last_label > 64.0 {
                     p.text(egui::pos2(x + 2.0, plot.top() + 14.0), Align2::LEFT_TOP, super::fmt_day(resumed as i64 + cat.t0), FontId::proportional(10.0), theme::muted());
                     last_label = x;

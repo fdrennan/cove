@@ -418,60 +418,63 @@ fn built(triple: &str, set: &str, me: &str) -> PfRecord {
 /// Judge a set's six stages on this host's triple. Each says what is there,
 /// what is not, and the one operation that closes a gap (the ndexr CLI's).
 pub fn stages(s: &PfSet, triple: &str, stack_revision: &str) -> Vec<PfStage> {
-    let st = |key: &str, state: &str, value: String, note: String, fix: String| PfStage { key: key.into(), state: state.into(), value, note, fix };
+    // `face` is the card's line: plain words and a date, never a host,
+    // a hash or a clock time; `note` keeps all of those for the hover.
+    let st = |key: &str, state: &str, value: String, face: &str, note: String, fix: String| PfStage { key: key.into(), state: state.into(), value, face: face.into(), note, fix };
+    let day = |at: &str| at.get(..10).unwrap_or(at).to_owned();
     let set = &s.set;
     let planned = s.records > 0;
     let kit = &s.manifest_sha256;
     let short = |h: &str| h.get(..8).unwrap_or("").to_owned();
     let mut out = Vec::new();
     out.push(if planned {
-        st("planned", "ok", format!("{} records", s.records), format!("the kit's manifest {}", short(kit)), String::new())
+        st("planned", "ok", format!("{} records", s.records), "in the kit's manifest", format!("the kit's manifest {}", short(kit)), String::new())
     } else {
-        st("planned", "none", "-".into(), "no manifest: a combined set the older modules load".into(), String::new())
+        st("planned", "none", "-".into(), "no manifest: an older combined set", "no manifest: a combined set the older modules load".into(), String::new())
     });
     let b = &s.built;
     out.push(if b.at.is_empty() {
-        st("built", if planned { "gap" } else { "none" }, "-".into(), "no build record on this host".into(), if planned { format!("ndexr pkgs build {set}") } else { String::new() })
+        st("built", if planned { "gap" } else { "none" }, "-".into(), "no build recorded here", "no build record on this host".into(), if planned { format!("ndexr pkgs build {set}") } else { String::new() })
     } else if b.failed > 0 {
-        st("built", "behind", format!("{} built", b.packages), format!("{} failed · {} · {}", b.failed, b.host, b.at), format!("ndexr pkgs build {set}"))
+        st("built", "behind", format!("{} built", b.packages), &format!("{} failed", b.failed), format!("{} failed · {} · {}", b.failed, b.host, b.at), format!("ndexr pkgs build {set}"))
     } else if planned && !b.manifest_sha256.is_empty() && &b.manifest_sha256 != kit {
-        st("built", "behind", format!("{}", b.packages), format!("built from manifest {}, the kit's is {}", short(&b.manifest_sha256), short(kit)), format!("ndexr pkgs build {set}"))
+        st("built", "behind", format!("{}", b.packages), "built from an older manifest", format!("built from manifest {}, the kit's is {}", short(&b.manifest_sha256), short(kit)), format!("ndexr pkgs build {set}"))
     } else {
-        st("built", "ok", format!("{}", b.packages), format!("{} · {}", b.host, b.at), String::new())
+        st("built", "ok", format!("{}", b.packages), &format!("built {}", day(&b.at)), format!("{} · {}", b.host, b.at), String::new())
     });
     let p = s.published.iter().find(|p| p.triple == triple).cloned().unwrap_or_default();
     out.push(if !p.found {
-        st("published", "gap", "none".into(), "nothing in the public repo for this triple".into(), format!("ndexr pkgs publish {set}"))
+        st("published", "gap", "none".into(), "not in the public repo", "nothing in the public repo for this triple".into(), format!("ndexr pkgs publish {set}"))
     } else if planned && &p.manifest_sha256 != kit && &b.manifest_sha256 == kit && b.at > p.published_at {
-        st("published", "behind", format!("{}", p.packages), format!("a newer build ({} · {}) is not in the public repo", b.host, b.at), format!("ndexr pkgs promote {set}"))
+        st("published", "behind", format!("{}", p.packages), "a newer build is not published", format!("a newer build ({} · {}) is not in the public repo", b.host, b.at), format!("ndexr pkgs promote {set}"))
     } else if planned && &p.manifest_sha256 != kit {
-        st("published", "behind", format!("{}", p.packages), format!("published from manifest {}, the kit's is {}", short(&p.manifest_sha256), short(kit)), format!("ndexr pkgs build {set} && ndexr pkgs publish {set}"))
+        st("published", "behind", format!("{}", p.packages), "from an older manifest", format!("published from manifest {}, the kit's is {}", short(&p.manifest_sha256), short(kit)), format!("ndexr pkgs build {set} && ndexr pkgs publish {set}"))
     } else {
-        st("published", "ok", format!("{}", p.packages), format!("{} · {}", p.host, p.published_at), String::new())
+        st("published", "ok", format!("{}", p.packages), &format!("published {}", day(&p.published_at)), format!("{} · {}", p.host, p.published_at), String::new())
     });
     let y = &s.synced;
     out.push(if y.at.is_empty() {
-        st("synced", "gap", "never".into(), "this host has not synchronized it".into(), format!("ndexr pkgs sync {set}"))
+        st("synced", "gap", "never".into(), "never synchronized here", "this host has not synchronized it".into(), format!("ndexr pkgs sync {set}"))
     } else if p.found && y.at < p.published_at {
-        st("synced", "behind", format!("{}", y.packages), format!("synchronized from a publish older than the public one ({})", y.at), format!("ndexr pkgs sync {set}"))
+        st("synced", "behind", format!("{}", y.packages), "older than the public repo", format!("synchronized from a publish older than the public one ({})", y.at), format!("ndexr pkgs sync {set}"))
     } else if p.found && y.at > p.published_at {
-        st("synced", "behind", format!("{}", y.packages), format!("from {}'s staged build ({}), newer than the public repo", y.host, y.at), format!("ndexr pkgs promote {set}"))
+        st("synced", "behind", format!("{}", y.packages), "newer than the public repo", format!("from {}'s staged build ({}), newer than the public repo", y.host, y.at), format!("ndexr pkgs promote {set}"))
     } else {
-        st("synced", "ok", format!("{}", y.packages), format!("matches the public repo · {}", y.at), String::new())
+        st("synced", "ok", format!("{}", y.packages), "matches the public repo", format!("matches the public repo · {}", y.at), String::new())
     });
     let want = if y.packages > 0 { y.packages } else { p.packages };
     out.push(if s.local == 0 {
-        st("installed", "gap", "0".into(), format!("nothing in {}", s.library), format!("ndexr pkgs sync {set}"))
+        st("installed", "gap", "0".into(), "none installed here", format!("nothing in {}", s.library), format!("ndexr pkgs sync {set}"))
     } else if want > 0 && s.local != want {
         let note = if s.local < want { format!("{} of the {want} synchronized are installed", s.local) } else { format!("{} installed, {} more than the {want} synchronized", s.local, s.local - want) };
-        st("installed", "behind", format!("{}", s.local), note, format!("ndexr pkgs sync {set}"))
+        st("installed", "behind", format!("{}", s.local), &format!("of {want} synchronized"), note, format!("ndexr pkgs sync {set}"))
     } else {
-        st("installed", "ok", format!("{}", s.local), s.library.clone(), String::new())
+        st("installed", "ok", format!("{}", s.local), "in this machine's library", s.library.clone(), String::new())
     });
     out.push(if s.module_on_stack {
-        st("cvmfs", "ok", if stack_revision.is_empty() { "module".into() } else { format!("r{stack_revision}") }, format!("{} on stack.ndexr.io", s.module), String::new())
+        st("cvmfs", "ok", if stack_revision.is_empty() { "module".into() } else { format!("r{stack_revision}") }, "on stack.ndexr.io", format!("{} on stack.ndexr.io", s.module), String::new())
     } else {
-        st("cvmfs", "gap", "no module".into(), format!("no {} on CVMFS: `ml` cannot load it", s.module), "ndexr stack cvmfs publish --from-s3".into())
+        st("cvmfs", "gap", "no module".into(), "ml cannot load it", format!("no {} on CVMFS: `ml` cannot load it", s.module), "ndexr stack cvmfs publish --from-s3".into())
     });
     out
 }
@@ -847,8 +850,10 @@ mod tests {
             assert_eq!(s.stages.len(), 6, "{}", s.set);
             let line: Vec<String> = s.stages.iter().map(|g| format!("{}={}", g.key, g.state)).collect();
             eprintln!("{:<22} {}", s.set, line.join(" "));
-            for g in s.stages.iter().filter(|g| g.state == "gap" || g.state == "behind") {
-                eprintln!("    {} {}: {} -> {}", g.key, g.state, g.note, g.fix);
+            for g in &s.stages {
+                // A card face: no host, no clock time, no path (dream #959).
+                assert!(!g.face.is_empty() && !g.face.contains(&f.host) && !g.face.contains(':') && !g.face.contains('/') || g.key == "planned" && g.face.contains(':'), "{} {}: {:?}", s.set, g.key, g.face);
+                eprintln!("    {} {}: {} | {} -> {}", g.key, g.state, g.face, g.note, g.fix);
             }
         }
         eprintln!("live here {:?}; trace {:?}", f.live, f.trace);

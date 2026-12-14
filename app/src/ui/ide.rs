@@ -2192,6 +2192,12 @@ pub struct Ide {
     /// What stands in front of the open domain's site (Query::SiteGate): (host, state).
     gate: Slot<(String, String)>,
     gate_asked: String,
+    /// The open project's own /status.json progress (Query::SiteProgress):
+    /// (host, it); asked per host and each minute. `progress_open` shows
+    /// its streams, blockers and checks under the line.
+    progress: Slot<(String, Option<crate::api::ProjProgress>)>,
+    progress_asked: (String, f64),
+    progress_open: bool,
     /// Domains asked to publish, and when (the App tab says so while it lands).
     publishing: HashMap<String, f64>,
     /// The Agents tab beside the consoles (agent.rs).
@@ -2643,6 +2649,9 @@ impl Ide {
             switch_env: Default::default(),
             gate: Default::default(),
             gate_asked: String::new(),
+            progress: Default::default(),
+            progress_asked: (String::new(), f64::NEG_INFINITY),
+            progress_open: false,
             publishing: HashMap::new(),
             agent: Default::default(),
             exec: crate::ui::agent::AgentPane::exec(),
@@ -11544,6 +11553,7 @@ impl Ide {
                 ctx.request_repaint_after(std::time::Duration::from_secs(1));
             }
         }
+        self.progress_line(ui, ctx, &d.host);
         let silent = matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.kind == "port" && !s.running);
         let stopped = silent && matches!(&*self.app_status.lock().unwrap(), Some(Ok(s)) if s.verbs.iter().any(|v| v == "up"));
         let job = self.app_job.lock().unwrap().clone().and_then(Result::ok);
@@ -11753,6 +11763,79 @@ impl Ide {
     /// starts (quarto preview, mkdocs serve …), shown in place: a frame in the
     /// browser, a webview in the desktop app. Back / forward, reload, open in
     /// a browser tab, clear; the servers seen so far, to go back to.
+    /// The project's measured progress, when its app reports one at
+    /// /status.json (dream #1033): one line - percent, items, forecast,
+    /// blockers - and on a click its streams, blockers and checks. Read
+    /// only; a project without one shows nothing.
+    fn progress_line(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, host: &str) {
+        let now = ctx.input(|i| i.time);
+        if self.progress_asked.0 != host || now - self.progress_asked.1 > 60.0 {
+            self.progress_asked = (host.to_owned(), now);
+            let port = match &*self.app_status.lock().unwrap() {
+                Some(Ok(s)) if s.kind == "port" && s.running => s.port.clone(),
+                _ => String::new(),
+            };
+            let (slot, h) = (self.progress.clone(), host.to_owned());
+            self.backend.query(Query::SiteProgress { host: h.clone(), port }, ctx, move |r: Result<Option<crate::api::ProjProgress>, String>| {
+                *slot.lock().unwrap() = Some((h, r.ok().flatten()));
+            });
+        }
+        let Some(p) = self.progress.lock().unwrap().clone().filter(|(h, _)| h == host).and_then(|(_, p)| p) else { return };
+        let mut toggle = false;
+        egui::Frame::new().fill(theme::surface()).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Progress").size(12.0).strong().color(theme::text_strong()));
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(90.0, 8.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 4.0, theme::pane_brd());
+                let mut fill = bar;
+                fill.set_width(bar.width() * (p.percent / 100.0).clamp(0.0, 1.0) as f32);
+                ui.painter().rect_filled(fill, 4.0, theme::ok());
+                let mut words = format!("{:.0}% · {} of {} verified", p.percent, p.done, p.items);
+                if !p.earliest.is_empty() {
+                    words += &format!(" · forecast {} to {}", p.earliest, p.latest);
+                }
+                if !p.blockers.is_empty() {
+                    words += &format!(" · {} blocked", p.blockers.len());
+                }
+                ui.add(egui::Label::new(RichText::new(words).size(12.0).color(theme::text())).truncate());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    toggle = ui.add(egui::Button::new(RichText::new(if self.progress_open { "less" } else { "more" }).size(11.5)).frame(false)).on_hover_text("its streams, blockers and checks, as its /status.json reports them").clicked();
+                });
+            });
+            if !self.progress_open {
+                return;
+            }
+            ui.add_space(4.0);
+            if !p.objective.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&p.objective).size(12.0).color(theme::text_strong())).wrap());
+            }
+            for st in &p.streams {
+                ui.horizontal(|ui| {
+                    ui.add_sized([120.0, 14.0], egui::Label::new(RichText::new(&st.stream).size(11.5).color(theme::text())));
+                    let (bar, _) = ui.allocate_exact_size(egui::vec2(120.0, 6.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 3.0, theme::pane_brd());
+                    let mut fill = bar;
+                    fill.set_width(bar.width() * (st.percent / 100.0).clamp(0.0, 1.0) as f32);
+                    ui.painter().rect_filled(fill, 3.0, theme::ok());
+                    ui.label(RichText::new(format!("{:.0}% · {} of {}", st.percent, st.done, st.items)).size(11.5).color(theme::text()));
+                });
+            }
+            for (t, why) in &p.blockers {
+                ui.add(egui::Label::new(RichText::new(format!("! {t}: {why}")).size(11.5).color(theme::amber())).wrap());
+            }
+            for (t, state) in &p.checks {
+                ui.add(egui::Label::new(RichText::new(format!("{t} · {state}")).size(11.5).color(theme::text())).wrap());
+            }
+            if !p.assumes.is_empty() {
+                ui.add(egui::Label::new(RichText::new(format!("The forecast assumes {}.", p.assumes.trim_end_matches('.'))).size(11.0).color(theme::hush())).wrap());
+            }
+        });
+        if toggle {
+            self.progress_open = !self.progress_open;
+        }
+    }
+
     pub fn viewer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if self.view_term {
             let mut close = false;
@@ -11904,6 +11987,32 @@ impl Ide {
                 ui.label(RichText::new("Render a .qmd, .Rmd, .ipynb, .md, a Quarto project, a Jupyter Book or MkDocs (Ctrl+Shift+K); print an htmlwidget; run a Shiny app; or start a server - quarto preview, mkdocs serve, python -m http.server - in the Terminal. It shows here.").size(11.5).color(theme::hush()));
             });
             return;
+        }
+        // Its console is stopped in the debugger: the app is paused, not
+        // dead. The Viewer read "nothing answering on 127.0.0.1:4951" while
+        // an R Shiny app sat at browser() (claude referral #942, item 2).
+        // The page keeps its last frame below; Continue runs it on.
+        let paused = self.view.from.get(&self.view.cur).copied().flatten().and_then(|l| {
+            let s = l.session();
+            let v = self.consoles[ix(s)].view.lock().unwrap();
+            (!v.debug.is_empty()).then(|| {
+                let file = v.debug_file.rsplit('/').next().unwrap_or("").to_owned();
+                (s, if file.is_empty() || v.debug_line == 0 { "Paused in the debugger".to_owned() } else { format!("Paused at {file}:{}", v.debug_line) })
+            })
+        });
+        if let Some((lang, what)) = paused {
+            let mut cont = false;
+            egui::Frame::new().fill(theme::amber().gamma_multiply(0.18)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("⏸ {what}")).size(12.5).strong().color(theme::text_strong()));
+                    ui.label(RichText::new("The app answers again when it runs on.").size(12.0).color(theme::text()));
+                    cont = ui.add(theme::primary_button("Continue")).on_hover_text("run on to the next stop (c in its console)").clicked();
+                });
+            });
+            if cont {
+                self.send(lang, "c".to_owned(), ctx);
+            }
         }
         let url = self.backend.viewer_url(&self.view.cur);
         let rect = ui.available_rect_before_wrap();

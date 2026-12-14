@@ -691,7 +691,7 @@ fn stage_track(ui: &mut egui::Ui, set: &PfSet) {
         };
         centered(&format!("{} · {state}", stage_title(&st.key)), theme::display(13.5), theme::text_strong(), y + rad + 8.0);
         centered(&st.value, theme::display(26.0), c, y + rad + 28.0);
-        centered(&st.note, egui::FontId::proportional(12.5), theme::text(), y + rad + 64.0);
+        centered(if st.face.is_empty() { &st.note } else { &st.face }, egui::FontId::proportional(12.5), theme::text(), y + rad + 64.0);
         let cell = egui::Rect::from_center_size(egui::pos2(cx, rect.center().y), egui::vec2(col, rect.height()));
         let tip = if st.fix.is_empty() { format!("{}: {}\n{}", stage_title(&st.key), st.value, st.note) } else { format!("{}: {}\n{}\nfix: {}", stage_title(&st.key), st.value, st.note, st.fix) };
         ui.interact(cell, ui.id().with(("stage", i)), egui::Sense::hover()).on_hover_text(tip);
@@ -712,7 +712,9 @@ fn fixes(ui: &mut egui::Ui, set: &PfSet) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("!").font(theme::display(15.0)).color(theme::amber()));
                 ui.label(RichText::new(format!("{} is behind:", stage_title(&st.key))).size(13.5).color(theme::text_strong()));
-                ui.label(RichText::new(&st.fix).monospace().size(13.0).color(theme::text_strong()));
+                // Whole or on the next line, never broken inside a version
+                // ("Python/3.13. / 15", dream #959).
+                ui.add(egui::Label::new(RichText::new(&st.fix).monospace().size(13.0).color(theme::text_strong())).extend());
                 if ui.small_button("copy").on_hover_text("copy the command").clicked() {
                     ui.ctx().copy_text(st.fix.clone());
                 }
