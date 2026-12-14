@@ -68,6 +68,22 @@ pub fn api_base() -> String {
     std::env::var("NDEXR_API_URL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://api.ndexr.io".into()).trim_end_matches('/').to_owned()
 }
 
+/// A GET to api.ndexr.io with the person's key. Every call says which Cove
+/// made it: api.ndexr.io's Usage page reads `cove/<version> (<os>; <arch>)`
+/// (web/app.js client()), and ehttp's default named only the HTTP library
+/// (referral #1161, 2026-12-14: every call logged as 'ureq/3.4.2').
+pub fn api_get(path: &str, key: &str) -> ehttp::Request {
+    let mut req = ehttp::Request::get(format!("{}{path}", api_base()));
+    req.headers.insert("Authorization", format!("Bearer {key}"));
+    req.headers.insert("User-Agent", user_agent());
+    req
+}
+
+/// `cove/0.9.1 (macos; aarch64)`.
+pub fn user_agent() -> String {
+    format!("cove/{} ({}; {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
+}
+
 /// ~/.config/ndexr/api_key — the ndexr CLI's own place (crate telemetry.rs
 /// `api_key()`: $XDG_CONFIG_HOME, else ~/.config).
 fn key_file() -> Option<PathBuf> {
@@ -111,8 +127,7 @@ enum Who {
 
 /// Who the key belongs to, asked of api.ndexr.io.
 fn whoami(key: &str) -> Who {
-    let mut req = ehttp::Request::get(format!("{}/v1/whoami", api_base()));
-    req.headers.insert("Authorization", format!("Bearer {key}"));
+    let req = api_get("/v1/whoami", key);
     match ehttp::fetch_blocking(&req) {
         Ok(r) if r.status == 200 => {
             let v = r.text().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).unwrap_or_default();
@@ -140,17 +155,14 @@ pub fn send_request(domain: &str, what: &str, trying: &str, blocked: bool) -> Re
         let what = if trying.trim().is_empty() { what.to_owned() } else { format!("{what}\n\nTrying to: {trying}") };
         return crate::backend::anon_request(&what, "", &format!("Cove desktop, not signed in, about {domain}"));
     };
-    let url = format!(
-        "{}/v1/requests?domain={}&what={}&trying={}&urgency={}",
-        api_base(),
+    let path = format!(
+        "/v1/requests?domain={}&what={}&trying={}&urgency={}",
         url_encode(domain),
         url_encode(&what.chars().take(4000).collect::<String>()),
         url_encode(&trying.chars().take(4000).collect::<String>()),
         if blocked { "blocked" } else { "normal" }
     );
-    let mut req = ehttp::Request::get(url);
-    req.headers.insert("Authorization", format!("Bearer {key}"));
-    let r = ehttp::fetch_blocking(&req)?;
+    let r = ehttp::fetch_blocking(&api_get(&path, &key))?;
     let v: serde_json::Value = r.text().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
     match (r.status, v["id"].as_i64()) {
         (200, Some(id)) => Ok(id),
@@ -168,9 +180,7 @@ pub fn send_request(domain: &str, what: &str, trying: &str, blocked: bool) -> Re
 /// ndexr itself wherever its kernels run.
 pub fn claude(op: &str, token: &str) -> Result<crate::api::ClaudeView, String> {
     let key = find_key().ok_or("sign in to ndexr first - your Claude is kept with your ndexr account")?;
-    let url = format!("{}/v1/claude{}", api_base(), if op == "forget" { "?op=forget" } else { "" });
-    let mut req = ehttp::Request::get(url);
-    req.headers.insert("Authorization", format!("Bearer {key}"));
+    let mut req = api_get(if op == "forget" { "/v1/claude?op=forget" } else { "/v1/claude" }, &key);
     if op == "connect" {
         req.headers.insert("X-Ndexr-Claude", token.trim());
     }
@@ -195,13 +205,8 @@ pub fn overview(revoke: &str) -> Result<crate::api::AccountView, String> {
     if !revoke.trim().bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("not a key id".into());
     }
-    let url = if revoke.trim().is_empty() {
-        format!("{}/v1/account", api_base())
-    } else {
-        format!("{}/v1/revoke?key_id={}", api_base(), revoke.trim())
-    };
-    let mut req = ehttp::Request::get(url);
-    req.headers.insert("Authorization", format!("Bearer {key}"));
+    let path = if revoke.trim().is_empty() { "/v1/account".to_owned() } else { format!("/v1/revoke?key_id={}", revoke.trim()) };
+    let req = api_get(&path, &key);
     let r = ehttp::fetch_blocking(&req)?;
     let v: serde_json::Value = r.text().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
     match r.status {
@@ -435,8 +440,7 @@ pub fn choose() -> RunOn {
 
 /// A session token for the key: (ndx_token, seconds it lives).
 fn session_token(key: &str) -> Result<(String, u64), String> {
-    let mut req = ehttp::Request::get(format!("{}/v1/token?ttl=3600", api_base()));
-    req.headers.insert("Authorization", format!("Bearer {key}"));
+    let req = api_get("/v1/token?ttl=3600", key);
     let r = ehttp::fetch_blocking(&req)?;
     if r.status == 401 || r.status == 403 {
         return Err("your ndexr sign-in was revoked or expired - sign in again".into());

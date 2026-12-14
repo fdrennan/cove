@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-14 01:30Z · The Dolphin Jump game starter is listed by its name, Dolphin Jump, not as "React and Node".
 - 2026-12-13 22:50Z · Run App starts an R Shiny app on the same port every time for that folder, so the Viewer, the logs and a bookmark agree across restarts (another port only when that one is taken).
 - 2026-12-13 22:50Z · Builds › Curves: a set whose builds were never timed says "not timed" instead of a 0s median and a 0% share.
 - 2026-12-13 21:26Z · Messages sends photos, voice messages, audio, video and documents (up to 25 MB): + attaches, drop files on a chat or paste a picture, type a caption, and the mic records a voice message when the box is empty. Photos show in the chat and open full size; voice and audio play in place; every file can be opened or saved.

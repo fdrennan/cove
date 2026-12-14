@@ -372,7 +372,7 @@ pub const CATEGORIES: &[Category] = &[
         ways: &[
             ready("TypeScript", "PixiJS, React for menus", "Swarm: a template for fast 2D browser games - thousands of drones in a fixed-step simulation, drawn by PixiJS between steps, React only for menus and the HUD", "node-game"),
             ready("Rust", "WebAssembly, no bindgen", "Last Signal: survivors against the machines - salvage by day, hold the Haven by night, push back the Grid, hack their machines and burn out the AI Cores; every rule in Rust", "rust-lastsignal"),
-            ready("React", "React and Node", "Dolphin Jump:leap out of the waves for stars, dodge jellyfish, build combos", "node-dolphin"),
+            ready("React", "React and Node", "Dolphin Jump: leap out of the waves for stars, dodge jellyfish, build combos", "node-dolphin"),
             ready("Rust", "WebAssembly, no bindgen", "Jellyfish Drift: pulse through coral gaps for pearls - the physics in Rust, compiled to WebAssembly", "rust-jellyfish"),
             ready("C++", "Unreal Engine 5, Pixel Streaming", "Unreal Sandbox: a C++ Unreal Engine 5 scene played in the browser, rendered on this machine's GPU - needs Unreal installed and an NVIDIA GPU", "unreal-pixelstream"),
         ],

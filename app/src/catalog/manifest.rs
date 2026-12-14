@@ -1064,8 +1064,7 @@ pub mod host {
             out.error = "not signed in - sign in (account menu) and your installs report here".into();
             return out;
         };
-        let mut req = ehttp::Request::get(format!("{}/v1/builds", crate::host::account::api_base()));
-        req.headers.insert("Authorization", format!("Bearer {key}"));
+        let mut req = crate::host::account::api_get("/v1/builds", &key);
         req.headers.insert("Accept", "application/json");
         match ehttp::fetch_blocking(&req) {
             Ok(r) if r.ok => match serde_json::from_slice::<serde_json::Value>(&r.bytes) {
