@@ -1150,12 +1150,18 @@ impl AgentPane {
             }
             consolidate(&std::mem::take(&mut s.queue))
         };
-        let draft = std::mem::replace(&mut self.input, next);
+        let tail = self.console_tail.clone();
+        self.send_text(backend, ctx, domain, &tail, next);
+    }
+
+    /// Send `text` as its own turn now, as if typed, with what is in the box
+    /// and its files set aside and put back after.
+    fn send_text(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str, tail: &str, text: String) {
+        let draft = std::mem::replace(&mut self.input, text);
         let files = std::mem::take(&mut *self.attached.lock().unwrap());
         let spoken = std::mem::take(&mut self.spoken);
         let carry = self.carry.take();
-        let tail = self.console_tail.clone();
-        self.send(backend, ctx, domain, &tail);
+        self.send(backend, ctx, domain, tail);
         self.input = draft;
         *self.attached.lock().unwrap() = files;
         self.spoken = spoken;
@@ -1164,16 +1170,26 @@ impl AgentPane {
 
     /// The queue, over the message box: one line per ask, moved up or down,
     /// or dropped; the first goes when the run in front finishes.
-    fn queue_rows(&mut self, ui: &mut egui::Ui) {
+    /// Returns an ask taken out of the queue to run now, beside the run
+    /// going (operator, 2026-12-15: "messages staged can be submitted now as
+    /// an option in their up/down/x/send now").
+    fn queue_rows(&mut self, ui: &mut egui::Ui) -> Option<String> {
         let q = self.st.lock().unwrap().queue.clone();
         if q.is_empty() {
-            return;
+            return None;
         }
         let mut act: Option<(usize, i8)> = None;
+        let mut at_once = at_once(ui.ctx());
         egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let when = if q.len() == 1 { "it goes when the run going ends".to_owned() } else { format!("all {} go together when the run going ends, each its own request", q.len()) };
-            ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.checkbox(&mut at_once, RichText::new("Always run at once").size(12.0).color(theme::text()))
+                        .on_hover_text("from now on, a message sent while a run is going starts its own run beside it instead of waiting here");
+                });
+            });
             for (i, text) in q.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).size(12.5).color(theme::text_strong()));
@@ -1188,21 +1204,28 @@ impl AgentPane {
                         if i > 0 && ui.small_button("↑").on_hover_text("sooner").clicked() {
                             act = Some((i, -1));
                         }
+                        if ui.small_button("Run now").on_hover_text("send this one now, as its own run beside the one going").clicked() {
+                            act = Some((i, 2));
+                        }
                         ui.add(egui::Label::new(RichText::new(line).size(12.5).color(theme::text())).truncate()).on_hover_text(text.as_str());
                     });
                 });
             }
         });
+        set_at_once(ui.ctx(), at_once);
+        let mut now = None;
         if let Some((i, how)) = act {
             let mut s = self.st.lock().unwrap();
             match how {
                 0 => {
                     s.queue.remove(i);
                 }
+                2 => now = Some(s.queue.remove(i)),
                 1 => s.queue.swap(i, i + 1),
                 _ => s.queue.swap(i, i - 1),
             }
         }
+        now
     }
 
     /// Each run that finished with Speak on: its reply goes to brief.rs
@@ -1788,8 +1811,13 @@ impl AgentPane {
         // Never blocked: a message sent while others work starts its own run
         // beside them, as exec's composer does.
         let mut send = false;
-        // Ctrl/Cmd+Enter runs it now, beside a run going; Enter queues it.
+        // Ctrl/Cmd+Enter runs it now, beside a run going; Enter queues it -
+        // or the other way round with Always run at once.
         let mut run_now = false;
+        // The button beside Send while a run goes: the other of the two.
+        let mut queue_it = false;
+        let mut run_queued: Option<String> = None;
+        let at_once_on = at_once(ctx);
         if ui.memory(|m| m.has_focus(input_id)) {
             send = ui.input_mut(|i| {
                 let mut hit = false;
@@ -1860,12 +1888,13 @@ impl AgentPane {
                 let w = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left() - 2.0).max(120.0);
                 ui.set_width(w);
                 ui.set_max_width(w);
-                self.queue_rows(ui);
+                run_queued = self.queue_rows(ui);
                 self.attachment_chips(ui);
                 self.carry_chip(ui);
                 // No key instructions in the box (operator, 2026-12-03: "we
                 // dont need agent runs shift + enter new line stuff").
                 let hint = match (narrow, going > 0) {
+                    (false, true) if at_once_on => "Message the agent - it runs beside the run going",
                     (false, true) => "Message the agent - it goes after the run going",
                     (true, _) | (false, false) => "Message the agent…",
                 };
@@ -1977,6 +2006,20 @@ impl AgentPane {
                         if r.on_hover_text(if uploading { "waiting for the files to upload" } else { "send · Enter" }).clicked() {
                             send = true;
                         }
+                        // A run going: the other way to send, in words
+                        // (operator, 2026-12-15: "send a thread to the agent
+                        // immediately without waiting if preferred").
+                        if going > 0 && ready && !uploading {
+                            let (word, tip) = if at_once_on { ("Queue", "wait for the run going to end, then send · Ctrl+Enter") } else { ("Run now", "start it now as its own run, beside the one going · Ctrl+Enter") };
+                            if ui.add(egui::Button::new(RichText::new(word).size(13.0)).min_size(egui::vec2(0.0, size))).on_hover_text(tip).clicked() {
+                                send = true;
+                                if at_once_on {
+                                    queue_it = true;
+                                } else {
+                                    run_now = true;
+                                }
+                            }
+                        }
                     });
                 });
             });
@@ -2026,6 +2069,8 @@ impl AgentPane {
             // to run now or it carries files or a thread brought back, which
             // belong to this moment.
             let busy = { let s = self.st.lock().unwrap(); !s.live.is_empty() || s.starting > 0 };
+            // Ctrl+Enter is always the other of the two ways.
+            let run_now = if at_once_on { !(run_now || queue_it) } else { run_now };
             let plain = self.attached.lock().unwrap().is_empty() && self.carry.is_none() && self.spoken.is_empty();
             let typed = self.input.trim().to_owned();
             if busy && !run_now && plain && !typed.is_empty() {
@@ -2036,6 +2081,9 @@ impl AgentPane {
             } else {
                 self.send(backend, ctx, &d.host, console_tail);
             }
+        }
+        if let Some(text) = run_queued {
+            self.send_text(backend, ctx, &d.host, console_tail, text);
         }
         self.ran_by_hand = run.get(auto_n..).and_then(|clicked| clicked.last()).map(|(l, _)| *l);
         run
@@ -2869,6 +2917,17 @@ pub fn consolidate(asks: &[String]) -> String {
             out
         }
     }
+}
+
+
+/// Always run at once: a message sent while a run goes starts its own run
+/// beside it instead of queueing. Kept per browser, off by default.
+fn at_once(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new("agent-send-at-once"))).unwrap_or(false)
+}
+
+fn set_at_once(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("agent-send-at-once"), on));
 }
 
 #[cfg(test)]

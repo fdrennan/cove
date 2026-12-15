@@ -1,8 +1,8 @@
 {
-  "at": "2026-12-14T23:17:00Z",
-  "cove_commit": "90315c1f",
+  "at": "2026-12-15T06:03:09Z",
+  "cove_commit": "24827d62",
   "counts": {
-    "pass": 7,
+    "pass": 13,
     "fail": 0,
     "skip": 0
   },
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's, Inlet's, quarto-dev/quarto's or Positron's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "98179 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "evidence": "98320 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "98179 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "summary": "98320 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 98179,
+        "cove_lines": 98320,
         "reference_lines": 795021,
         "allow_listed": 94,
         "matches": []
@@ -94,6 +94,78 @@
       "check": "positron.not-hosted",
       "product": "positron",
       "summary": "no enabled vhost includes positron_sessions.conf",
+      "details": {}
+    },
+    {
+      "id": "inlet.licence-text",
+      "tool": "Inlet",
+      "duty": "The installed Inlet carries the AGPLv3 text and RStudio's NOTICE",
+      "gate": false,
+      "status": "pass",
+      "evidence": "COPYING is AGPLv3: yes; NOTICE 865416 bytes",
+      "check": "inlet.licence-text",
+      "product": "inlet",
+      "summary": "COPYING is AGPLv3: yes; NOTICE 865416 bytes",
+      "details": {}
+    },
+    {
+      "id": "inlet.source-offer",
+      "tool": "Inlet",
+      "duty": "AGPL \u00a713: every session links to the corresponding source of the running version, and the link answers",
+      "gate": false,
+      "status": "pass",
+      "evidence": "https://ndexr-stack-public.s3.us-east-2.amazonaws.com/stack/records/Inlet/2026.04.0%2B526-foss-2024a-R-4.6.1/index.html -> HTTP 200; installed build 20261108.001341 listed: yes",
+      "check": "inlet.source-offer",
+      "product": "inlet",
+      "summary": "https://ndexr-stack-public.s3.us-east-2.amazonaws.com/stack/records/Inlet/2026.04.0%2B526-foss-2024a-R-4.6.1/index.html -> HTTP 200; installed build 20261108.001341 listed: yes",
+      "details": {}
+    },
+    {
+      "id": "inlet.records-match-install",
+      "tool": "Inlet",
+      "duty": "The published patches and recipe are byte-for-byte the ones the running Inlet was built with",
+      "gate": false,
+      "status": "pass",
+      "evidence": "24 files (17+ patches and the recipe) of build 20261108.001341 match the public records",
+      "check": "inlet.records-match-install",
+      "product": "inlet",
+      "summary": "24 files (17+ patches and the recipe) of build 20261108.001341 match the public records",
+      "details": {}
+    },
+    {
+      "id": "inlet.upstream-source",
+      "tool": "Inlet",
+      "duty": "RStudio's release tarball is public, and its sha256 is the one the recipe pins",
+      "gate": false,
+      "status": "pass",
+      "evidence": "public tarball HTTP 200, sha256 912df414d1ac94e5 vs recipe 912df414d1ac94e5",
+      "check": "inlet.upstream-source",
+      "product": "inlet",
+      "summary": "public tarball HTTP 200, sha256 912df414d1ac94e5 vs recipe 912df414d1ac94e5",
+      "details": {}
+    },
+    {
+      "id": "inlet.no-posit-marks-as-name",
+      "tool": "Inlet",
+      "duty": "The running Inlet does not present itself with RStudio's name (patches 0014-0018)",
+      "gate": false,
+      "status": "pass",
+      "evidence": "the compiled UI names itself Inlet (no 'About/Quit/Restart RStudio')",
+      "check": "inlet.no-posit-marks-as-name",
+      "product": "inlet",
+      "summary": "the compiled UI names itself Inlet (no 'About/Quit/Restart RStudio')",
+      "details": {}
+    },
+    {
+      "id": "cove.notices-served",
+      "tool": "Cove",
+      "duty": "The running Cove serves its third-party notices publicly (/view/third-party-notices)",
+      "gate": false,
+      "status": "pass",
+      "evidence": "HTTP 200; carries this Cargo.lock's notices: yes",
+      "check": "cove.notices-served",
+      "product": "cove",
+      "summary": "HTTP 200; carries this Cargo.lock's notices: yes",
       "details": {}
     }
   ]
