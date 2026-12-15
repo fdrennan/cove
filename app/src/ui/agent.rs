@@ -394,6 +394,8 @@ pub struct AgentPane {
     console_tail: String,
     /// Replies with a decision whose report has been unfolded.
     open_reports: HashSet<String>,
+    /// A decision answered in the person's own words, per reply, as typed.
+    own_answer: HashMap<String, String>,
     input: String,
     /// The model for the site shown: the one last picked on it (kept per
     /// site in egui's persisted memory, exec_bar), else `default_model`.
@@ -668,6 +670,7 @@ impl Default for AgentPane {
             parked: HashMap::new(),
             console_tail: String::new(),
             open_reports: HashSet::new(),
+            own_answer: HashMap::new(),
             input: String::new(),
             model: default_model(),
             mode: default_mode(),
@@ -1033,7 +1036,7 @@ impl AgentPane {
         };
         // Learn hears the turn's mode, never its words (learn.rs).
         let how = match mode.as_str() {
-            "build" | "present" => "auto",
+            "build" | "present" | "manual" => "auto",
             m => m,
         };
         crate::ui::learn::event("agent.turn", domain, how, "");
@@ -1636,6 +1639,26 @@ impl AgentPane {
                                         decided = Some(o.clone());
                                     }
                                 }
+                            });
+                            // An answer the options did not offer (operator,
+                            // 2026-12-15: "need to be able to add something
+                            // else when asked for a decision"). Always there,
+                            // so a question with no options can be answered too.
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                let draft = self.own_answer.entry(t.id.clone()).or_default();
+                                let go_w = 84.0;
+                                let r = ui.add(egui::TextEdit::singleline(draft).hint_text("Or answer in your own words").desired_width((ui.available_width() - go_w - 8.0).max(120.0)).min_size(egui::vec2(0.0, 28.0)));
+                                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                let ready = !draft.trim().is_empty();
+                                let clicked = ui.add_enabled(ready, theme::primary_button("Answer")).on_hover_text("send this as your answer").clicked();
+                                if ready && (enter || clicked) {
+                                    decided = Some(draft.trim().to_owned());
+                                    draft.clear();
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
                                 let word = if folded { "Read the report ▸" } else { "Fold the report ▾" };
                                 if ui.add(egui::Button::new(RichText::new(word).size(13.0)).min_size(egui::vec2(0.0, 28.0))).clicked() {
                                     if folded {
@@ -2749,10 +2772,12 @@ pub(crate) fn shown_prompt(p: &str) -> &str {
     // The project's brief Cove puts in front of a turn (host.rs, "[This
     // project - from Cove, not typed by the person]" ... "\n---\n") is the
     // agent's, not the bubble's: the Sites wall showed it as every prompt.
-    let p = match p.strip_prefix("[This project - from Cove, not typed by the person]") {
-        Some(rest) => rest.split_once("\n---\n").map_or(p, |(_, typed)| typed),
-        None => p,
-    };
+    let mut p = p;
+    for head in [crate::project::modes::NOTE_HEAD, "[This project - from Cove, not typed by the person]"] {
+        if let Some(rest) = p.strip_prefix(head) {
+            p = rest.split_once("\n---\n").map_or(p, |(_, typed)| typed);
+        }
+    }
     let p = p.split("\n\n---\nI am working in ").next().unwrap_or(p);
     let p = p.split("\n\nAttached to this message (uploaded into").next().unwrap_or(p).trim();
     // The notes that tell the agent where words came from are for it, not the

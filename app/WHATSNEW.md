@@ -5,6 +5,10 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-15 23:32Z · New Tree tab beside Files and Editor: the whole project at once, folders opened and closed in place with the files and size under each, and a filter. Tick files and folders to hand them to the agent, copy their paths, or copy them as a tree; Copy tree copies the whole structure.
+- 2026-12-15 22:51Z · New agent mode, Manual: it does the work and stops to ask you at each real choice, with the decision card. Auto no longer stops on a question: it picks its recommended option, says which, and keeps going.
+- 2026-12-15 22:42Z · Account › Your record: everything you do in Cove (saving files, running code, agent turns, builds, deploys, access changes) is kept as a record in your own home, by domain and by time. Pick 7 days to a year, and pick a domain to see only its actions.
+- 2026-12-15 22:42Z · The agent's decision card has a box for your own answer under its options: type it and press Enter or Answer. A question with no options can be answered there too.
 - 2026-12-15 20:38Z · The editor bar no longer names the file's type (Shell, Quarto, Markdown) beside the vim mode; the tab's name says it.
 - 2026-12-15 15:11Z · Agents: while a run is going, Run now beside Send starts your message as its own run instead of queueing it. Each queued message has Run now next to its up, down and remove, and Always run at once (in the queue) makes every message start straight away; then the button beside Send reads Queue. Ctrl+Enter is always the other choice.
 - 2026-12-14 23:17Z · Quarto and R Markdown: Run above (Ctrl+Alt+P) and Run below (Ctrl+Alt+E) beside Run All, and Insert chunk (Ctrl+Alt+I) in the document's main language. Chunks are now read by panache, so chunks inside callouts or lists, four-backtick fences and #| label: all count, and an example ```{r} inside a plain code block does not run.

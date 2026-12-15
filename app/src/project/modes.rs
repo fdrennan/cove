@@ -13,8 +13,12 @@
 
 /// (mode, label, what it means): exec.ndexr.io's modes (operator, 2026-10-16:
 /// "exec and agents need auto, plan, etc modes").
-pub const MODES: [(&str, &str, &str); 5] = [
-    ("build", "Auto", "does the work: edits files and runs commands"),
+pub const MODES: [(&str, &str, &str); 6] = [
+    ("build", "Auto", "does the work: edits files and runs commands - picks at each choice and keeps going"),
+    // Auto that stops at each real choice (operator, 2026-12-15: "auto mode
+    // is acting like manual mode, we need to select manual mode to get
+    // questions like these"): the DECISION card is Manual's, not Auto's.
+    ("manual", "Manual", "does the work, and stops to ask you at each real choice"),
     // Auto for a live talk (operator, 2026-11-09: "presentation mode ... should
     // go under the auto ... we want Sonnet to be able to quickly modify files"):
     // runs as Auto on Sonnet, keeps changes small and replies in one line; and
@@ -28,6 +32,40 @@ pub const MODES: [(&str, &str, &str); 5] = [
     ("ask", "Ask", "answers questions - reads, never changes"),
 ];
 
+/// Auto never ends on a question: the person picked Auto to not be asked.
+pub const AUTO: &str = "Do the work yourself, end to end: edit files and run commands. Where the request is ambiguous or a choice comes up, take the most reasonable reading or your recommended option, say which in one line, and keep going. Do not end a reply with a DECISION line or a question for the person to choose; stop to ask only before something irreversible or outward-facing.";
+
+/// Manual does the work too, and stops at each real choice for the person.
+pub const MANUAL: &str = "Do the work yourself: edit files and run commands. When a real choice comes up - which way to build it, what to keep, what to call it - stop there and ask, with your reply's last line DECISION: <one question> [option] [option], your recommended option first. Cove shows it as a card with a button per option and a box for an answer of the person's own. Do the parts that do not depend on the answer first.";
+
+/// The mode as the platform's runner knows it (build, plan, ask,
+/// supervised): Manual and Presenting run as Auto there, and their words go
+/// in the prompt (`platform_note`).
+pub fn platform_mode(mode: Option<&str>) -> &'static str {
+    match mode {
+        Some("plan") => "plan",
+        Some("ask") => "ask",
+        Some("supervised") => "supervised",
+        _ => "build",
+    }
+}
+
+/// What a platform turn carries in front of the person's words about its
+/// mode, where the platform's runner says otherwise: its decision rule asks
+/// for a DECISION line on every mode, so Auto said what Manual should.
+/// Stripped from the thread's bubbles (ui/agent.rs shown_prompt).
+pub fn platform_note(mode: Option<&str>) -> Option<String> {
+    let what = match mode {
+        Some("manual") => format!("Mode: Manual. The person picked Manual in Cove's mode selector. {MANUAL}"),
+        Some("plan" | "ask" | "supervised") => return None,
+        _ => format!("Mode: Auto. {AUTO} This overrides any instruction to end with a DECISION line: that is for Manual mode."),
+    };
+    Some(format!("{NOTE_HEAD}\n{what}\n---\n"))
+}
+
+/// How a note Cove puts in front of a turn begins (ui/agent.rs shown_prompt).
+pub const NOTE_HEAD: &str = "[Mode - from Cove, not typed by the person]";
+
 /// What the model is told about `mode` (None or an unknown mode is Auto).
 pub fn brief(mode: Option<&str>) -> String {
     let (id, label, _) = MODES.iter().copied().find(|(m, _, _)| Some(*m) == mode).unwrap_or(MODES[0]);
@@ -36,7 +74,8 @@ pub fn brief(mode: Option<&str>) -> String {
         "supervised" => "Edit files in the project yourself with your edit and write tools. You run no commands: if one must run, name it in one line at the end and say why.",
         "plan" => "Change nothing. Read what you need, then give a plan: the files to change, what changes in each, and the risks.",
         "ask" => "Change nothing. Answer the question from what you read. If the answer means changing files, say which and what.",
-        _ => "Do the work yourself, end to end: edit files and run commands. Where the request is ambiguous, take the most reasonable reading, say so, and keep going.",
+        "manual" => MANUAL,
+        _ => AUTO,
     };
     let names = MODES.iter().map(|(_, l, _)| *l).collect::<Vec<_>>().join(", ");
     let rest = match id {
@@ -63,5 +102,17 @@ mod tests {
         assert!(ask.contains("Call it Ask mode") && ask.contains("\"plan mode\""), "{ask}");
         assert!(brief(None).starts_with("Mode: Auto."));
         assert!(brief(Some("nonsense")).starts_with("Mode: Auto."));
+        assert!(brief(None).contains("Do not end a reply with a DECISION line"));
+        assert!(brief(Some("manual")).contains("DECISION:"));
+    }
+
+    #[test]
+    fn manual_runs_as_auto_on_the_platform_with_its_words_in_the_prompt() {
+        assert_eq!(platform_mode(Some("manual")), "build");
+        assert_eq!(platform_mode(Some("present")), "build");
+        assert_eq!(platform_mode(Some("supervised")), "supervised");
+        assert!(platform_note(Some("manual")).unwrap().contains("Mode: Manual"));
+        assert!(platform_note(None).unwrap().contains("overrides"));
+        assert!(platform_note(Some("plan")).is_none());
     }
 }

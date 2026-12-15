@@ -54,11 +54,13 @@ struct Drag {
     strips: Vec<(At, egui::Rect)>,
     /// The gaps between windows this frame, each a splitter: (gap, between columns).
     gaps: Vec<(egui::Rect, bool)>,
+    /// The bottom bar this frame: a tab let go over it moves there.
+    bar: egui::Rect,
 }
 
 impl Default for Drag {
     fn default() -> Self {
-        Drag { tab: None, area: egui::Rect::NOTHING, rects: Vec::new(), strips: Vec::new(), gaps: Vec::new() }
+        Drag { tab: None, area: egui::Rect::NOTHING, rects: Vec::new(), strips: Vec::new(), gaps: Vec::new(), bar: egui::Rect::NOTHING }
     }
 }
 
@@ -348,6 +350,9 @@ pub struct App {
     /// made on the first frame, its window open or not.
     messenger: Option<crate::ui::messenger::Messenger>,
     messages_open: bool,
+    /// A tab kept in the bottom bar, opened over the workspace (Messages
+    /// has its own window, `messages_open`).
+    bar_open: Option<Tab>,
     /// Project › Access (access.rs): who may open the open project's app.
     access: crate::ui::ide::access::Access,
     /// Connections' management of the person's own projects (manage.rs).
@@ -650,6 +655,7 @@ impl App {
             inbox: Default::default(),
             messenger: None,
             messages_open: false,
+            bar_open: None,
             access: Default::default(),
             manage: Default::default(),
             request_drops: Default::default(),
@@ -1788,22 +1794,13 @@ impl App {
                     self.connection_chip(ui, ctx);
                     ui.separator();
                 }
-                let unread = self.messages_unread();
-                let (st, word) = if unread > 0 { (theme::State::Attention, format!("Messages · {unread} new")) } else { (theme::State::Idle, "Messages".to_owned()) };
-                let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click());
-                if r.on_hover_text("chats, people, requests and referrals - click to open").clicked() {
-                    self.messages_open = !self.messages_open;
-                }
-                // Background jobs, once anything has run: how many go now.
-                if self.ide.background.any() {
-                    ui.separator();
-                    let n = self.ide.background.running();
-                    let (st, word) = if n > 0 { (theme::State::Active, format!("Jobs · {n} running")) } else { (theme::State::Idle, "Jobs".to_owned()) };
-                    let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click());
-                    if r.on_hover_text("background jobs: Publish, Build, Start, Render, Push - each with its whole log, in the Jobs tab").clicked() {
-                        self.mode = Mode::Ide;
-                        self.ide.bring(crate::ui::ide::Tab::Jobs);
-                    }
+                // The tabs kept here instead of in a window (Grid.bar; Messages
+                // by default): a click opens one over the workspace, a drag
+                // takes it up into a window, and a tab dragged down onto the
+                // bar comes here (operator, 2026-12-15).
+                self.drag.bar = ui.max_rect();
+                for t in self.saved.grid.bar.clone() {
+                    self.bar_chip(ui, ctx, t);
                 }
                 ui.separator();
                 if crate::ui::setup::chip(ui, self.setup.status()) {
@@ -1865,6 +1862,130 @@ impl App {
                 });
             });
         });
+    }
+
+    /// One tab kept in the bottom bar: its name and state as a mark and words
+    /// (never hue alone). Click opens it over the workspace; drag it up into
+    /// a window; right-click moves it to a tab.
+    fn bar_chip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, t: Tab) {
+        ui.separator();
+        let (st, word) = match t {
+            Tab::Messages => match self.messages_unread() {
+                0 => (theme::State::Idle, "Messages".to_owned()),
+                n => (theme::State::Attention, format!("Messages · {n} new")),
+            },
+            Tab::Jobs => match self.ide.background.running() {
+                0 => (theme::State::Idle, "Jobs".to_owned()),
+                n => (theme::State::Active, format!("Jobs · {n} running")),
+            },
+            _ => (theme::State::Idle, t.name().to_owned()),
+        };
+        let open = if t == Tab::Messages { self.messages_open } else { self.bar_open == Some(t) };
+        let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click_and_drag());
+        crate::ui::tour::mark(ui, &format!("bar:{t:?}"), r.rect);
+        if open {
+            ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 1.0, egui::Stroke::new(2.0, theme::text_strong()));
+        }
+        // Dragged only where the windows are to drop it in.
+        if r.drag_started() && self.mode == Mode::Ide && !compact(ctx) {
+            self.drag.tab = Some(t);
+        }
+        let r = if self.drag.tab.is_some() { r } else { r.on_hover_text(format!("{} - click to open, drag up into a window to make it a tab", t.name())) };
+        if r.clicked() {
+            self.open_bar_tab(t, !open);
+        }
+        let mut to_tab = false;
+        r.context_menu(|ui| {
+            if ui.button(format!("Move {} to a tab", t.name())).clicked() {
+                to_tab = true;
+                ui.close();
+            }
+        });
+        if to_tab {
+            self.bar_to_tab(t, ctx);
+        }
+    }
+
+    /// Open (or close) a bar tab over the workspace.
+    fn open_bar_tab(&mut self, t: Tab, on: bool) {
+        if t == Tab::Messages {
+            self.messages_open = on;
+        } else {
+            self.bar_open = on.then_some(t);
+        }
+    }
+
+    /// A bar tab into the window the last tab is in, in front.
+    fn bar_to_tab(&mut self, t: Tab, ctx: &egui::Context) {
+        let Some(&(c, r)) = self.saved.grid.windows().last() else { return };
+        self.saved.grid = self.saved.grid.dropped(t, Drop::Join(c, r));
+        if self.bar_open == Some(t) {
+            self.bar_open = None;
+        }
+        if t == Tab::Messages {
+            self.messages_open = false;
+        }
+        self.mode = Mode::Ide;
+        self.ide.clicked(t);
+        ctx.request_repaint();
+    }
+
+    /// A window's tab down into the bottom bar.
+    fn tab_to_bar(&mut self, t: Tab) {
+        self.saved.grid = self.saved.grid.to_bar(t);
+        if self.saved.zoom_tab == Some(t) {
+            self.saved.zoom_tab = None;
+        }
+    }
+
+    /// A bar tab other than Messages, opened over the workspace: the same
+    /// pane a window would show, with its tools.
+    fn bar_window(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.bar_open else { return };
+        if !self.saved.grid.bar.contains(&t) {
+            self.bar_open = None;
+            return;
+        }
+        let screen = ctx.content_rect();
+        let phone = screen.width() < 600.0;
+        let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(1100.0);
+        let h = if phone { screen.height() - 76.0 } else { (screen.height() - 120.0).min(720.0) };
+        let mut open = true;
+        let mut window = egui::Window::new(t.name()).id(egui::Id::new(("bar-window", t))).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
+        window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([360.0f32.min(w), 240.0f32.min(h)]) };
+        let mut close = false;
+        let mut dock = false;
+        window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
+            ui.set_min_size(egui::vec2(w - 2.0, (h - 8.0).max(220.0)));
+            theme::pane(ui, |ui| {
+                theme::strip(ui, theme::TAB_H, theme::pane_hdr(), |ui| {
+                    let (label, _, _) = self.ide.tab_head(t);
+                    theme::tab(ui, &label, true, None, false);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = ui.add(egui::Button::new(RichText::new("Close").size(12.5)).frame(false)).clicked();
+                        dock = ui.add(egui::Button::new(RichText::new("Make it a tab").size(12.5)).frame(false)).on_hover_text("move it out of the bottom bar into a window").clicked();
+                        self.ide.tab_tools(ui, ctx, t);
+                    });
+                });
+                self.tab_body(ui, ctx, t, true);
+            });
+        });
+        if dock {
+            self.bar_to_tab(t, ctx);
+        } else if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.bar_open = None;
+        }
+    }
+
+    /// A tab's page: Messages is the App's (the messenger); the rest the Ide's.
+    fn tab_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, t: Tab, zoomed: bool) -> bool {
+        if t == Tab::Messages {
+            let b = self.backend.clone();
+            let m = self.messenger.get_or_insert_with(|| crate::ui::messenger::Messenger::new(ctx, b));
+            m.ui(ui);
+            return false;
+        }
+        self.ide.tab_body(ui, ctx, t, zoomed)
     }
 
     /// Play (operator, 2026-12-02: "a play button on the bottom row ... the
@@ -1937,8 +2058,15 @@ impl App {
     /// (privacy, files, shares, connections, handing a request to Exec).
     fn messages_window(&mut self, ctx: &egui::Context) {
         let b = self.backend.clone();
+        let docked = self.saved.grid.find(Tab::Messages).is_some();
+        // Messages in a window of its own: asked for, it comes forward there.
+        if docked && self.messages_open {
+            self.messages_open = false;
+            self.mode = Mode::Ide;
+            self.ide.bring(Tab::Messages);
+        }
         let m = self.messenger.get_or_insert_with(|| crate::ui::messenger::Messenger::new(ctx, b));
-        m.tick(ctx, self.messages_open);
+        m.tick(ctx, self.messages_open || docked);
         if std::mem::take(&mut m.more) {
             self.messages_open = false;
             self.inbox.open = true;
@@ -2555,7 +2683,7 @@ impl App {
                     self.ide.tab_tools(ui, ctx, t);
                 });
             });
-            self.ide.tab_body(ui, ctx, t, true);
+            self.tab_body(ui, ctx, t, true);
         });
     }
 
@@ -2570,6 +2698,7 @@ impl App {
         self.drag.rects.push((at, ui.available_rect_before_wrap()));
         let toggled = theme::pane(ui, |ui| {
             let (mut z, mut click, mut out) = (false, None, None);
+            let mut to_bar = None;
             // On a phone the agent's window shows the agent: its console,
             // terminal and files are a desk's (operator, 2026-11-13: "when we
             // are in IDE agents. I don't think that we need to see console or
@@ -2586,6 +2715,9 @@ impl App {
             let shown_tabs: Vec<(Tab, At)> = if phone {
                 let mut all: Vec<(Tab, At)> = wins.iter().flat_map(|&w| self.saved.grid.win(w).map(|x| x.tabs.iter().map(move |&t| (t, w)).collect::<Vec<_>>()).unwrap_or_default()).collect();
                 all.sort_by_key(|(t, _)| PHONE_TAB_ORDER.iter().position(|o| o == t).unwrap_or(PHONE_TAB_ORDER.len()));
+                // A phone has no bottom bar: its tabs come last in the strip
+                // and open over the workspace.
+                all.extend(self.saved.grid.bar.iter().map(|&t| (t, at)));
                 all
             } else {
                 tabs.iter().map(|&t| (t, at)).collect()
@@ -2633,10 +2765,15 @@ impl App {
                                             // The tab tapped comes all the way into view.
                                             r.scroll_to_me(Some(egui::Align::Center));
                                         }
-                                        if solo_url(t).is_some() {
+                                        let can_bar = !phone && self.saved.grid.can_bar(t);
+                                        if solo_url(t).is_some() || can_bar {
                                             r.context_menu(|ui| {
-                                                if ui.button(format!("Open {} in a new page", t.name())).clicked() {
+                                                if solo_url(t).is_some() && ui.button(format!("Open {} in a new page", t.name())).clicked() {
                                                     out = Some(t);
+                                                    ui.close();
+                                                }
+                                                if can_bar && ui.button(format!("Move {} to the bottom bar", t.name())).on_hover_text("or drag the tab down onto the bar").clicked() {
+                                                    to_bar = Some(t);
                                                     ui.close();
                                                 }
                                             });
@@ -2674,6 +2811,10 @@ impl App {
             });
             self.drag.strips.push((at, strip));
             let mut front = front;
+            if let Some((t, _)) = click.filter(|(t, _)| self.saved.grid.bar.contains(t)) {
+                click = None;
+                self.open_bar_tab(t, true);
+            }
             if let Some((t, home)) = click {
                 if let Some(w) = self.saved.grid.win_mut(home) {
                     w.front = Some(t);
@@ -2689,8 +2830,11 @@ impl App {
             if let Some(url) = out.and_then(solo_url) {
                 crate::ui::kit::links::new_tab(ctx, url);
             }
+            if let Some(t) = to_bar {
+                self.tab_to_bar(t);
+            }
             let body = ui.available_rect_before_wrap();
-            z |= self.ide.tab_body(ui, ctx, front, zoomed);
+            z |= self.tab_body(ui, ctx, front, zoomed);
             crate::ui::tour::mark(ui, &format!("pane:{front:?}"), body);
             (z, front)
         });
@@ -2734,8 +2878,26 @@ impl App {
     fn drag_tab(&mut self, ctx: &egui::Context) {
         let Some(t) = self.drag.tab else { return };
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-        let p = ctx.pointer_latest_pos().filter(|p| self.drag.area.contains(*p));
-        let target = p.and_then(|p| self.drop_target(t, p));
+        let pointer = ctx.pointer_latest_pos();
+        // Over the bottom bar: a window's tab goes down into it (not the
+        // last tab in a window, which has nowhere else to be).
+        let in_bar = self.saved.grid.bar.contains(&t);
+        let to_bar = !in_bar && self.saved.grid.can_bar(t) && pointer.is_some_and(|p| self.drag.bar.contains(p));
+        let p = pointer.filter(|p| self.drag.area.contains(*p));
+        let target = if to_bar { None } else { p.and_then(|p| self.drop_target(t, p)) };
+        if to_bar {
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dock-drop")));
+            let bar = self.drag.bar.expand(2.0);
+            painter.rect_filled(bar, 4.0, theme::primary().gamma_multiply(0.16));
+            painter.rect_stroke(bar, 4.0, egui::Stroke::new(1.5, theme::primary()), egui::StrokeKind::Inside);
+            let g = painter.layout_no_wrap(format!("{} · to the bottom bar", t.name()), egui::FontId::proportional(12.0), theme::text_strong());
+            let size = g.size() + egui::vec2(16.0, 8.0);
+            let at = pointer.map_or(bar.left_top(), |p| egui::pos2((p.x + 12.0).min(bar.right() - size.x), bar.top() - 6.0 - size.y));
+            let box_ = egui::Rect::from_min_size(at, size);
+            painter.rect_filled(box_, 4.0, theme::surface_hi());
+            painter.rect_stroke(box_, 4.0, egui::Stroke::new(1.0, theme::amber()), egui::StrokeKind::Inside);
+            painter.galley(box_.min + egui::vec2(8.0, 4.0), g, theme::text_strong());
+        }
         if let (Some(p), Some(d)) = (p, target) {
             let after = self.saved.grid.dropped(t, d);
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dock-drop")));
@@ -2771,7 +2933,17 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.drag.tab = None;
         } else if !ctx.input(|i| i.pointer.any_down()) {
-            if let Some(d) = target {
+            if to_bar {
+                self.tab_to_bar(t);
+            } else if let Some(d) = target {
+                if in_bar {
+                    if self.bar_open == Some(t) {
+                        self.bar_open = None;
+                    }
+                    if t == Tab::Messages {
+                        self.messages_open = false;
+                    }
+                }
                 self.saved.grid = self.saved.grid.dropped(t, d);
                 self.ide.clicked(t);
                 // A zoomed window that loses its tab, or a drop elsewhere, gives the screen back.
@@ -3521,7 +3693,7 @@ const COMPACT_W: f32 = 760.0;
 
 /// A phone's one tab strip (pane): the agent first, then the code, the app
 /// and what it makes, then settings. Tabs not listed follow in window order.
-const PHONE_TAB_ORDER: [Tab; 14] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
+const PHONE_TAB_ORDER: [Tab; 15] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::Tree, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
 
 /// This page is a frame inside a page of the same site - Cove shown in
 /// Cove's own App pane. A frame inside another site cannot read that site's
@@ -5358,6 +5530,7 @@ impl eframe::App for App {
         }
         self.inbox.ui(ctx, &self.backend);
         self.messages_window(ctx);
+        self.bar_window(ctx);
         if let Some(h) = self.ide.want_access.take() {
             self.access.open_for(&h, &self.backend, ctx);
         }

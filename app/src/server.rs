@@ -520,7 +520,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
     let mut body = Vec::new();
     let _ = req.as_reader().take(40 << 20).read_to_end(&mut body);
     let resp = match (method, path.as_str()) {
-        (Method::Post, "/api/q") => match serde_json::from_slice::<Query>(&body) {
+        (Method::Post, "/api/q") => match serde_json::from_slice::<Query>(&body).inspect(crate::host::ledger::note) {
             // What only the platform answers, from a cell: asked there as the
             // person, so a desktop app from before 0.1.9 works on a cell too
             // (request #187: Messages said "no build database here").

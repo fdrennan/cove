@@ -33,6 +33,7 @@ pub(crate) mod jobs;
 pub(crate) mod localstack;
 pub(crate) mod rename;
 pub(crate) mod settings_tab;
+pub(crate) mod structure;
 pub(crate) mod tabs;
 pub(crate) mod term;
 pub(crate) mod toolrun;
@@ -1848,6 +1849,8 @@ pub struct Ide {
     /// `ndexr glimpse` when it comes back - copied as it arrives.
     glimpse: Arc<Mutex<Option<(String, Result<String, String>)>>>,
     glimpse_said: Option<(f64, String)>,
+    /// The Tree tab's state (structure.rs).
+    structure: crate::ui::ide::structure::TreePane,
     /// The last render, polled while it runs.
     render: Arc<Mutex<JobView>>,
     /// The Viewer: what it shows and has shown.
@@ -2296,6 +2299,13 @@ pub enum Tab {
     /// 2026-12-07: "those two sections to be separate tabs so we can better
     /// organize our screen"). Files is the tree alone since.
     Editor,
+    /// The whole project's structure, folders opened in place, rows picked
+    /// to work over many at once (structure.rs; operator, 2026-12-15).
+    Tree,
+    /// Messages (messenger.ndexr.io's app): a tab like the rest, or kept in
+    /// the bottom bar, where it opens over the workspace (operator,
+    /// 2026-12-15). app.rs draws it; it is the App's, not the Ide's.
+    Messages,
 }
 
 impl Tab {
@@ -2311,7 +2321,7 @@ impl Tab {
     /// Manifests. Install went too (operator, 2026-12-03: "We can remove the
     /// install tab entirely"); its variant stays so a saved layout still
     /// loads, and Grid::mend drops it.
-    pub const ALL: [Tab; 11] = [Tab::Agents, Tab::Console, Tab::Files, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account];
+    pub const ALL: [Tab; 13] = [Tab::Agents, Tab::Console, Tab::Files, Tab::Tree, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account, Tab::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -2334,6 +2344,8 @@ impl Tab {
             Tab::Logs => "Logs",
             Tab::Jobs => "Jobs",
             Tab::Editor => "Editor",
+            Tab::Tree => "Tree",
+            Tab::Messages => "Messages",
         }
     }
 
@@ -2460,6 +2472,7 @@ impl Ide {
             settings: Default::default(),
             glimpse: Default::default(),
             glimpse_said: None,
+            structure: Default::default(),
             render: Default::default(),
             view: Default::default(),
             printed_urls: Default::default(),
@@ -5791,6 +5804,7 @@ impl Ide {
             Tab::Agents => self.agents_tab(ui, ctx),
             Tab::Exec => self.exec_tab(ui, ctx),
             Tab::Files => self.tree_tab(ui, ctx),
+            Tab::Tree => self.structure_tab(ui, ctx),
             Tab::Editor => return self.editor_tab(ui, ctx, zoomed),
             Tab::App => self.app(ui, ctx),
             Tab::Environment => self.environment(ui, ctx),
@@ -5803,6 +5817,8 @@ impl Ide {
             Tab::Account => self.account_tab(ui, ctx),
             Tab::Logs => self.logs_tab(ui, ctx),
             Tab::Jobs => self.jobs_tab(ui, ctx),
+            // The App's messenger: app.rs tab_body draws it.
+            Tab::Messages => {}
         }
         false
     }

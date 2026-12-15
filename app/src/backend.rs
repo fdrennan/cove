@@ -377,6 +377,7 @@ impl Backend {
             #[cfg(not(target_arch = "wasm32"))]
             Backend::Local => {
                 std::thread::spawn(move || {
+                    crate::host::ledger::note(&q);
                     // Signed out, with this computer's own Claude ready, the
                     // agent runs here on it (localagent.rs).
                     if let Some(r) = crate::host::localagent::answer(&q) {

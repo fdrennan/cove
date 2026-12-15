@@ -14,6 +14,7 @@ pub(crate) mod fileops;
 pub(crate) mod registrar;
 pub(crate) mod git;
 pub(crate) mod kernel;
+pub(crate) mod ledger;
 #[cfg(unix)]
 pub(crate) mod limits;
 pub(crate) mod localagent;
@@ -37,6 +38,7 @@ pub(crate) mod slurm;
 pub(crate) mod stack;
 pub(crate) mod stacks;
 pub(crate) mod storage;
+pub(crate) mod tree;
 pub(crate) mod update;
 pub(crate) mod vitals;
 pub(crate) mod zippack;
@@ -267,6 +269,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::DomainQuote { name } => serde_json::to_value(registrar::quote(name)?),
         Query::DomainRegister { request } => serde_json::to_value(registrar::register(&session_owner(), *request)?),
         Query::ListDir { path, all } => serde_json::to_value(list_dir(path, *all)?),
+        Query::Tree { path, all } => serde_json::to_value(tree::tree(path, *all)?),
         Query::Grep { root, query, case, regex } => serde_json::to_value(grep(root, query, *case, *regex)?),
         Query::Glimpse { path } => serde_json::to_value(glimpse(path)?),
         Query::ReadFile { path } => serde_json::to_value(read_file(path)?),
@@ -316,6 +319,11 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::InstallJob => serde_json::to_value(crate::catalog::manifest::host::job()),
         Query::InstallStop => serde_json::to_value(crate::catalog::manifest::host::stop()),
         Query::MyBuilds => serde_json::to_value(crate::catalog::manifest::host::my_builds()),
+        Query::LedgerNote { of } => {
+            ledger::note(of);
+            Ok(Value::Null)
+        }
+        Query::Ledger { days, domain } => serde_json::to_value(ledger::read(if *days == 0 { 30 } else { *days }, domain, 2000)),
     };
     v.map_err(|e| e.to_string())
 }
@@ -2114,7 +2122,7 @@ fn web_type(p: &Path) -> &'static str {
 // ── files: the Files pane and the source editor ─────────────────────────────
 
 /// "" is the project folder, "~" home; anything else must be absolute.
-fn resolve(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve(path: &str) -> Result<PathBuf, String> {
     let p = path.trim();
     if p.is_empty() {
         Ok(PathBuf::from(project_dir(&saved_settings())))
@@ -3926,10 +3934,11 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
     // "build" here until 2026-12-09, a mode that promises "runs no commands"
     // ran with every permission. Presenting is Auto (its words ride in the
     // prompt); anything unknown is Auto.
-    let mode = match mode {
-        Some(m @ ("build" | "plan" | "ask" | "supervised")) => m,
-        _ => "build",
-    };
+    // Manual is Auto that asks: the runner knows no Manual, so its words ride
+    // in the prompt (project/modes.rs platform_note), as Auto's no-question
+    // rule does against the platform's DECISION block.
+    let note = crate::project::modes::platform_note(mode);
+    let mode = crate::project::modes::platform_mode(mode);
     let domain = domain.trim().to_ascii_lowercase();
     if !is_host_name(&domain) {
         return Err(format!("{domain}: not a domain name"));
@@ -3975,6 +3984,10 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
     let prompt = match crate::host::storage::agent_brief_for(owner) {
         Some(brief) => format!("{brief}{prompt}"),
         None => prompt.to_owned(),
+    };
+    let prompt = match note {
+        Some(n) => format!("{n}{prompt}"),
+        None => prompt,
     };
     // The person's own Amazon Bedrock: Cove starts the turn itself, as this
     // account, into the same thread (localagent.rs run_bedrock); the
@@ -5289,7 +5302,7 @@ fn glimpse(path: &str) -> Result<String, String> {
 /// and caches, no one's source (operator, 2026-11-01: "all projects need to
 /// have a clean top level directory"). A pattern (`*.log`, `a/b`) hides
 /// nothing; only a plain name does.
-fn ignored_names(dir: &Path) -> std::collections::HashSet<String> {
+pub(crate) fn ignored_names(dir: &Path) -> std::collections::HashSet<String> {
     let Ok(text) = std::fs::read_to_string(dir.join(".gitignore")) else { return Default::default() };
     text.lines()
         .map(|l| l.trim().trim_start_matches('/').trim_end_matches('/'))

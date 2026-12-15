@@ -20,6 +20,8 @@ use crate::backend::Backend;
 use crate::ui::kit::icons::Glyph;
 use crate::ui::kit::{bar, theme};
 
+mod record;
+
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
 #[derive(Default)]
@@ -42,6 +44,8 @@ pub struct AccountPane {
     openai: Slot<Result<OpenAiView, String>>,
     projects: Slot<Result<Vec<DomainInfo>, String>>,
     machine_asked: bool,
+    /// Your record: what this person did in Cove (record.rs).
+    record: record::RecordPane,
     /// What a card asked the app to open (app.rs account_view takes it).
     pub want: Option<Want>,
 }
@@ -170,6 +174,7 @@ impl AccountPane {
         if refresh {
             self.confirm = None;
             self.machine_asked = false;
+            self.record.ask(backend, ctx);
             self.ask(backend, ctx, String::new());
         }
 
@@ -197,6 +202,8 @@ impl AccountPane {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 14.0);
                 self.machine(ui, &place, s.as_ref());
+                ui.add_space(GAP);
+                self.record.show(ui, ctx, backend);
                 ui.add_space(24.0);
             });
             return;
@@ -257,6 +264,8 @@ impl AccountPane {
                     revoke = Some(k);
                 }
             }
+            ui.add_space(GAP);
+            self.record.show(ui, ctx, backend);
             ui.add_space(GAP);
             events(ui, &v);
             ui.add_space(24.0);

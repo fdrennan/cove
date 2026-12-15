@@ -359,6 +359,9 @@ pub enum Query {
     /// A folder's entries. `all`: dotfiles and what .gitignore names too
     /// (Files' Show hidden files); left out by default for a clean listing.
     ListDir { path: String, #[serde(default)] all: bool },
+    /// The Tree tab (host/tree.rs): every folder and file under `path` in
+    /// one answer, Files' rules for what is hidden unless `all`.
+    Tree { path: String, #[serde(default)] all: bool },
     ReadFile { path: String },
     /// The end of a project's app log (host.rs `app_log`): what its run.sh
     /// writes, as up.sh redirects it - the Logs tab follows it.
@@ -640,6 +643,62 @@ pub enum Query {
     InstallJob,
     InstallStop,
     MyBuilds,
+    /// The person's record of what they did in Cove (host/ledger.rs): the
+    /// last `days`, newest first, for one `domain` or ("") all of them.
+    Ledger {
+        #[serde(default)]
+        days: u32,
+        #[serde(default)]
+        domain: String,
+    },
+    /// Record `of` in this session's record without running it: `cove
+    /// multiuser` answers some of a person's queries itself (an agent turn on
+    /// the platform) and tells their session, which writes as the person.
+    LedgerNote { of: Box<Query> },
+}
+
+/// One action in the person's record (host/ledger.rs): when (unix seconds),
+/// the query's name, the domain it touched and a short masked description.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    pub at: u64,
+    pub act: String,
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub what: String,
+}
+
+/// A domain in the record: how many actions and agent turns, first and last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LedgerDomain {
+    pub domain: String,
+    pub actions: u32,
+    pub threads: u32,
+    pub first: u64,
+    pub last: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LedgerView {
+    pub entries: Vec<LedgerEntry>,
+    pub domains: Vec<LedgerDomain>,
+    /// Every action in the window, all domains, before the list was cut.
+    pub total: usize,
+    pub days: u32,
+}
+
+/// Days since 1970-01-01 -> (year, month, day), proleptic Gregorian.
+pub fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
 }
 
 impl Query {
@@ -1313,6 +1372,34 @@ pub struct AgentTurn {
     /// Shown beside it (operator, 2026-11-09: "timestamp visible on threads").
     #[serde(default)]
     pub at: i64,
+}
+
+/// One folder or file in a project's tree (host/tree.rs), in depth-first
+/// order: `path` from the root, '/'-joined; a folder's `bytes` and `files`
+/// are everything under it. `link`: a linked folder, listed but not entered.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeEntry {
+    pub path: String,
+    pub dir: bool,
+    pub bytes: u64,
+    #[serde(default)]
+    pub files: u32,
+    pub depth: u16,
+    #[serde(default)]
+    pub modified: i64,
+    #[serde(default)]
+    pub link: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TreeView {
+    /// The absolute folder walked.
+    pub root: String,
+    pub entries: Vec<TreeEntry>,
+    pub bytes: u64,
+    pub files: u32,
+    /// More than host/tree.rs MAX entries: the rest are left out.
+    pub cut: bool,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]

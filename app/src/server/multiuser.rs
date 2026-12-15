@@ -1938,6 +1938,23 @@ impl crate::server::mcp::Host for McpHost<'_> {
     }
 }
 
+/// A query this server answered for the person goes into their own record
+/// (host/ledger.rs), written by their session as them: root never writes in
+/// a person's home, where a link could point the write anywhere. In the
+/// background; a session too old to know `ledger_note` refuses it, unseen.
+fn note_in_session(port: u16, token: &str, body: &[u8]) {
+    let Ok(q) = serde_json::from_slice::<crate::api::Query>(body) else { return };
+    if !crate::host::ledger::records(&q) {
+        return;
+    }
+    let Ok(of) = serde_json::to_value(&q) else { return };
+    let note = serde_json::json!({ "q": "ledger_note", "of": of }).to_string();
+    let token = token.to_owned();
+    std::thread::spawn(move || {
+        let _ = session_post(port, &token, note.as_bytes());
+    });
+}
+
 /// POST a query to a person's session at `port` and read its answer: 200 is
 /// JSON, anything else its text as the error.
 fn session_post(port: u16, token: &str, body: &[u8]) -> Result<serde_json::Value, String> {
@@ -3764,7 +3781,10 @@ fn handle(ctx: &Ctx, req: Request) {
                         let mut body = Vec::new();
                         let _ = req.as_reader().take(BODY_MAX).read_to_end(&mut body);
                         match on_behalf(ctx, &user, id, &body) {
-                            Some(r) => r,
+                            Some(r) => {
+                                note_in_session(port, &token, &body);
+                                r
+                            }
                             None => forward_body(&mut req, port, &token, &format!("/{tail}{q}"), body, None),
                         }
                     }

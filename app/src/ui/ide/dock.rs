@@ -61,6 +61,16 @@ pub struct Grid {
     /// height; each list sums to 1.
     pub widths: Vec<f32>,
     pub heights: Vec<Vec<f32>>,
+    /// The tabs kept in the bottom bar instead of a window, in its order
+    /// (operator, 2026-12-15: every name "can all be one or the other",
+    /// moved by drag). Each tab is in a window or here, never both; a
+    /// layout saved before this had Messages here and nothing else.
+    #[serde(default = "default_bar")]
+    pub bar: Vec<Tab>,
+}
+
+fn default_bar() -> Vec<Tab> {
+    vec![Tab::Messages]
 }
 
 impl Default for Grid {
@@ -78,6 +88,7 @@ impl Default for Grid {
             cols: vec![vec![Win::of(Tab::Agents)], vec![Win::of(Tab::Files), Win::of(Tab::Editor)], vec![right]],
             widths: vec![0.27, 0.31, 0.42],
             heights: vec![vec![1.0], vec![0.45, 0.55], vec![1.0]],
+            bar: default_bar(),
         }
     }
 }
@@ -105,7 +116,7 @@ impl Grid {
             }
             _ => Vec::new(),
         };
-        let mut g = Grid { cols, widths, heights: Vec::new() };
+        let mut g = Grid { cols, widths, heights: Vec::new(), bar: default_bar() };
         g.mend();
         g
     }
@@ -139,17 +150,23 @@ impl Grid {
 
     /// The layout after `t` is dropped at `d`. Its window loses it (and
     /// closes if that was its last tab); the target gains it, in front.
+    /// A tab from the bottom bar leaves the bar for the target.
     pub fn dropped(&self, t: Tab, d: Drop) -> Grid {
         let mut g = self.clone();
-        let Some(src) = g.find(t) else { return g };
-        if d == Drop::Join(src.0, src.1) {
-            g.cols[src.0][src.1].front = Some(t);
-            return g;
-        }
-        let w = &mut g.cols[src.0][src.1];
-        w.tabs.retain(|x| *x != t);
-        if w.front == Some(t) {
-            w.front = w.tabs.first().copied();
+        match g.find(t) {
+            Some(src) => {
+                if d == Drop::Join(src.0, src.1) {
+                    g.cols[src.0][src.1].front = Some(t);
+                    return g;
+                }
+                let w = &mut g.cols[src.0][src.1];
+                w.tabs.retain(|x| *x != t);
+                if w.front == Some(t) {
+                    w.front = w.tabs.first().copied();
+                }
+            }
+            None if g.bar.contains(&t) => g.bar.retain(|x| *x != t),
+            None => return g,
         }
         // New places get a zero share, sized below; indices are the layout's
         // before anything closes, so nothing has moved yet.
@@ -179,6 +196,31 @@ impl Grid {
         g.prune();
         g.fix_sizes();
         g
+    }
+
+    /// The layout with `t` moved to the end of the bottom bar. The last tab
+    /// in a window stays: a layout with no windows has nowhere to work.
+    pub fn to_bar(&self, t: Tab) -> Grid {
+        let mut g = self.clone();
+        let docked: usize = g.cols.iter().flatten().map(|w| w.tabs.len()).sum();
+        let Some(src) = g.find(t) else { return g };
+        if docked <= 1 {
+            return g;
+        }
+        let w = &mut g.cols[src.0][src.1];
+        w.tabs.retain(|x| *x != t);
+        if w.front == Some(t) {
+            w.front = w.tabs.first().copied();
+        }
+        g.bar.push(t);
+        g.prune();
+        g.fix_sizes();
+        g
+    }
+
+    /// Whether `t` may leave its window for the bar (not the last one).
+    pub fn can_bar(&self, t: Tab) -> bool {
+        self.find(t).is_some() && self.cols.iter().flatten().map(|w| w.tabs.len()).sum::<usize>() > 1
     }
 
     /// Whether `d` keeps the layout within MAX × MAX.
@@ -233,6 +275,14 @@ impl Grid {
     /// Each tab once, and every window showing one of its own: a layout saved
     /// by an older build (or a tab added since) is mended, not trusted.
     pub fn mend(&mut self) {
+        // The bar: real tabs, once each, and none that is also in a window.
+        let mut seen_bar = Vec::new();
+        let docked: Vec<Tab> = self.cols.iter().flatten().flat_map(|w| w.tabs.iter().copied()).collect();
+        self.bar.retain(|t| {
+            let keep = Tab::ALL.contains(t) && !seen_bar.contains(t) && !docked.contains(t);
+            seen_bar.push(*t);
+            keep
+        });
         let mut seen = Vec::new();
         for col in &mut self.cols {
             for w in col.iter_mut() {
@@ -266,7 +316,7 @@ impl Grid {
         // A tab new since the layout was saved goes beside the tab before it
         // in Tab::ALL, where the default has it.
         for (i, t) in Tab::ALL.into_iter().enumerate() {
-            if self.find(t).is_some() {
+            if self.find(t).is_some() || self.bar.contains(&t) {
                 continue;
             }
             let near = Tab::ALL[..i].iter().rev().find_map(|x| self.find(*x).map(|at| (at, *x)));
@@ -321,7 +371,7 @@ pub(crate) mod tests {
     pub(crate) fn two() -> Grid {
         let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files, Tab::Editor], front: Some(Tab::Agents) };
         let right = Win { tabs: vec![Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account], front: Some(Tab::App) };
-        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]] }
+        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]], bar: default_bar() }
     }
 
     fn tabs(g: &Grid) -> Vec<Vec<Vec<Tab>>> {
@@ -376,7 +426,7 @@ pub(crate) mod tests {
         assert!((g.widths[0] - 0.7).abs() < 1e-4);
         // Every tab, once: the ones it lacked joined beside their neighbours.
         for t in Tab::ALL {
-            assert!(g.find(t).is_some(), "{t:?}");
+            assert!(g.find(t).is_some() != g.bar.contains(&t), "{t:?} in a window or the bar");
         }
     }
 
@@ -403,8 +453,35 @@ pub(crate) mod tests {
         g.mend();
         assert_eq!(g, before, "mend leaves it as it is");
         for t in Tab::ALL {
-            assert!(g.find(t).is_some(), "{t:?}");
+            assert!(g.find(t).is_some() != g.bar.contains(&t), "{t:?} in a window or the bar");
         }
+    }
+
+    /// Jobs down to the bar and Messages up into a window: each is in one
+    /// place, a layout saved without a bar reads with Messages in it, and
+    /// the last tab in a window cannot leave.
+    #[test]
+    fn a_tab_moves_between_a_window_and_the_bar() {
+        let g = Grid::default();
+        assert_eq!(g.bar, vec![Tab::Messages]);
+        let g = g.to_bar(Tab::Jobs);
+        assert_eq!(g.find(Tab::Jobs), None);
+        assert_eq!(g.bar, vec![Tab::Messages, Tab::Jobs]);
+        let g = g.dropped(Tab::Messages, Drop::Join(0, 0));
+        assert_eq!(g.find(Tab::Messages), Some((0, 0)));
+        assert_eq!(g.win((0, 0)).unwrap().front, Some(Tab::Messages));
+        assert_eq!(g.bar, vec![Tab::Jobs]);
+        let mut m = g.clone();
+        m.mend();
+        assert_eq!(m.bar, vec![Tab::Jobs], "mend keeps a tab in the bar out of the windows");
+        assert_eq!(m.find(Tab::Jobs), None);
+        let old: Grid = serde_json::from_str(r#"{"cols":[[{"tabs":["Agents"],"front":"Agents"}]],"widths":[1.0],"heights":[[1.0]]}"#).unwrap();
+        assert_eq!(old.bar, vec![Tab::Messages]);
+        let mut one = old.clone();
+        one.mend();
+        let only = Grid { cols: vec![vec![Win::of(Tab::Agents)]], widths: vec![1.0], heights: vec![vec![1.0]], bar: Vec::new() };
+        assert!(!only.can_bar(Tab::Agents));
+        assert_eq!(only.to_bar(Tab::Agents), only, "the last tab stays");
     }
 
     /// A layout saved with Install (removed 2026-12-03) loads without it.
