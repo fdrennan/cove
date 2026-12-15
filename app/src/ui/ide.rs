@@ -4527,14 +4527,9 @@ impl Ide {
                     };
                     ui.label(RichText::new(word).size(11.5).monospace().strong().color(theme::text_strong()));
                 }
-                let kind = if let Some(a) = appfile {
-                    a.label()
-                } else if document {
-                    if self.docs[self.cur].path.to_ascii_lowercase().ends_with(".qmd") { "Quarto" } else { "R Markdown" }
-                } else {
-                    lang.map(|l| l.word()).or_else(|| file_kind(&self.docs[self.cur]).map(crate::ui::editor::syntax::Kind::label)).unwrap_or("Text")
-                };
-                ui.label(RichText::new(kind).size(11.5).color(theme::hush()));
+                // No file-type word here: the tab's name already says it
+                // (operator, 2026-12-15: "saying what the file type is next
+                // to the vim stuff isnt necessary").
             });
         });
 

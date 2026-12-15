@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-15 20:38Z · The editor bar no longer names the file's type (Shell, Quarto, Markdown) beside the vim mode; the tab's name says it.
 - 2026-12-15 15:11Z · Agents: while a run is going, Run now beside Send starts your message as its own run instead of queueing it. Each queued message has Run now next to its up, down and remove, and Always run at once (in the queue) makes every message start straight away; then the button beside Send reads Queue. Ctrl+Enter is always the other choice.
 - 2026-12-14 23:17Z · Quarto and R Markdown: Run above (Ctrl+Alt+P) and Run below (Ctrl+Alt+E) beside Run All, and Insert chunk (Ctrl+Alt+I) in the document's main language. Chunks are now read by panache, so chunks inside callouts or lists, four-backtick fences and #| label: all count, and an example ```{r} inside a plain code block does not run.
 - 2026-12-14 15:10Z · A project whose app reports its own progress at /status.json (riemann.ndexr.io does) shows it at the top of App: percent done, items verified, the forecast range and what is blocked. "more" lists its streams, blockers and checks. Other projects show nothing new.
