@@ -3,5 +3,7 @@
 
 #[cfg(all(target_os = "linux", not(feature = "webview")))]
 pub(crate) mod desk;
+#[cfg(target_os = "linux")]
+pub(crate) mod gl;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod webview;
