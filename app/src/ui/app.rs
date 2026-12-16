@@ -69,17 +69,61 @@ fn win_gap() -> f32 {
     f32::from(theme::WIN_GAP as u8)
 }
 
+/// How wide a folded column's rail is, in points.
+const RAIL_W: f32 = 26.0;
+
+/// A splitter dragged this far past a window's least width folds it.
+const FOLD_PAST: f32 = 0.5;
+
+/// Each column's left edge and width in `area`: a folded column is a rail of
+/// `RAIL_W`, and the open ones share the rest by their widths, so folding one
+/// gives its room to the others.
+fn col_spans(area: egui::Rect, g: &Grid) -> Vec<(f32, f32, bool)> {
+    let gap = win_gap();
+    let n = g.cols.len();
+    let folded: Vec<bool> = (0..n).map(|c| g.is_folded(c)).collect();
+    let rails = folded.iter().filter(|f| **f).count() as f32;
+    let free = (area.width() - gap * n.saturating_sub(1) as f32 - RAIL_W * rails).max(1.0);
+    let share = |c: usize| g.widths.get(c).copied().unwrap_or(1.0 / n as f32);
+    let open: f32 = (0..n).filter(|&c| !folded[c]).map(share).sum::<f32>().max(1e-6);
+    let mut x = area.left();
+    (0..n)
+        .map(|c| {
+            let w = if folded[c] { RAIL_W } else { free * share(c) / open };
+            let span = (x, w, folded[c]);
+            x += w + gap;
+            span
+        })
+        .collect()
+}
+
+/// The rail of each folded column: (column, its rect).
+fn fold_rails(area: egui::Rect, g: &Grid) -> Vec<(usize, egui::Rect)> {
+    col_spans(area, g)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| s.2)
+        .map(|(c, (x, w, _))| (c, egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(w, area.height()))))
+        .collect()
+}
+
 /// Where each window of `g` sits in `area`: columns by their widths, each
 /// column's windows by their heights, `win_gap()` between them. Also each
-/// splitter: (gap, between columns, column, the boundary's index).
+/// splitter: (gap, between columns, column, the boundary's index). A folded
+/// column has no windows, and no splitter beside it: its rail brings it back.
 fn grid_rects(area: egui::Rect, g: &Grid) -> (Vec<(At, egui::Rect)>, Vec<(egui::Rect, bool, usize, usize)>) {
     let gap = win_gap();
     let n = g.cols.len();
-    let usable_w = (area.width() - gap * n.saturating_sub(1) as f32).max(1.0);
+    let spans = col_spans(area, g);
     let (mut out, mut gaps) = (Vec::new(), Vec::new());
-    let mut x = area.left();
     for (c, col) in g.cols.iter().enumerate() {
-        let w = usable_w * g.widths.get(c).copied().unwrap_or(1.0 / n as f32);
+        let (x, w, folded) = spans[c];
+        if c + 1 < n && !folded && !spans[c + 1].2 {
+            gaps.push((egui::Rect::from_min_size(egui::pos2(x + w, area.top()), egui::vec2(gap, area.height())), true, c, c));
+        }
+        if folded {
+            continue;
+        }
         let usable_h = (area.height() - gap * col.len().saturating_sub(1) as f32).max(1.0);
         let mut y = area.top();
         for r in 0..col.len() {
@@ -90,11 +134,6 @@ fn grid_rects(area: egui::Rect, g: &Grid) -> (Vec<(At, egui::Rect)>, Vec<(egui::
                 gaps.push((egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, gap)), false, c, r));
                 y += gap;
             }
-        }
-        x += w;
-        if c + 1 < n {
-            gaps.push((egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(gap, area.height())), true, c, c));
-            x += gap;
         }
     }
     (out, gaps)
@@ -149,7 +188,7 @@ fn solo_url(t: Tab) -> Option<String> {
 }
 
 fn no_grid() -> Grid {
-    Grid { cols: Vec::new(), widths: Vec::new(), heights: Vec::new(), bar: Vec::new() }
+    Grid { cols: Vec::new(), widths: Vec::new(), heights: Vec::new(), bar: Vec::new(), folded: Vec::new() }
 }
 
 /// Cove's modes, one at a time (header mode_tabs).
@@ -2573,6 +2612,11 @@ impl App {
         let phone = compact(ctx);
         for (t, soft) in self.ide.take_focus() {
             self.saved.grid.bring(t, soft);
+            if !soft {
+                if let Some((c, _)) = self.saved.grid.find(t) {
+                    self.saved.grid.unfold(c);
+                }
+            }
             // A phone shows one window: a tab asked forward (the Console's
             // "runs in the Terminal" line, ⋯ › Logs) is gone to, not only
             // put in front of a window that is not on screen.
@@ -2630,6 +2674,7 @@ impl App {
                 self.drag.gaps.push((gap_r, upright));
             }
             self.splitting = splitting;
+            self.rails(ui, ctx, area);
         }
         self.grips(ui, ctx);
         self.drag_tab(ctx);
@@ -2640,18 +2685,15 @@ impl App {
     /// neither gets narrower than a usable window.
     fn split_to(&mut self, area: egui::Rect, upright: bool, c: usize, i: usize, p: egui::Pos2) {
         let gap = win_gap();
+        if upright {
+            self.split_cols(area, i, p.x);
+            return;
+        }
         let g = &mut self.saved.grid;
-        let (shares, total, start, at, min) = if upright {
-            let n = g.cols.len();
-            let total = area.width() - gap * n.saturating_sub(1) as f32;
-            let before: f32 = g.widths[..i].iter().sum::<f32>() * total + gap * i as f32;
-            (&mut g.widths, total, area.left() + before, p.x, 220.0)
-        } else {
-            let n = g.cols[c].len();
-            let total = area.height() - gap * n.saturating_sub(1) as f32;
-            let before: f32 = g.heights[c][..i].iter().sum::<f32>() * total + gap * i as f32;
-            (&mut g.heights[c], total, area.top() + before, p.y, 120.0)
-        };
+        let n = g.cols[c].len();
+        let total = area.height() - gap * n.saturating_sub(1) as f32;
+        let before: f32 = g.heights[c][..i].iter().sum::<f32>() * total + gap * i as f32;
+        let (shares, start, at, min) = (&mut g.heights[c], area.top() + before, p.y, 120.0);
         if total <= 0.0 || i + 1 >= shares.len() {
             return;
         }
@@ -2660,6 +2702,69 @@ impl App {
         let first = ((at - gap / 2.0 - start) / total).clamp(lo, pair - lo);
         shares[i] = first;
         shares[i + 1] = pair - first;
+    }
+
+    /// Each folded column as a rail down the side, like the icon sidebar: its
+    /// tabs' names written up the rail, no icons, and a click anywhere on it
+    /// brings the column back (operator, 2026-12-16).
+    fn rails(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, area: egui::Rect) {
+        for (c, r) in fold_rails(area, &self.saved.grid) {
+            let names: Vec<&str> = self.saved.grid.cols[c].iter().flat_map(|w| w.tabs.iter().map(|t| t.name())).collect();
+            let resp = ui.interact(r, egui::Id::new(("dock-rail", c)), egui::Sense::click());
+            let p = ui.painter_at(r);
+            let lit = resp.hovered();
+            p.rect_filled(r, theme::WIN_RADIUS, if lit { theme::surface_hi() } else { theme::surface() });
+            p.rect_stroke(r, theme::WIN_RADIUS, egui::Stroke::new(if lit { 1.5 } else { 1.0 }, if lit { theme::text_strong() } else { theme::pane_brd() }), egui::StrokeKind::Inside);
+            // Read bottom to top, as a book's spine; each name starts where
+            // the last one ended, with a dot between.
+            let font = egui::FontId::proportional(12.5);
+            let mut y = r.top() + 12.0;
+            for (k, name) in names.iter().enumerate() {
+                let text = if k == 0 { (*name).to_string() } else { format!("·  {name}") };
+                let g = p.layout_no_wrap(text, font.clone(), theme::text_strong());
+                let len = g.size().x;
+                if y + len > r.bottom() - 8.0 {
+                    break;
+                }
+                let at = egui::pos2(r.center().x - g.size().y / 2.0, y + len);
+                p.add(egui::epaint::TextShape::new(at, g, theme::text_strong()).with_angle(-std::f32::consts::FRAC_PI_2));
+                y += len + 10.0;
+            }
+            if lit {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let resp = resp.on_hover_text(format!("{}: click to bring back", names.join(", ")));
+            if resp.clicked() {
+                self.saved.grid.unfold(c);
+            }
+        }
+    }
+
+    /// The splitter after column `i` moved to `x`, in the columns' own
+    /// coordinates (`col_spans`, which leaves out folded ones). Pushed half a
+    /// window past the least width, the column it squeezes folds into a rail
+    /// and the others take its room; short of that it stops at the least.
+    fn split_cols(&mut self, area: egui::Rect, i: usize, x: f32) {
+        const MIN: f32 = 220.0;
+        let g = &mut self.saved.grid;
+        let spans = col_spans(area, g);
+        let (Some(a), Some(b)) = (spans.get(i).copied(), spans.get(i + 1).copied()) else { return };
+        if a.2 || b.2 {
+            return;
+        }
+        let pair_px = a.1 + b.1;
+        let first = x - win_gap() / 2.0 - a.0;
+        if first < MIN * FOLD_PAST && g.fold(i) {
+            return;
+        }
+        if pair_px - first < MIN * FOLD_PAST && g.fold(i + 1) {
+            return;
+        }
+        let lo = MIN.min(pair_px / 2.0);
+        let first = first.clamp(lo, pair_px - lo);
+        let pair = g.widths[i] + g.widths[i + 1];
+        g.widths[i] = pair * first / pair_px.max(1.0);
+        g.widths[i + 1] = pair - g.widths[i];
     }
 
     /// A splitter double-clicked: that list of windows shares evenly again.
@@ -5839,6 +5944,23 @@ mod dock_tests {
         assert!((plots.height() - 400.0).abs() < 0.5 && (plots.width() - 1000.0 / 3.0).abs() < 0.5, "{plots:?}");
         assert_eq!(gaps.iter().filter(|g| g.1).count(), 2, "two column splitters");
         assert_eq!(gaps.iter().filter(|g| !g.1).count(), 1, "one row splitter");
+    }
+
+    /// A folded column is a rail and the open ones take its room, with no
+    /// splitter beside the rail.
+    #[test]
+    fn a_folded_column_gives_its_room_away() {
+        let mut g = crate::ui::ide::dock::tests::two().dropped(Tab::Plots, Drop::Col(1));
+        assert!(g.fold(2));
+        let a = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0, 800.0));
+        let (wins, gaps) = grid_rects(a, &g);
+        let rails = fold_rails(a, &g);
+        assert_eq!(rails.len(), 1);
+        assert!((rails[0].1.width() - RAIL_W).abs() < 0.01);
+        let open: f32 = wins.iter().map(|w| w.1.width()).sum();
+        assert!((open - (1000.0 - 2.0 * win_gap() - RAIL_W)).abs() < 0.5, "{open}");
+        assert_eq!(gaps.iter().filter(|g| g.1).count(), 1, "one splitter, between the open columns");
+        assert!(wins.iter().all(|w| !w.1.intersects(rails[0].1)));
     }
 }
 

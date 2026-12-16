@@ -67,6 +67,13 @@ pub struct Grid {
     /// layout saved before this had Messages here and nothing else.
     #[serde(default = "default_bar")]
     pub bar: Vec<Tab>,
+    /// Columns folded into a rail at the side (operator, 2026-12-16: "when
+    /// we hit that limit - i want it to collapse into a sidebar ... and give
+    /// the other window of tabs full screen, clicking on the bar ... will
+    /// bring it back"). Held by a tab in the column, not its index, so a
+    /// column moved by a drop stays folded.
+    #[serde(default)]
+    pub folded: Vec<Tab>,
 }
 
 fn default_bar() -> Vec<Tab> {
@@ -90,6 +97,7 @@ impl Default for Grid {
             widths: vec![0.27, 0.31, 0.42],
             heights: vec![vec![1.0], vec![0.45, 0.55], vec![1.0]],
             bar: default_bar(),
+            folded: Vec::new(),
         }
     }
 }
@@ -117,7 +125,7 @@ impl Grid {
             }
             _ => Vec::new(),
         };
-        let mut g = Grid { cols, widths, heights: Vec::new(), bar: default_bar() };
+        let mut g = Grid { cols, widths, heights: Vec::new(), bar: default_bar(), folded: Vec::new() };
         g.mend();
         g
     }
@@ -232,6 +240,30 @@ impl Grid {
 
     /// Windows without tabs close, and columns without windows; their shares
     /// go with them.
+    /// Column `c` is folded into a rail.
+    pub fn is_folded(&self, c: usize) -> bool {
+        self.cols.get(c).is_some_and(|col| col.iter().flat_map(|w| &w.tabs).any(|t| self.folded.contains(t)))
+    }
+
+    /// Fold column `c` into a rail, unless it is the last one open: something
+    /// always has the room.
+    pub fn fold(&mut self, c: usize) -> bool {
+        let open = (0..self.cols.len()).filter(|&x| !self.is_folded(x)).count();
+        let Some(t) = self.cols.get(c).and_then(|col| col.first()).and_then(|w| w.tabs.first()).copied() else { return false };
+        if self.is_folded(c) || open < 2 {
+            return false;
+        }
+        self.folded.push(t);
+        true
+    }
+
+    /// Column `c` back to its width before it folded.
+    pub fn unfold(&mut self, c: usize) {
+        let Some(col) = self.cols.get(c) else { return };
+        let here: Vec<Tab> = col.iter().flat_map(|w| w.tabs.iter().copied()).collect();
+        self.folded.retain(|t| !here.contains(t));
+    }
+
     fn prune(&mut self) {
         self.widths.resize(self.cols.len(), 0.0);
         self.heights.resize(self.cols.len(), Vec::new());
@@ -276,6 +308,9 @@ impl Grid {
     /// Each tab once, and every window showing one of its own: a layout saved
     /// by an older build (or a tab added since) is mended, not trusted.
     pub fn mend(&mut self) {
+        // A fold held by a tab no longer in a window lets go.
+        let docked_now: Vec<Tab> = self.cols.iter().flatten().flat_map(|w| w.tabs.iter().copied()).collect();
+        self.folded.retain(|t| docked_now.contains(t));
         // The bar: real tabs, once each, and none that is also in a window.
         let mut seen_bar = Vec::new();
         let docked: Vec<Tab> = self.cols.iter().flatten().flat_map(|w| w.tabs.iter().copied()).collect();
@@ -372,7 +407,7 @@ pub(crate) mod tests {
     pub(crate) fn two() -> Grid {
         let left = Win { tabs: vec![Tab::Agents, Tab::Console, Tab::Files, Tab::Editor], front: Some(Tab::Agents) };
         let right = Win { tabs: vec![Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Account], front: Some(Tab::App) };
-        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]], bar: default_bar() }
+        Grid { cols: vec![vec![left], vec![right]], widths: vec![0.6, 0.4], heights: vec![vec![1.0], vec![1.0]], bar: default_bar(), folded: Vec::new() }
     }
 
     fn tabs(g: &Grid) -> Vec<Vec<Vec<Tab>>> {
@@ -461,6 +496,20 @@ pub(crate) mod tests {
     /// Jobs down to the bar and Messages up into a window: each is in one
     /// place, a layout saved without a bar reads with Messages in it, and
     /// the last tab in a window cannot leave.
+    /// A column folds into a rail and back; the last one open never folds,
+    /// and a fold follows its column when another column is dropped before it.
+    #[test]
+    fn a_column_folds_and_comes_back() {
+        let mut g = two();
+        assert!(g.fold(0) && g.is_folded(0) && !g.is_folded(1));
+        assert!(!g.fold(1), "the last open column stays");
+        let moved = g.dropped(Tab::Plots, Drop::Col(0));
+        let c = moved.find(g.cols[0][0].tabs[0]).unwrap().0;
+        assert!(c == 1 && moved.is_folded(1) && !moved.is_folded(0));
+        g.unfold(0);
+        assert!(!g.is_folded(0) && g.folded.is_empty());
+    }
+
     #[test]
     fn a_tab_moves_between_a_window_and_the_bar() {
         let g = Grid::default();
@@ -480,7 +529,7 @@ pub(crate) mod tests {
         assert_eq!(old.bar, vec![Tab::Messages]);
         let mut one = old.clone();
         one.mend();
-        let only = Grid { cols: vec![vec![Win::of(Tab::Agents)]], widths: vec![1.0], heights: vec![vec![1.0]], bar: Vec::new() };
+        let only = Grid { cols: vec![vec![Win::of(Tab::Agents)]], widths: vec![1.0], heights: vec![vec![1.0]], bar: Vec::new(), folded: Vec::new() };
         assert!(!only.can_bar(Tab::Agents));
         assert_eq!(only.to_bar(Tab::Agents), only, "the last tab stays");
     }
