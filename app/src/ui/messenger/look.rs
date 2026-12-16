@@ -171,6 +171,11 @@ pub fn card() -> Frame {
 }
 
 /// Draw `f` in a column at most `max` wide, centred.
+/// Messages is drawn for a phone: tabs on top, tighter margins, big buttons.
+pub fn narrow(ui: &Ui) -> bool {
+    ui.available_width() < 600.0
+}
+
 pub fn column<R>(ui: &mut Ui, max: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
     let w = ui.available_width().min(max);
     let pad = ((ui.available_width() - w) / 2.0).max(0.0);

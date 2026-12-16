@@ -9849,8 +9849,11 @@ impl Ide {
             }
             ui.add_space(4.0);
             let row = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Button::new(t).min_size(egui::vec2(ui.available_width(), if desk { 46.0 } else { 34.0 })).truncate());
-            let list_h = (screen.height() - 230.0).max(220.0);
-            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(if desk { list_h } else { 0.0 }).auto_shrink([false, !desk]).show(ui, |ui| {
+            // A phone: the list keeps the screen's height below the controls,
+            // whatever it lists. Shrinking to its rows left one row showing,
+            // cut off at the dialog's foot (operator's iPhone, 2026-12-16).
+            let list_h = if desk { (screen.height() - 230.0).max(220.0) } else { (screen.height() - ui.min_rect().height() - 64.0).max(140.0) };
+            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 let share = |ui: &mut egui::Ui, o: &api::OfferedShare, accept: &mut Option<api::OfferedShare>| {
                     let what = crate::ui::ide::access::role_words(&o.role);
                     let r = row(ui, RichText::new(format!("↘ Accept and open {} · from {} · {what}", o.domain, o.owner)).size(13.0).color(theme::ok()));
@@ -14037,13 +14040,47 @@ fn library_controls(ui: &mut egui::Ui, lib: &mut crate::project::library::Librar
         } else {
             // A phone: the three pickers were wider than the screen and
             // pushed the dialog off its left edge (operator's iPhone,
-            // 2026-12-02): one Arrange menu holds them.
-            let word = if lib.organised() { "Arrange ✓" } else { "Arrange" };
-            ui.menu_button(RichText::new(word).size(12.5), |ui| {
-                ui.set_min_width(240.0);
-                ui.vertical(|ui| pickers(ui, lib));
-            });
+            // 2026-12-02), so Arrange holds them. It opens in place, not as
+            // a menu: a picker's list inside a menu is a popup on a popup,
+            // and touching it closed the menu (operator's iPhone, 2026-12-16).
+            let id = egui::Id::new("projects-arrange-open");
+            let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+            let word = format!("Arrange{} {}", if lib.organised() { " ✓" } else { "" }, if open { "▴" } else { "▾" });
+            if ui.add(egui::Button::selectable(open, RichText::new(word).size(12.5)).min_size(egui::vec2(0.0, 30.0))).clicked() {
+                ui.data_mut(|d| d.insert_temp(id, !open));
+            }
         }
+    });
+    if !desk && ui.data(|d| d.get_temp::<bool>(egui::Id::new("projects-arrange-open"))).unwrap_or(false) {
+        arrange_inline(ui, lib);
+    }
+}
+
+/// Arrange on a phone: each choice a row of chips, the picked one ticked and
+/// bold, all in the dialog itself.
+fn arrange_inline(ui: &mut egui::Ui, lib: &mut crate::project::library::Library) {
+    use crate::project::library::{GroupBy, Sort, Status};
+    fn chips<T: PartialEq + Clone>(ui: &mut egui::Ui, title: &str, now: &mut T, all: Vec<(T, String)>) {
+        ui.label(RichText::new(title).size(12.5).strong().color(theme::text_strong()));
+        ui.horizontal_wrapped(|ui| {
+            for (v, word) in all {
+                let on = *now == v;
+                let t = if on { RichText::new(format!("✓ {word}")).strong() } else { RichText::new(word) };
+                if ui.add(egui::Button::selectable(on, t.size(12.5)).min_size(egui::vec2(0.0, 32.0))).clicked() {
+                    *now = v;
+                }
+            }
+        });
+    }
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        chips(ui, "Group", &mut lib.group, GroupBy::ALL.into_iter().map(|g| (g, g.word().to_owned())).collect());
+        chips(ui, "Sort", &mut lib.sort, Sort::ALL.into_iter().map(|o| (o, o.word().to_owned())).collect());
+        let mut show = vec![(String::new(), "Everything".to_owned())];
+        show.extend(Status::ALL.into_iter().map(|st| (st.word().to_owned(), format!("{} {}", st.mark(), st.word()))));
+        show.extend(lib.collections().into_iter().map(|c| (c.clone(), c)));
+        chips(ui, "Show", &mut lib.only, show);
+        ui.checkbox(&mut lib.show_archived, "Archived too");
     });
 }
 

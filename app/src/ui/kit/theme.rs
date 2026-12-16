@@ -1075,3 +1075,31 @@ mod kept_range_tests {
         assert_eq!(kept_range(0, 20, 10, Some(50), 5_000), (0, 20, None));
     }
 }
+
+/// The page behind the canvas takes the palette's ground (browser only).
+/// The canvas stops at the screen's safe area (web/index.html), and the strip
+/// left below it on a phone is this colour, the bottom bar's fill, so the bar
+/// runs on to the window's edge in every palette, light ones too
+/// (operator, 2026-12-16, IMG_9398).
+pub fn sync_page_ground() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        thread_local! {
+            static SET: std::cell::Cell<Option<Color32>> = const { std::cell::Cell::new(None) };
+        }
+        let c = ground();
+        if SET.with(|s| s.get()) == Some(c) {
+            return;
+        }
+        let css = format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+        for e in [doc.document_element(), doc.body().map(Into::into)].into_iter().flatten() {
+            let _ = e.unchecked_ref::<web_sys::HtmlElement>().style().set_property("background", &css);
+        }
+        if let Some(m) = doc.query_selector("meta[name=theme-color]").ok().flatten() {
+            let _ = m.set_attribute("content", &css);
+        }
+        SET.with(|s| s.set(Some(c)));
+    }
+}

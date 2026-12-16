@@ -5,6 +5,10 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-16 22:18Z · Referrals open on Waiting, which lists everything open or accepted, so work an agent has taken up no longer vanishes. Each filter (Waiting, Open, Accepted, Done, Declined, All) shows its count, and unfinished referrals load first.
+- 2026-12-16 22:10Z · On a phone the bottom bar no longer runs into the rounded corner of the browser window: Cove stops at the screen's safe edge, and the strip below the bar is the bar's own colour.
+- 2026-12-16 21:54Z · Messages on a phone: the tabs run across the top instead of a side rail, the window stays on screen, and each referral card leads with its status and has a full-width Accept button you can hit with a thumb (Mark done once accepted). The Referrals tab counts the open ones waiting on you.
+- 2026-12-16 21:41Z · On a phone, Projects' Arrange opens its Group, Sort and Show choices in the dialog, so picking one no longer closes it, and the project list fills the screen below the controls instead of one cut-off row.
 - 2026-12-16 19:26Z · Drag a window's edge past its narrowest and that column folds into a rail at the side, its tabs' names written up it; the other windows take the room, and a click on the rail brings it back.
 - 2026-12-16 18:22Z · The Git window shows branches: every branch by name above the history (the checked-out one first, with a tick), and a branch's name beside the version it is at.
 - 2026-12-16 17:55Z · A new domain goes under one you own. Names straight under ndexr.io are made by an admin; a domain you bought is yours, and every name under it is yours to make and no one else's.

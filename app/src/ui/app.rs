@@ -2158,13 +2158,20 @@ impl App {
         let h = if phone { screen.height() - 76.0 } else { (screen.height() - 96.0).min(780.0) };
         let mut open = true;
         let mut window = egui::Window::new("Messages").id(egui::Id::new("messenger-window")).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
-        window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([640.0f32.min(w), 420.0f32.min(h)]) };
+        // A phone: pinned 6 pt in from the left at its fixed width. Anchored
+        // at the centre, a wide row inside pushed it off the left edge, its
+        // rail half gone and its cards cut on the right (operator's iPhone,
+        // 2026-12-16).
+        window = if phone { window.resizable(false).fixed_size([w, h]).fixed_pos(screen.left_top() + egui::vec2(6.0, 40.0)).constrain(true) } else { window.resizable(true).default_size([w, h]).min_size([640.0f32.min(w), 420.0f32.min(h)]) };
         let m = self.messenger.as_mut().expect("made above");
         let mut close = false;
         window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
             // Its full size whatever is open: sized to its content, it
             // shrank to the conversation's width when one was opened.
             ui.set_min_size(egui::vec2(w - 2.0, (h - 8.0).max(300.0)));
+            if phone {
+                ui.set_max_width(w - 2.0);
+            }
             close = m.ui(ui);
         });
         if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -4255,13 +4262,17 @@ impl App {
     /// where a thumb reaches them, and the IDE's Agents / App switcher sits
     /// beside ⋮.
     fn header(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
+        theme::sync_page_ground();
         let small = compact(ctx);
         let ide = self.mode == Mode::Ide;
         if small {
             // The modes where a thumb reaches them, each a 44-pt target
             // (operator, 2026-11-13: "padding and margin that could be
             // decreased slightly for mobile").
-            let nav_frame = egui::Frame::new().fill(theme::ground().gamma_multiply(0.9)).inner_margin(egui::Margin::symmetric(3, 2));
+            // Opaque, the page's own colour: the strip under it on a phone
+            // (web/index.html, clear of the screen's curve) is the same, so
+            // the bar runs to the edge with no seam (2026-12-16, IMG_9398).
+            let nav_frame = egui::Frame::new().fill(theme::ground()).inner_margin(egui::Margin::symmetric(3, 2));
             egui::Panel::bottom("rs-nav").resizable(false).show_separator_line(true).exact_size(44.0).frame(nav_frame).show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;

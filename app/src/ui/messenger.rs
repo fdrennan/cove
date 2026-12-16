@@ -208,11 +208,54 @@ impl Messenger {
         });
     }
 
-    /// The icon rail on the left: one button a tab, the viewer at the foot.
-    fn rail(&mut self, ui: &mut egui::Ui, inbox: Option<&Inbox>) {
+    /// Each tab's glyph, its count and the count's fill.
+    fn tab_marks(inbox: Option<&Inbox>, waiting: i64) -> [(Tab, Glyph, i64, egui::Color32); 4] {
         let unread: i64 = inbox.map_or(0, |i| i.people.iter().map(|p| p.unread).sum::<i64>() + i.groups.iter().filter(|g| !g.member).count() as i64);
         let online = inbox.map_or(0, |i| i.people.iter().filter(|p| p.live).count() as i64);
         let (requests, admin) = inbox.map_or((0, false), |i| (i.requests, i.admin));
+        Tab::ALL.map(|t| match t {
+            Tab::Chats => (t, Glyph::Chat, unread, look::accent()),
+            Tab::People => (t, Glyph::Person, online, look::live()),
+            Tab::Requests => (t, Glyph::Logs, requests, if admin { look::bad() } else { look::live() }),
+            Tab::Referrals => (t, Glyph::Forward, waiting, look::warn()),
+        })
+    }
+
+    /// A phone: the tabs across the top, each a full-height touch target,
+    /// and the close at the end. The 72 pt rail took a fifth of the screen
+    /// and the window ran off both sides (operator's iPhone, 2026-12-16).
+    fn strip(&mut self, ui: &mut egui::Ui, inbox: Option<&Inbox>) {
+        let marks = Self::tab_marks(inbox, self.referrals.waiting());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let close_w = 44.0;
+            let each = ((ui.available_width() - close_w) / marks.len() as f32 - 2.0).max(44.0);
+            for (t, icon, n, fill) in marks {
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(each, 52.0), egui::Sense::click());
+                let on = self.tab == t;
+                ui.painter().rect_filled(rect.shrink(3.0), 10.0, if on { look::picked() } else { look::rail() });
+                if on {
+                    // Picked: a bar under it and bold words, not only a fill (colour blind).
+                    ui.painter().rect_filled(egui::Rect::from_min_size(rect.left_bottom() + egui::vec2(10.0, -4.0), egui::vec2(rect.width() - 20.0, 3.0)), 1.5, look::accent());
+                }
+                let c = rect.center() - egui::vec2(0.0, 8.0);
+                crate::ui::kit::icons::paint(ui.painter(), egui::Rect::from_center_size(c, egui::vec2(20.0, 20.0)), icon, if on { look::accent() } else { look::muted() });
+                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 13.0), egui::Align2::CENTER_CENTER, t.label(), egui::FontId::proportional(11.5), if on { look::text() } else { look::muted() });
+                if n > 0 {
+                    look::paint_badge(ui, rect.right_top() + egui::vec2(-14.0, 12.0), n, fill);
+                }
+                if r.clicked() {
+                    self.tab = t;
+                }
+            }
+            if ui.add(egui::Button::new(egui::RichText::new("✕").size(18.0)).frame(false).min_size(egui::vec2(close_w, 52.0))).clicked() {
+                self.close = true;
+            }
+        });
+    }
+
+    /// The icon rail on the left: one button a tab, the viewer at the foot.
+    fn rail(&mut self, ui: &mut egui::Ui, inbox: Option<&Inbox>) {
         ui.add_space(6.0);
         ui.vertical_centered(|ui| {
             if ui.add(egui::Button::new(egui::RichText::new("✕").size(16.0)).frame(false).min_size(egui::vec2(40.0, 32.0))).on_hover_text("close Messages · Esc").clicked() {
@@ -221,13 +264,7 @@ impl Messenger {
         });
         ui.add_space(4.0);
         ui.vertical_centered(|ui| {
-            for t in Tab::ALL {
-                let (icon, n, fill) = match t {
-                    Tab::Chats => (Glyph::Chat, unread, look::accent()),
-                    Tab::People => (Glyph::Person, online, look::live()),
-                    Tab::Requests => (Glyph::Logs, requests, if admin { look::bad() } else { look::live() }),
-                    Tab::Referrals => (Glyph::Forward, 0, look::accent()),
-                };
+            for (t, icon, n, fill) in Self::tab_marks(inbox, self.referrals.waiting()) {
                 let (rect, r) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::click());
                 let on = self.tab == t;
                 let bg = if on { look::picked() } else if r.hovered() { look::hover() } else { look::rail() };
@@ -270,11 +307,18 @@ impl Messenger {
         let ctx = &root.ctx().clone();
         self.poll(ctx);
         let inbox = self.shared.inbox();
-        egui::Panel::left("rail")
-            .resizable(false)
-            .exact_size(72.0)
-            .frame(egui::Frame::new().fill(look::rail()).stroke(egui::Stroke::new(1.0, look::line())))
-            .show(root, |ui| self.rail(ui, inbox.as_ref()));
+        if look::narrow(root) {
+            egui::Panel::top("rail-strip")
+                .resizable(false)
+                .frame(egui::Frame::new().fill(look::rail()).inner_margin(egui::Margin::symmetric(4, 4)).stroke(egui::Stroke::new(1.0, look::line())))
+                .show(root, |ui| self.strip(ui, inbox.as_ref()));
+        } else {
+            egui::Panel::left("rail")
+                .resizable(false)
+                .exact_size(72.0)
+                .frame(egui::Frame::new().fill(look::rail()).stroke(egui::Stroke::new(1.0, look::line())))
+                .show(root, |ui| self.rail(ui, inbox.as_ref()));
+        }
         if let Some(e) = self.shared.error() {
             egui::Panel::top("problem").frame(egui::Frame::new().fill(look::bad().gamma_multiply(0.18)).inner_margin(egui::Margin::symmetric(16, 10))).show(root, |ui| {
                 ui.horizontal(|ui| {

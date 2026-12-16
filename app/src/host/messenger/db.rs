@@ -415,7 +415,7 @@ pub fn referrals(email: &str, all: bool) -> Result<Vec<Referral>, String> {
                         coalesce(r.resolution, ''), {by}, {created}, $2 or r.to_domain in (select domain from held) \
                  from domain_referrals r \
                  where ($2 and $3) or r.to_domain in (select domain from held) or r.from_domain in (select domain from held) \
-                 order by r.status = 'open' desc, r.created_at desc limit 300",
+                 order by r.status in ('open', 'accepted') desc, r.status = 'open' desc, r.created_at desc limit 300",
                 created = at("r.created_at")
             ),
             &[&email, &admin, &all],
