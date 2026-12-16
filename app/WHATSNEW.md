@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-16 17:21Z · Help is documentation only. Check for updates and Update without asking moved to the Cove menu at the top right, under Updates, and Set up Cove sits beside Settings there.
 - 2026-12-16 16:06Z · Selecting in the console and dragging past its top or bottom keeps the selection as the console scrolls: it had scrolled on while the selection vanished.
 - 2026-12-16 15:30Z · Cove started with `ml cove` on a Linux desktop no longer prints MESA-LOADER errors for iris and zink. When the stack's graphics library has no driver for your GPU, Cove draws in software from the start, as it did after the errors. Intel and AMD GPU drivers are coming to the stack, and Cove will use them as soon as they arrive.
 - 2026-12-16 04:01Z · The What's new card fits its words on a Meta Quest and a phone: its Got it button had been drawn below the card, over the workspace.

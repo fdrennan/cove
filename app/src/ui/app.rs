@@ -1682,8 +1682,39 @@ impl App {
                     }
                 });
                 crate::ui::kit::theme::menu_sep(ui);
+                // Updates: a setting, so here and not in Help (operator,
+                // 2026-12-16). Check, and whether a newer Cove is taken as
+                // soon as it is ready.
+                #[cfg(not(target_arch = "wasm32"))]
+                let desktop_updates = self.updater.is_some();
+                #[cfg(target_arch = "wasm32")]
+                let desktop_updates = false;
+                let session_updates = crate::ui::release::ReleaseBar::applies(&self.backend);
+                if desktop_updates || session_updates {
+                    let auto_now = session_updates && self.release.auto();
+                    crate::ui::kit::theme::menu_fold(ui, "Updates", if auto_now { "without asking" } else { "" }, true, |ui| {
+                        if item(ui, "Check for updates", "") {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(u) = &self.updater {
+                                u.check_now(ctx);
+                            }
+                            self.release.check_now(ctx);
+                            ui.close();
+                        }
+                        if session_updates {
+                            let mut auto = self.release.auto();
+                            if ui.checkbox(&mut auto, "Update without asking").on_hover_text("a newer Cove restarts this session's R, Python and terminal as soon as it is ready; your files, settings and agents stay").changed() {
+                                self.release.set_auto(auto);
+                            }
+                        }
+                    });
+                }
                 if item(ui, "Settings…", "") {
                     self.open_options(ctx);
+                    ui.close();
+                }
+                if item(ui, "Set up Cove…", "") {
+                    self.setup.start();
                     ui.close();
                 }
                 // Keys and connections: Claude, OpenAI, Bedrock, AWS and
@@ -1713,8 +1744,8 @@ impl App {
     }
 
     /// Help, docked at the right (the operator's review, 2026-11-14: "Help:
-    /// searchable panel"): Show me how, the request, the pages, updates and
-    /// About - beside the work, not over it. F1 or ? opens it.
+    /// searchable panel"): Show me how, the request, the pages and About -
+    /// documentation only, beside the work, not over it. F1 or ? opens it.
     fn help_panel(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         // F1 in the editor or a console is help on the word there (ide.rs
         // help_code); this panel is drawn first, so it leaves the key alone
@@ -1743,27 +1774,11 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 self.help_items(ui);
                 ui.separator();
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(u) = &self.updater {
-                    if item(ui, "Check for updates") {
-                        u.check_now(ctx);
-                        self.release.check_now(ctx);
-                    }
-                }
-                if crate::ui::release::ReleaseBar::applies(&self.backend) {
-                    if item(ui, "Check for updates") {
-                        self.release.check_now(ctx);
-                    }
-                    let mut auto = self.release.auto();
-                    if ui.checkbox(&mut auto, "Update without asking").on_hover_text("a newer Cove restarts this session's R, Python and terminal as soon as it is ready; your files, settings and agents stay").changed() {
-                        self.release.set_auto(auto);
-                    }
-                }
-                // Credentials and connections are not help: they are in the
-                // top bar's key and the Cove menu (operator, 2026-12-04).
-                if item(ui, "Set up Cove…") {
-                    self.setup.start();
-                }
+                // Help is documentation only: updates, setup, credentials and
+                // connections change settings, and are in the Cove menu at the
+                // top right (operator, 2026-12-04 and 2026-12-16: "update
+                // without asking shouldnt be in help ... help is documentation
+                // only").
                 // The install instructions for every environment set the
                 // Builds view shows the status of (repo.ndexr.io, 2026-10-28).
                 if item(ui, "How to use the environments ↗") {

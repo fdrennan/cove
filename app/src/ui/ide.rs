@@ -2110,6 +2110,12 @@ pub struct Ide {
     /// time the explorer opens; `starter_policy_asked` until it closes.
     starter_policy: Slot<crate::api::StarterPolicy>,
     starter_policy_asked: bool,
+    /// Each starter's public demo and its last check (ui/demos.rs), read
+    /// each time the explorer opens; `demos_asked` until it closes.
+    demos: crate::ui::demos::Demos,
+    demos_asked: bool,
+    /// Moves on the explorer's Refresh: its preview loads again.
+    demo_seq: u64,
     /// rtk in the open project (Query::ProjectRtk), and the host last asked
     /// about, so the Project menu asks once per project.
     rtk: Slot<crate::api::RtkProject>,
@@ -2593,6 +2599,9 @@ impl Ide {
             converted: Default::default(),
             starter_policy: Default::default(),
             starter_policy_asked: false,
+            demos: Default::default(),
+            demos_asked: false,
+            demo_seq: 0,
             rtk: Default::default(),
             rtk_asked: String::new(),
             starters_edit: None,
@@ -10096,6 +10105,13 @@ impl Ide {
         if !self.starter_policy_asked {
             self.ask_starter_policy(ctx);
         }
+        if !self.demos_asked {
+            self.demos_asked = true;
+            crate::ui::demos::fetch(&self.demos, ctx);
+        }
+        let demos = self.demos.clone();
+        let demo_seq = self.demo_seq;
+        let mut refresh = false;
         let policy = self.starter_policy.lock().unwrap().clone().filter(crate::api::StarterPolicy::limits);
         let offered = |w: &crate::project::starters::Way| {
             (plat || w.starter != Some(crate::project::starters::SHINY_BLANK))
@@ -10110,7 +10126,10 @@ impl Ide {
         let screen = ctx.content_rect().width();
         let phone = screen < 600.0;
         let margin: i8 = if phone { 10 } else { 16 };
-        let w = (screen - 2.0 * f32::from(margin) - if phone { 12.0 } else { 32.0 }).clamp(240.0, if c.cat.is_none() { 1120.0 } else { 860.0 });
+        // A category's page beside its live demo where a page can be framed
+        // (the browser) and there is room for both (2026-12-16).
+        let two = cfg!(target_arch = "wasm32") && screen >= 1000.0;
+        let w = (screen - 2.0 * f32::from(margin) - if phone { 12.0 } else { 32.0 }).clamp(240.0, if c.cat.is_none() { 1120.0 } else if two { 1400.0 } else { 860.0 });
         let mut go: Option<&'static str> = None;
         let mut cancel = false;
         // Placed, not anchored: egui's Modal centres its area from the size it
@@ -10218,6 +10237,9 @@ impl Ide {
                                                 ui.label(RichText::new(way.lang).size(15.0).strong().color(lang_color(way.lang)));
                                                 ui.label(RichText::new(way.app.split(':').next().unwrap_or(way.app)).size(15.0).strong().color(theme::text_strong()));
                                                 ui.label(RichText::new(format!("· {}", cat.title)).size(13.5).color(theme::text()));
+                                                if let Some(st) = way.starter {
+                                                    crate::ui::demos::badge(ui, &demos, st, 13.5);
+                                                }
                                             });
                                             ui.add(egui::Label::new(RichText::new(way.app.split_once(": ").map_or("", |(_, d)| d)).size(13.5).color(theme::text())).wrap());
                                         })
@@ -10251,7 +10273,8 @@ impl Ide {
                             for row in cats.chunks(cols) {
                                 ui.horizontal_top(|ui| {
                                     for (i, cat) in row {
-                                        if category_card(ui, cat, *i, cw, &offered).clicked() {
+                                        let live = crate::ui::demos::live_count(&demos, cat.ways.iter().filter(|w| offered(w)).filter_map(|w| w.starter));
+                                        if category_card(ui, cat, *i, cw, live, &offered).clicked() {
                                             c.cat = Some(*i);
                                             c.way = CATEGORIES[*i].ways.iter().position(|w| w.starter.is_some() && offered(w));
                                         }
@@ -10283,7 +10306,12 @@ impl Ide {
                     let foot_h: f32 = ui.ctx().data(|d| d.get_temp(foot_id)).unwrap_or(if c.convert { 150.0 } else { 70.0 });
                     let head_h = ui.min_rect().height();
                     let list_h = (max_h - head_h - foot_h - 24.0).max(140.0);
-                    egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).max_width(w).auto_shrink([true, false]).show(ui, |ui| {
+                    // Two panes (2026-12-16): the frameworks on the left, the
+                    // one picked running live on the right. Elsewhere each row
+                    // offers its demo in a tab of its own.
+                    let lw = if two { 420.0 } else { w };
+                    let list = |ui: &mut egui::Ui, c: &mut Choosing| {
+                    egui::ScrollArea::vertical().id_salt("chooser-ways").max_height(list_h).min_scrolled_height(list_h).max_width(lw).auto_shrink([true, false]).show(ui, |ui| {
                         for (j, way) in cat.ways.iter().enumerate().filter(|(_, w)| offered(w)) {
                             let can = way.starter.is_some();
                             let on = c.way == Some(j);
@@ -10294,7 +10322,7 @@ impl Ide {
                                 .corner_radius(8)
                                 .inner_margin(12)
                                 .show(ui, |ui| {
-                                    ui.set_width(w - 24.0);
+                                    ui.set_width(lw - 24.0);
                                     ui.horizontal_wrapped(|ui| {
                                         crate::ui::kit::frameworks::icon(ui, crate::ui::kit::frameworks::of_way(way.lang, way.framework), 28.0);
                                         ui.label(RichText::new(way.lang).size(17.0).strong().color(if can { accent } else { theme::muted() }));
@@ -10305,6 +10333,18 @@ impl Ide {
                                             ui.label(RichText::new("✓").size(16.0).color(accent));
                                         }
                                     });
+                                    if let Some(st) = way.starter {
+                                        ui.horizontal_wrapped(|ui| {
+                                            crate::ui::demos::badge(ui, &demos, st, 13.5);
+                                            if !two {
+                                                if let Some(d) = crate::ui::demos::live(&demos, st) {
+                                                    if ui.add(egui::Button::new(RichText::new("Try it live ↗").size(13.5)).min_size(egui::vec2(0.0, 28.0))).on_hover_text(d.url.clone()).clicked() {
+                                                        crate::ui::kit::links::new_tab(ui.ctx(), &d.url);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
                                     ui.add(egui::Label::new(RichText::new(way.app).size(14.0).color(if can { theme::text() } else { theme::muted() })).wrap());
                                     // The same experiment in the other
                                     // frameworks it is written in.
@@ -10327,6 +10367,53 @@ impl Ide {
                             ui.add_space(8.0);
                         }
                     });
+                    };
+                    if two {
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(lw, list_h), egui::Layout::top_down(egui::Align::Min), |ui| list(ui, &mut c));
+                            ui.add_space(12.0);
+                            let pw = (w - lw - 12.0).max(200.0);
+                            ui.allocate_ui_with_layout(egui::vec2(pw, list_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.set_width(pw);
+                                let st = c.way.and_then(|j| cat.ways.get(j)).and_then(|w| w.starter);
+                                match st.and_then(|s| crate::ui::demos::live(&demos, s)) {
+                                    Some(d) => {
+                                        ui.horizontal_wrapped(|ui| {
+                                            crate::ui::demos::badge(ui, &demos, &d.starter, 15.0);
+                                            if ui.add(egui::Button::new(RichText::new("Refresh").size(13.5)).min_size(egui::vec2(0.0, 30.0))).on_hover_text("load the demo again").clicked() {
+                                                refresh = true;
+                                            }
+                                            if ui.add(egui::Button::new(RichText::new("Open in a new tab ↗").size(13.5)).min_size(egui::vec2(0.0, 30.0))).on_hover_text(d.url.clone()).clicked() {
+                                                crate::ui::kit::links::new_tab(ui.ctx(), &d.url);
+                                            }
+                                        });
+                                        ui.add(egui::Label::new(RichText::new(crate::ui::demos::detail(&d)).size(13.5).color(theme::text())).wrap());
+                                        ui.add_space(6.0);
+                                        let h = (list_h - (ui.min_rect().height() + 4.0)).max(160.0);
+                                        let (rect, _) = ui.allocate_exact_size(egui::vec2(pw, h), egui::Sense::hover());
+                                        ui.painter().rect_filled(rect, 6.0, theme::ground());
+                                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("Loading {}…", d.host), egui::FontId::proportional(15.0), theme::text());
+                                        explore_frame(ui.ctx(), rect, &d.url, demo_seq);
+                                    }
+                                    None => {
+                                        let (mark, words, color) = st.map_or(("—", "Nothing picked", theme::muted()), |s| crate::ui::demos::status(&demos, s));
+                                        ui.add_space(40.0);
+                                        ui.label(RichText::new(format!("{mark} {words}")).size(18.0).strong().color(color));
+                                        let why = match words {
+                                            "Not verified" => "apps.ndexr.io has not answered for this one, so Cove does not call it live.",
+                                            "Down" => "Its demo failed the last check. The starter still makes a working project.",
+                                            "No public demo" => "This one opens a workspace, not a public page, so there is nothing to show here.",
+                                            "Unavailable" => "Its demo needs what this platform does not run.",
+                                            _ => "Pick a framework on the left to see it running.",
+                                        };
+                                        ui.add(egui::Label::new(RichText::new(why).size(14.5).color(theme::text())).wrap());
+                                    }
+                                }
+                            });
+                        });
+                    } else {
+                        list(ui, &mut c);
+                    }
                     ui.add_space(6.0);
                     let foot_top = ui.cursor().top();
                     let picked = c.way.and_then(|j| cat.ways.get(j)).filter(|w| w.starter.is_some());
@@ -10344,7 +10431,10 @@ impl Ide {
                     ui.horizontal_wrapped(|ui| {
                         let verb = if c.convert { "Convert" } else { "Create" };
                         let label = match picked {
-                            Some(way) => format!("{verb} {} · {} in {}", c.host, way.app.split(':').next().unwrap_or(way.app), way.lang),
+                            Some(way) if c.convert => format!("{verb} {} · {} in {}", c.host, way.app.split(':').next().unwrap_or(way.app), way.lang),
+                            // The guiding line (operator, 2026-12-16): "don't
+                            // download a template. Take over a working application."
+                            Some(way) => format!("Make it mine · {} in {} as {}", way.app.split(':').next().unwrap_or(way.app), way.lang, c.host),
                             None if ready_count(cat) == 0 => "Nothing here can be created yet".to_owned(),
                             None => "Pick one".to_owned(),
                         };
@@ -10376,6 +10466,9 @@ impl Ide {
             }
         });
         crate::ui::tour::mark_at(ctx, "explorer", r.response.rect);
+        if refresh {
+            self.demo_seq += 1;
+        }
         // The answer to a Create: made - the dialog goes and the project
         // opens (poll of `created`); refused - it stays, with the reason.
         let done = c.outcome.lock().unwrap().clone();
@@ -10383,6 +10476,7 @@ impl Ide {
             Some(Ok(())) => {
                 self.choosing = None;
                 self.starter_policy_asked = false;
+                self.demos_asked = false;
                 self.domain_filter.clear();
                 return;
             }
@@ -10392,6 +10486,7 @@ impl Ide {
         if (cancel || r.should_close()) && !c.creating {
             self.choosing = None;
             self.starter_policy_asked = false;
+            self.demos_asked = false;
             return;
         }
         if let Some(starter) = go {
@@ -12112,6 +12207,9 @@ mod site_frame {
     /// frames of their own (`PV`), so they and the App's site can both be on
     /// screen.
     const PREVIEW: (&str, u8, &str) = ("cove-file-preview", 2, "#0f1115");
+    /// The explorer's live demo (2026-12-16). Placed only while the explorer
+    /// draws it, and the explorer is the dialog, so `hide` does not apply.
+    const EXPLORE: (&str, u8, &str) = ("cove-explorer-demo", 8, "#fff");
 
     thread_local! {
         static SHOWN: Cell<u8> = const { Cell::new(0) };
@@ -12358,6 +12456,19 @@ mod site_frame {
         place_in(ctx, VIEWER, rect, src);
     }
 
+    /// A new `seq` (Refresh) loads the same address again: the address is
+    /// taken off and put back, which a browser always reloads.
+    pub fn place_explore(ctx: &egui::Context, rect: egui::Rect, src: &str, seq: u64) {
+        if let Some(e) = element(EXPLORE.0) {
+            let seq = seq.to_string();
+            if e.get_attribute("data-seq").as_deref() != Some(seq.as_str()) {
+                let _ = e.remove_attribute("src");
+                let _ = e.set_attribute("data-seq", &seq);
+            }
+        }
+        place_in(ctx, EXPLORE, rect, src);
+    }
+
     /// Two frames for previews, so a file that changed is never shown blank
     /// while it loads (operator, 2026-10-14: "show what was there until we
     /// have reloaded and are ready to show the user the new display"): the
@@ -12450,8 +12561,8 @@ mod site_frame {
         let mut sites = all_site_ids();
         sites.push(LOADER.to_owned());
         let one = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<String>>();
-        for (ids, bit) in [(sites, SITE.1), (one(&[VIEWER.0]), VIEWER.1), (one(&PV), PREVIEW.1)] {
-            if !hide && shown & bit != 0 {
+        for (ids, bit, under) in [(sites, SITE.1, hide), (one(&[VIEWER.0]), VIEWER.1, hide), (one(&PV), PREVIEW.1, hide), (one(&[EXPLORE.0]), EXPLORE.1, false)] {
+            if !under && shown & bit != 0 {
                 continue;
             }
             for id in &ids {
@@ -12463,6 +12574,14 @@ mod site_frame {
             }
         }
     }
+}
+
+/// The explorer's live demo over `rect`, this frame (browser only).
+pub fn explore_frame(ctx: &egui::Context, rect: egui::Rect, src: &str, seq: u64) {
+    #[cfg(target_arch = "wasm32")]
+    site_frame::place_explore(ctx, rect, src, seq);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (ctx, rect, src, seq);
 }
 
 /// After every frame: the live site stays on screen only while the Viewer
@@ -13450,15 +13569,15 @@ fn app_state(s: &crate::api::AppStatus, job: Option<&JobView>, verb: &str) -> (t
 
 /// `offered`: the rows this person may pick (the chooser's filter: platform and
 /// starter policy), so a card names only frameworks its page will offer.
-fn category_card(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
+fn category_card(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, live: usize, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
     let ready = cat.ways.iter().filter(|w| w.starter.is_some() && offered(w)).count();
     // Top-down inside its own column: inside the chooser's horizontal row the
     // card's picture, title and words were laid side by side, and the words
     // got one letter's width (operator's screenshot, 2026-10-24).
-    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| category_card_body(ui, cat, i, w, ready, offered)).inner
+    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| category_card_body(ui, cat, i, w, ready, live, offered)).inner
 }
 
-fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, ready: usize, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
+fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Category, i: usize, w: f32, ready: usize, live: usize, offered: &dyn Fn(&crate::project::starters::Way) -> bool) -> egui::Response {
     egui::Frame::new()
         .fill(theme::surface())
         .stroke(egui::Stroke::new(1.0, theme::pane_brd()))
@@ -13519,6 +13638,11 @@ fn category_card_body(ui: &mut egui::Ui, cat: &crate::project::starters::Categor
                     ui.add(egui::Label::new(RichText::new(format!("{ready} experiments")).size(13.0).color(theme::text())).extend());
                 }
             });
+            // Measured by apps.ndexr.io's last check, never counted from the
+            // starter list (ui/demos.rs).
+            if live > 0 {
+                ui.add(egui::Label::new(RichText::new(format!("● {live} running live - try before you take it")).size(13.0).strong().color(theme::ok())).wrap());
+            }
         })
         .response
         .interact(egui::Sense::click())

@@ -25,3 +25,4 @@ pub(crate) mod tour;
 pub(crate) mod learn;
 pub(crate) mod release;
 pub(crate) mod front;
+pub(crate) mod demos;

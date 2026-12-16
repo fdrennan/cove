@@ -3296,6 +3296,41 @@ const PUSH_VERSIONS: &str = "for f in */.cove-source; do [ -f \"$f\" ] || contin
      git -C \"$d\" remote get-url origin >/dev/null 2>&1 || continue; \
      echo \"$ git push --all --tags ($d)\"; git -C \"$d\" push -q origin --all && git -C \"$d\" push -q origin --tags || { echo \"  not every version of $d was pushed\"; s=1; }; done;";
 
+/// Where a new name may go (operator, 2026-12-16: "if someone else creates a
+/// top level domain then they own it and can build on that domain apart from
+/// *.ndexr.io ... domain heirarchy is managed by those who own it"). One rule
+/// for every name, read from the data: the nearest domain above it that has an
+/// owner decides, and only that owner makes names under it. An apex nobody
+/// holds is the platform's (ndexr.io has no owner row), so only an admin makes
+/// names straight under it; a person's own namespace, <user>.ndexr.io, is a
+/// user_domains row like any other. An apex itself is had by buying it
+/// (registrar.rs REGISTER_R), which records the buyer as its owner.
+/// Before 2026-12-16 anyone could publish an unheld foo.ndexr.io, and nobody
+/// could publish a name under an apex they had bought. "" = allowed.
+/// `done`: names claimed earlier in the same call, theirs already.
+const PLACED_R: &str = r#"
+placed <- function(h, email, done = character()) {
+  other <- tryCatch(reg$domain_owner(h), error = function(e) "")
+  if (length(other) && nzchar(other[[1]]) && tolower(other[[1]]) != tolower(email)) return(paste0(h, " belongs to someone else"))
+  admin <- isTRUE(tryCatch(ud$user_domains_is_admin(email), error = function(e) FALSE))
+  labels <- strsplit(h, ".", fixed = TRUE)[[1]]
+  n <- length(labels)
+  for (k in seq_len(max(n - 2L, 0L)) + 1L) {
+    up <- paste(labels[k:n], collapse = ".")
+    if (up %in% done) return("")
+    o <- tryCatch(reg$domain_owner(up), error = function(e) "")
+    if (length(o) && nzchar(o[[1]])) {
+      if (tolower(o[[1]]) == tolower(email)) return("")
+      return(paste0(h, " is under ", up, ", which belongs to someone else - only its owner makes names under it"))
+    }
+  }
+  if (admin) return("")
+  if (n <= 2L) return(paste0(h, ": a name of your own is bought from Projects first - type it there to see its price"))
+  apex <- paste(tail(labels, 2L), collapse = ".")
+  paste0(h, " is not under a domain of yours - names straight under ", apex, " are the platform's and only an admin makes them; put it under one of yours, like ", labels[[1]], ".<your username>.", apex)
+}
+"#;
+
 /// Register `hosts` as `owner`'s, in order (a paradigm parent before its
 /// project): each one already theirs, or under a domain of theirs (never a
 /// bare apex like ndexr.io), and owned by no one else - a name someone else
@@ -3315,11 +3350,8 @@ done <- character()
 for (h in hosts) {
   if (!grepl("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", h)) out(list(error = paste0(h, ": not a domain name")))
   if (isTRUE(ud$user_domains_owns(email, h))) { done <- c(done, h); next }
-  other <- tryCatch(reg$domain_owner(h), error = function(e) NULL)
-  if (length(other) && nzchar(other[[1]]) && tolower(other[[1]]) != tolower(email)) out(list(error = paste0(h, " belongs to someone else")))
-  labels <- strsplit(h, ".", fixed = TRUE)[[1]]
-  ups <- if (length(labels) > 3) vapply(2:(length(labels) - 2), function(k) paste(labels[k:length(labels)], collapse = "."), "") else character()
-  if (!any(vapply(ups, function(u) isTRUE(ud$user_domains_owns(email, u)) || u %in% done, logical(1)))) out(list(error = paste0(h, " is not under a domain of yours")))
+  why <- placed(h, email, done)
+  if (nzchar(why)) out(list(error = why))
   r <- tryCatch(ud$user_domains_add(email, h), error = function(e) e)
   if (inherits(r, "error")) out(list(error = conditionMessage(r)))
   done <- c(done, h)
@@ -3347,25 +3379,26 @@ email <- tryCatch({
   if (nrow(r)) r$email[[1]] else ""
 }, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
-# Beyond ndexr.io only a name already theirs: one bought from Projects on an
-# admin's yes (registrar.rs) - never a name nobody has paid for.
-if (!grepl("\\.ndexr\\.io$", h) && !isTRUE(ud$user_domains_owns(email, h))) out(list(error = paste0(h, ": a name of your own is bought from Projects first - type it there to see its price")))
-other <- tryCatch(reg$domain_owner(h), error = function(e) "")
-if (length(other) && nzchar(other[[1]]) && tolower(other[[1]]) != tolower(email)) out(list(error = paste0(h, " belongs to someone else")))
-# A project under a domain is the domain owner's to make (operator, 2026-10-19:
-# "create projects for any subdomain under their domain even if they havent
-# subscribed"): every parent up to ndexr.io must be theirs or nobody's -
-# x.someone.ndexr.io is not another person's to take.
-parts <- strsplit(h, ".", fixed = TRUE)[[1]]
-if (length(parts) > 3) for (i in 2:(length(parts) - 2)) {
-  up <- paste(parts[i:length(parts)], collapse = ".")
-  o <- tryCatch(reg$domain_owner(up), error = function(e) "")
-  if (length(o) && nzchar(o[[1]]) && tolower(o[[1]]) != tolower(email)) out(list(error = paste0(h, " is under ", up, ", which belongs to someone else")))
+if (!isTRUE(ud$user_domains_owns(email, h))) {
+  why <- placed(h, email)
+  if (nzchar(why)) out(list(error = why))
 }
 res <- tryCatch(sp$provision_start(h, email, access = access, category = "Cove"), error = function(e) e)
 if (inherits(res, "error")) out(list(error = conditionMessage(res)))
 out(list(host = h, run = if (is.list(res) && !is.null(res$id)) as.character(res$id) else ""))
 "#;
+
+/// `script` with `placed()` defined after its `box::use` line, where `ud` and
+/// `reg` exist.
+fn with_placed(script: &str) -> String {
+    match script.find("box::use(") {
+        Some(at) => {
+            let end = script[at..].find('\n').map_or(script.len(), |e| at + e + 1);
+            format!("{}{PLACED_R}{}", &script[..end], &script[end..])
+        }
+        None => format!("{PLACED_R}{script}"),
+    }
+}
 
 pub fn publish_as(owner: &str, host: &str) -> Result<String, String> {
     publish_with(owner, host, "login")
@@ -3386,7 +3419,7 @@ pub fn publish_with(owner: &str, host: &str, access: &str) -> Result<String, Str
     if let Some(m) = crate::api::posit_mark(&h) {
         return Err(crate::api::posit_mark_words(&h, m));
     }
-    let v = platform_r_as(owner, "publish.R", PUBLISH_R, &[&h, access], 120)?;
+    let v = platform_r_as(owner, "publish.R", &with_placed(PUBLISH_R), &[&h, access], 120)?;
     Ok(v["host"].as_str().unwrap_or(&h).to_owned())
 }
 
@@ -3395,7 +3428,7 @@ pub fn claim_as(owner: &str, hosts: &[String]) -> Result<Vec<String>, String> {
         return Err("name one to eight domains to register".into());
     }
     let args: Vec<&str> = hosts.iter().map(|h| h.trim()).collect();
-    let v = platform_r_as(owner, "claim.R", CLAIM_R, &args, 45)?;
+    let v = platform_r_as(owner, "claim.R", &with_placed(CLAIM_R), &args, 45)?;
     Ok(v["claimed"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default())
 }
 
