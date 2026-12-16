@@ -29,6 +29,9 @@ use crate::ui::kit::theme;
 
 #[cfg(target_arch = "wasm32")]
 mod frames;
+pub(crate) mod layout;
+
+use layout::{Arrange, Layout};
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
@@ -80,12 +83,14 @@ pub struct SitesWall {
     /// Every site, as a list (app.rs connect_view), instead of the open tabs.
     pub all: bool,
     grid: bool,
-    /// Tiles across: 0 lets the width decide (operator, 2026-11-27: "need to
-    /// be able to change the grid size of the sites").
-    cols: usize,
-    /// Tile height: 0 small, 1 medium, 2 large, 3 fit the screen (Grid's
-    /// own size until it is picked).
-    size: Option<u8>,
+    /// The windows, as Cove's tabs have them (layout.rs): read from egui's
+    /// saved memory on first use and written back on every change.
+    layout: Option<Layout>,
+    /// A site being dragged to another window.
+    drag: Option<String>,
+    /// A site or a border is moving: the pages step aside (a page under the
+    /// pointer would take the drag).
+    moving: bool,
     /// How small each page is drawn: it lays out as if its tile were 1/zoom
     /// as big, then is scaled to fit, so a tile shows the page and not only its
     /// header (operator, 2026-11-27: "we are losing out on so much information
@@ -94,6 +99,8 @@ pub struct SitesWall {
     lens: HashMap<String, Lens>,
     tiles: HashMap<String, Tile>,
     pub find: String,
+    /// A preset asked for from the bar or the View ⋯, laid out next frame.
+    arrange: Option<Arrange>,
     /// This frame's pages are still previews (a phone's Grid): a drag over
     /// one scrolls the wall, a tap opens it in Focus.
     preview: bool,
@@ -123,9 +130,10 @@ impl SitesWall {
             .inner
         };
         let it = |w: String, tip: &str, on: bool| (w, tip.to_owned(), on, true);
-        let cols: Vec<_> = (0..=6usize).map(|c| it(if c == 0 { "Auto".into() } else { c.to_string() }, if c == 0 { "as many as the width fits" } else { "tiles across" }, self.cols == c)).collect();
-        if let Some(i) = line(ui, "Across", &cols) {
-            self.cols = i;
+        let ways = [("Focus", "the selected site large, the others stacked beside it"), ("Grid", "every site its own window, evenly"), ("One window", "every site a tab of one window")];
+        let wi: Vec<_> = ways.iter().map(|(w, t)| it((*w).to_owned(), t, false)).collect();
+        if let Some(i) = line(ui, "Arrange", &wi) {
+            self.arrange = Some([Arrange::Focus, Arrange::Grid, Arrange::Tabs][i]);
         }
         let zoom = self.zoom.unwrap_or(0.67);
         let zs = [1.0f32, 0.8, 0.67, 0.5, 0.4];
@@ -133,11 +141,8 @@ impl SitesWall {
         if let Some(i) = line(ui, "Zoom", &zi) {
             self.zoom = Some(zs[i]);
         }
-        let now_size = self.size.unwrap_or(if self.grid { 3 } else { 1 });
-        let si: Vec<_> = [("S", "small tiles"), ("M", "medium tiles"), ("L", "large tiles"), ("Fit", "every row in the screen's height")].iter().enumerate().map(|(i, (w, t))| it((*w).to_owned(), t, now_size == i as u8)).collect();
-        if let Some(i) = line(ui, "Height", &si) {
-            self.size = Some(i as u8);
-        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Drag a site's name onto another window to put them together, or onto a window's edge for a column or a window of its own. Drag the borders to size them; double-click one to even them out.").size(12.5).color(theme::text()));
     }
 
     /// The wall. `open`: the open tabs, in order, as DomainInfo (a tab with
@@ -161,11 +166,15 @@ impl SitesWall {
             {
                 let r = tb.right();
                 bar::more(r, "tiles across, page zoom and tile height", |ui| self.view_menu(ui));
+                // On a computer the two are presets of the windows below:
+                // they lay the sites out, and the person moves them on from there.
                 if bar::toggle(r, &ctl::SITES_GRID, self.grid, Weight::Secondary).clicked() {
                     self.grid = true;
+                    self.arrange = Some(Arrange::Grid);
                 }
                 if bar::toggle(r, &ctl::SITES_FOCUS, !self.grid, Weight::Secondary).clicked() {
                     self.grid = false;
+                    self.arrange = Some(Arrange::Focus);
                 }
             }
             let mut l = tb.left();
@@ -258,51 +267,154 @@ impl SitesWall {
             ctx.request_repaint_after(std::time::Duration::from_millis(1000));
             return act;
         }
-        let cols = if self.cols > 0 { self.cols } else if phone { 1 } else if self.grid { ((area.width() / 460.0).floor() as usize).clamp(1, 3) } else { ((area.width() / 380.0).floor() as usize).clamp(1, 4) };
-        egui::ScrollArea::vertical().id_salt("sites-wall").auto_shrink([false, false]).show(ui, |ui| {
-            let clip = ui.clip_rect();
-            let w = ui.available_width();
-            let mut i = 0;
-            // Focus: the selected one across the width, most of the height.
-            if !self.grid && active.is_some() && !phone {
-                // Alone, it takes the whole height; with others, most of it.
-                let h = if order.len() == 1 { (area.height() - 4.0).max(320.0) } else { (area.height() * 0.62).max(320.0) };
-                let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
-                let (host, d) = order[0];
-                if let Some(a) = self.tile(ui, ctx, backend, r, clip, host, d.as_ref(), true, now) {
-                    act = Some(a);
-                }
-                ui.add_space(gap);
-                i = 1;
-            }
-            let rest = &order[i..];
-            let rows = rest.len().div_ceil(cols);
-            // Fit: every row of what is left in the height there is.
-            let room = if i == 1 { area.height() * 0.38 - gap } else { area.height() };
-            let fit = (room - gap * (rows.max(1) as f32 - 1.0)) / rows.max(1) as f32;
-            let h = match self.size {
-                Some(0) => 220.0,
-                Some(1) => 340.0,
-                Some(2) => 520.0,
-                Some(_) => fit.max(200.0),
-                // A phone's Grid: previews, several to a screen.
-                None if phone => 300.0,
-                None if self.grid => fit.max(260.0),
-                None => 280.0,
-            };
-            for chunk in rest.chunks(cols) {
-                let (row, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
-                let tw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
-                for (k, (host, d)) in chunk.iter().enumerate() {
-                    let r = egui::Rect::from_min_size(egui::pos2(row.left() + k as f32 * (tw + gap), row.top()), egui::vec2(tw, h));
+        if phone {
+            // A phone's Grid: still previews down one scrolling column.
+            egui::ScrollArea::vertical().id_salt("sites-wall").auto_shrink([false, false]).show(ui, |ui| {
+                let clip = ui.clip_rect();
+                let w = ui.available_width();
+                for (host, d) in &order {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 300.0), Sense::hover());
                     if let Some(a) = self.tile(ui, ctx, backend, r, clip, host, d.as_ref(), Some(host.as_str()) == active, now) {
                         act = Some(a);
                     }
+                    ui.add_space(gap);
                 }
-                ui.add_space(gap);
-            }
-        });
+            });
+        } else if let Some(a) = self.windows(ui, ctx, backend, open, active, now) {
+            act = Some(a);
+        }
         ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        act
+    }
+
+    /// The wall on a computer: the open sites in windows, laid out and moved
+    /// as Cove's tabs are (layout.rs). A window with more than one site has
+    /// a strip of their names over it; any site's name drags it; the borders
+    /// drag, and a double-click evens them.
+    fn windows(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, now: f64) -> Option<WallAct> {
+        let mut act = None;
+        let key = egui::Id::new("sites-layout");
+        let hosts: Vec<String> = open.iter().map(|(h, _)| h.clone()).collect();
+        let mut g = match self.layout.take() {
+            Some(g) => g,
+            None => ctx.data_mut(|d| d.get_persisted::<Layout>(key)).unwrap_or_default(),
+        };
+        let before = g.clone();
+        if let Some(how) = self.arrange.take() {
+            g = Layout::arranged(&hosts, active, how);
+        }
+        g.sync(&hosts, active);
+        if let Some(a) = active {
+            g.bring(a);
+        }
+        let area = ui.available_rect_before_wrap();
+        ui.allocate_rect(area, Sense::hover());
+        const GAP: f32 = 10.0;
+        const STRIP: f32 = 30.0;
+        let (wins, gaps) = g.rects(area, GAP);
+        let mut strips = Vec::new();
+        let clip = ui.clip_rect();
+        for &(at, r) in &wins {
+            let Some(w) = g.win(at).cloned() else { continue };
+            let shown = w.shown().unwrap_or_default().to_owned();
+            let mut tile_r = r;
+            if w.sites.len() > 1 {
+                // The window's sites as tabs; the one shown in bold with a bar under it.
+                let sr = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), STRIP));
+                strips.push((at, sr));
+                tile_r = egui::Rect::from_min_max(egui::pos2(r.left(), sr.bottom() + 2.0), r.max);
+                let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(sr).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("sites-strip", at)));
+                sui.set_clip_rect(sr.intersect(clip));
+                sui.spacing_mut().item_spacing.x = 0.0;
+                for h in &w.sites {
+                    let (resp, _) = theme::tab(&mut sui, h, *h == shown, None, false);
+                    let resp = resp.interact(Sense::click_and_drag());
+                    if resp.drag_started() {
+                        self.drag = Some(h.clone());
+                    }
+                    if resp.on_hover_text(format!("{h} - click to show it here, drag it to another window or a window's edge")).clicked() {
+                        g.bring(h);
+                        act = Some(WallAct::Select(h.clone()));
+                    }
+                }
+            }
+            let d = open.iter().find(|(h, _)| *h == shown).and_then(|(_, d)| d.as_ref());
+            if let Some(a) = self.tile(ui, ctx, backend, tile_r, clip, &shown, d, Some(shown.as_str()) == active, now) {
+                act = Some(a);
+            }
+        }
+        // The borders, after the windows so they win the pointer at their edges.
+        let mut splitting = false;
+        for (gap_r, upright, c, i) in gaps {
+            let id = egui::Id::new(("sites-split", upright, c, i));
+            let handle = ui.interact(gap_r.expand2(if upright { egui::vec2(4.0, 0.0) } else { egui::vec2(0.0, 4.0) }), id, Sense::click_and_drag());
+            let lit = handle.hovered() || handle.dragged();
+            if lit {
+                ctx.set_cursor_icon(if upright { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+            }
+            if handle.dragged() {
+                splitting = true;
+                if let Some(p) = ctx.pointer_interact_pos() {
+                    g.split_to(area, GAP, upright, c, i, p);
+                }
+            }
+            if handle.double_clicked() {
+                g.split_even(upright, c);
+            }
+            // A grip in the middle of every border: something to take hold of.
+            let bar = if upright { egui::vec2(3.0, 36.0) } else { egui::vec2(36.0, 3.0) };
+            ui.painter().rect_filled(egui::Rect::from_center_size(gap_r.center(), bar), 1.5, if lit { theme::primary() } else { theme::pane_brd() });
+        }
+        // A site being dragged: the layout it would make, drawn over the
+        // windows, and the move once it is let go (Esc leaves it).
+        if let Some(h) = self.drag.clone() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let p = ctx.pointer_latest_pos().filter(|p| area.contains(*p));
+            let target = p.and_then(|p| g.drop_at(&h, &wins, &strips, p));
+            if let (Some(p), Some(d)) = (p, target) {
+                let after = g.dropped(&h, d);
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("sites-drop")));
+                let (rs, _) = after.rects(area, GAP);
+                let lands = after.find(&h);
+                for (at, r) in rs {
+                    let r = r.shrink(1.0);
+                    if Some(at) == lands {
+                        painter.rect_filled(r, 12.0, theme::primary().gamma_multiply(0.16));
+                        painter.rect_stroke(r, 12.0, egui::Stroke::new(2.0, theme::primary()), egui::StrokeKind::Inside);
+                    } else {
+                        painter.rect_stroke(r, 12.0, egui::Stroke::new(1.0, theme::primary().gamma_multiply(0.35)), egui::StrokeKind::Inside);
+                    }
+                }
+                // What happens, in words: the operator is colour blind.
+                let what = match d {
+                    crate::ui::ide::dock::Drop::Join(..) => format!("{h} · into this window"),
+                    crate::ui::ide::dock::Drop::Col(_) => format!("{h} · new column"),
+                    crate::ui::ide::dock::Drop::Row(..) => format!("{h} · new window"),
+                };
+                let gl = painter.layout_no_wrap(what, egui::FontId::proportional(12.5), theme::text_strong());
+                let size = gl.size() + egui::vec2(16.0, 8.0);
+                let at = egui::pos2((p.x + 12.0).min(area.right() - size.x), if p.y + 10.0 + size.y > area.bottom() { p.y - 10.0 - size.y } else { p.y + 10.0 });
+                let b = egui::Rect::from_min_size(at, size);
+                painter.rect_filled(b, 4.0, theme::surface_hi());
+                painter.rect_stroke(b, 4.0, egui::Stroke::new(1.0, theme::text_strong()), egui::StrokeKind::Inside);
+                painter.galley(b.min + egui::vec2(8.0, 4.0), gl, theme::text_strong());
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.drag = None;
+            } else if !ctx.input(|i| i.pointer.any_down()) {
+                if let Some(d) = target {
+                    g = g.dropped(&h, d);
+                    act = Some(WallAct::Select(h.clone()));
+                }
+                self.drag = None;
+            }
+            ctx.request_repaint();
+        }
+        self.moving = splitting || self.drag.is_some();
+        if g != before {
+            ctx.data_mut(|d| d.insert_persisted(key, g.clone()));
+        }
+        self.layout = Some(g);
         act
     }
 
@@ -356,11 +468,18 @@ impl SitesWall {
         if let Some(d) = d {
             crate::ui::kit::frameworks::icon(&mut bui, &d.framework, 16.0);
         }
-        let name = bui.add(egui::Label::new(RichText::new(host).font(theme::display(14.0)).color(theme::text_strong())).truncate().sense(Sense::click()));
+        let name = bui.add(egui::Label::new(RichText::new(host).font(theme::display(14.0)).color(theme::text_strong())).truncate().sense(Sense::click_and_drag()));
+        // The name is the handle: drag it to another window or an edge (layout.rs).
+        if name.drag_started() && !self.preview {
+            self.drag = Some(host.to_owned());
+        }
+        if name.hovered() && !self.preview {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
         if selected {
             theme::selected_bar(&bui.painter().with_clip_rect(clip), name.rect.expand2(egui::vec2(0.0, 4.0)));
         }
-        if name.on_hover_text(if selected { format!("{host} is the selected tab") } else { format!("make {host} the selected tab") }).clicked() && !selected {
+        if name.on_hover_text(if selected { format!("{host} is the selected tab - drag its name to move it") } else { format!("make {host} the selected tab - drag its name to move it") }).clicked() && !selected {
             act = Some(WallAct::Select(host.to_owned()));
         }
         // Its state as a word, a filled dot for running and a ring for
@@ -389,6 +508,11 @@ impl SitesWall {
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min)).id_salt(("tile-body", host)));
         cui.set_clip_rect(body.intersect(clip));
         match (lens, d) {
+            // While a site or a border moves, the pages step aside: a page
+            // under the pointer would take the drag from the wall.
+            (Lens::Site, _) if self.moving => {
+                cui.label(RichText::new("Moving…").size(13.0).color(theme::text()));
+            }
             (Lens::Site, _) => {
                 site(&mut cui, ctx, backend, t, body, clip, host, zoom, self.preview);
                 // The preview takes no touches: a tap on it reaches here.

@@ -149,7 +149,7 @@ fn solo_url(t: Tab) -> Option<String> {
 }
 
 fn no_grid() -> Grid {
-    Grid { cols: Vec::new(), widths: Vec::new(), heights: Vec::new() }
+    Grid { cols: Vec::new(), widths: Vec::new(), heights: Vec::new(), bar: Vec::new() }
 }
 
 /// Cove's modes, one at a time (header mode_tabs).
@@ -1951,7 +1951,7 @@ impl App {
         let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(1100.0);
         let h = if phone { screen.height() - 76.0 } else { (screen.height() - 120.0).min(720.0) };
         let mut open = true;
-        let mut window = egui::Window::new(t.name()).id(egui::Id::new(("bar-window", t))).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
+        let mut window = egui::Window::new(t.name()).id(egui::Id::new(("bar-window", t.name()))).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
         window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([360.0f32.min(w), 240.0f32.min(h)]) };
         let mut close = false;
         let mut dock = false;

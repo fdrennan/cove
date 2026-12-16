@@ -85,7 +85,8 @@ impl Default for Grid {
             front: Some(Tab::App),
         };
         Grid {
-            cols: vec![vec![Win::of(Tab::Agents)], vec![Win::of(Tab::Files), Win::of(Tab::Editor)], vec![right]],
+            // Tree beside Files, behind it (structure.rs, 2026-12-15).
+            cols: vec![vec![Win::of(Tab::Agents)], vec![Win { tabs: vec![Tab::Files, Tab::Tree], front: Some(Tab::Files) }, Win::of(Tab::Editor)], vec![right]],
             widths: vec![0.27, 0.31, 0.42],
             heights: vec![vec![1.0], vec![0.45, 0.55], vec![1.0]],
             bar: default_bar(),
@@ -447,7 +448,7 @@ pub(crate) mod tests {
     fn the_default_is_agents_files_over_editor_and_app() {
         let mut g = Grid::default();
         assert_eq!(tabs(&g)[0], vec![vec![Tab::Agents]]);
-        assert_eq!(tabs(&g)[1], vec![vec![Tab::Files], vec![Tab::Editor]]);
+        assert_eq!(tabs(&g)[1], vec![vec![Tab::Files, Tab::Tree], vec![Tab::Editor]]);
         assert_eq!(g.win((2, 0)).unwrap().front, Some(Tab::App));
         let before = g.clone();
         g.mend();

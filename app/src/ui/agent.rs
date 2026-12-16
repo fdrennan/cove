@@ -1182,17 +1182,13 @@ impl AgentPane {
             return None;
         }
         let mut act: Option<(usize, i8)> = None;
-        let mut at_once = at_once(ui.ctx());
         egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let when = if q.len() == 1 { "it goes when the run going ends".to_owned() } else { format!("all {} go together when the run going ends, each its own request", q.len()) };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.checkbox(&mut at_once, RichText::new("Always run at once").size(12.0).color(theme::text()))
-                        .on_hover_text("from now on, a message sent while a run is going starts its own run beside it instead of waiting here");
-                });
-            });
+            // Queue or run at once is chosen in the bar above the box
+            // (operator, 2026-12-16: "could just as well be up there with
+            // opus auto 1 min").
+            ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
             for (i, text) in q.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).size(12.5).color(theme::text_strong()));
@@ -1215,7 +1211,6 @@ impl AgentPane {
                 });
             }
         });
-        set_at_once(ui.ctx(), at_once);
         let mut now = None;
         if let Some((i, how)) = act {
             let mut s = self.st.lock().unwrap();
@@ -2247,8 +2242,16 @@ impl AgentPane {
                 crate::ui::tour::mark(ui, id, at);
             }
             picker.on_hover_text(format!("{mode}: {tip}"));
-            // How often Listen hands over a piece, beside the mode it works with.
+            // What a message sent while a run goes does: waits, or runs at
+            // once beside it. In the bar with the model and the mode
+            // (operator, 2026-12-16), in words, not a checkbox in the queue.
+            if !narrow {
+                send_when_picker(ui, self.ns());
+            }
+            // How often Listen hands over a piece, beside the mode it works
+            // with, and named: "1 min" alone said nothing (operator, 2026-12-16).
             if self.listen.is_some() && !narrow {
+                ui.label(RichText::new("Listen").size(11.5).color(theme::text()));
                 crate::ui::agent::voice::piece_field(ui, &mut self.listen_secs, self.listen_left);
             }
             // The thread put away or brought back; while away, a run going
@@ -2268,7 +2271,9 @@ impl AgentPane {
                 let (mut fold, mut thread) = (false, false);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
-                    bar::more(ui, "more: what it is about, Listen, fold, the thread", |ui| {
+                    bar::more(ui, "more: what it is about, sending while busy, Listen, fold, the thread", |ui| {
+                        send_when_rows(ui);
+                        ui.separator();
                         if about {
                             ui.label(RichText::new("About").size(11.5).color(theme::text()));
                             focus_rows(ui, focus, &file, &folder);
@@ -2295,13 +2300,25 @@ impl AgentPane {
                 }
                 return;
             }
-            // Icons named in their tips, as every bar's (operator,
-            // 2026-12-04: "hide thread (better icon like the rest of the bar)").
-            if bar::button(ui, &crate::ui::kit::icons::ctl::FOLD_MESSAGE, bar::Weight::Icon).clicked() {
+            // Fold and the thread switch in the ⋯, each with its word: as two
+            // bare icons (˄ and a box) nobody could tell what they did
+            // (operator, 2026-12-16: "idk what that means").
+            let short_pane = self.short_pane;
+            let (mut fold, mut thread) = (false, false);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(4.0);
+                bar::more(ui, "more: fold this panel, show or hide the thread", |ui| {
+                    fold |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::FOLD_MESSAGE, true);
+                    // A short pane has no room for the thread: no switch to offer.
+                    if !short_pane {
+                        thread |= bar::menu_item(ui, &thread_ctl, true);
+                    }
+                });
+            });
+            if fold {
                 self.exec_folded = true;
             }
-            // A short pane has no room for the thread: no switch to offer.
-            if !self.short_pane && bar::button(ui, &thread_ctl, bar::Weight::Icon).clicked() {
+            if thread {
                 self.thread_folded = !self.thread_folded;
             }
         });
@@ -2953,6 +2970,33 @@ fn at_once(ctx: &egui::Context) -> bool {
 
 fn set_at_once(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::new("agent-send-at-once"), on));
+}
+
+/// The two ways a message sent during a run can go: (at once, word, tip).
+const SEND_WHEN: [(bool, &str, &str); 2] = [
+    (false, "Queue while busy", "a message sent while a run is going waits, and goes when it ends · Ctrl+Enter runs one at once"),
+    (true, "Run at once", "a message sent while a run is going starts its own run beside it · Ctrl+Enter queues one"),
+];
+
+/// The bar's picker for SEND_WHEN.
+fn send_when_picker(ui: &mut egui::Ui, ns: &str) {
+    let on = at_once(ui.ctx());
+    let (_, word, tip) = SEND_WHEN.iter().find(|(a, _, _)| *a == on).copied().unwrap_or(SEND_WHEN[0]);
+    egui::ComboBox::from_id_salt(("agent-send-when", ns))
+        .width(118.0)
+        .selected_text(RichText::new(word).size(11.5))
+        .show_ui(ui, send_when_rows)
+        .response
+        .on_hover_text(tip);
+}
+
+/// SEND_WHEN as menu rows: the picker's, and the phone's ⋯.
+fn send_when_rows(ui: &mut egui::Ui) {
+    let mut on = at_once(ui.ctx());
+    for (a, word, tip) in SEND_WHEN {
+        ui.selectable_value(&mut on, a, word).on_hover_text(tip);
+    }
+    set_at_once(ui.ctx(), on);
 }
 
 #[cfg(test)]
