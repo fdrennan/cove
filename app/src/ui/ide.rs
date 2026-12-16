@@ -10128,7 +10128,7 @@ impl Ide {
         let margin: i8 = if phone { 10 } else { 16 };
         // A category's page beside its live demo where a page can be framed
         // (the browser) and there is room for both (2026-12-16).
-        let two = cfg!(target_arch = "wasm32") && screen >= 1000.0;
+        let two = screen >= 1000.0 && crate::ui::demos::can_frame();
         let w = (screen - 2.0 * f32::from(margin) - if phone { 12.0 } else { 32.0 }).clamp(240.0, if c.cat.is_none() { 1120.0 } else if two { 1400.0 } else { 860.0 });
         let mut go: Option<&'static str> = None;
         let mut cancel = false;

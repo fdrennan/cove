@@ -98,6 +98,21 @@ pub fn live_count<'a>(demos: &Demos, starters: impl Iterator<Item = &'a str>) ->
     starters.filter(|s| all.get(*s).is_some_and(|d| d.state == "live")).count()
 }
 
+/// The demos let only *.ndexr.io pages frame them (their CSP
+/// frame-ancestors), so a Cove served anywhere else - a self-run server, a
+/// loopback - gets a tab per demo instead of a preview that stays white
+/// (measured 2026-12-16 from 127.0.0.1: ERR_BLOCKED_BY_RESPONSE).
+pub fn can_frame() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window().and_then(|w| w.location().hostname().ok()).is_some_and(|h| h == "ndexr.io" || h.ends_with(".ndexr.io"))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
 /// The status, as one line: "● Live".
 pub fn badge(ui: &mut egui::Ui, demos: &Demos, starter: &str, size: f32) {
     let (mark, words, c) = status(demos, starter);
