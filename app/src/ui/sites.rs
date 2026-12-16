@@ -76,6 +76,8 @@ struct Tile {
 /// one when it is not).
 pub enum WallAct {
     Select(String),
+    /// A site's tab closed with its ×, as in the project tabs.
+    Close(String),
 }
 
 #[derive(Default)]
@@ -148,7 +150,8 @@ impl SitesWall {
     /// The wall. `open`: the open tabs, in order, as DomainInfo (a tab with
     /// none - not one of this person's sites yet - shows by name);
     /// `active`: the selected tab; `every`: every site, for the search.
-    pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, every: &[DomainInfo]) -> Option<WallAct> {
+    /// `paused`: the open sites whose live reload is paused (their tabs show ⏸).
+    pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, every: &[DomainInfo], paused: &[String]) -> Option<WallAct> {
         let mut act = None;
         let now = ctx.input(|i| i.time);
         // One bar for every screen (operator, 2026-11-29: "improve the views
@@ -280,7 +283,7 @@ impl SitesWall {
                     ui.add_space(gap);
                 }
             });
-        } else if let Some(a) = self.windows(ui, ctx, backend, open, active, now) {
+        } else if let Some(a) = self.windows(ui, ctx, backend, open, active, now, paused) {
             act = Some(a);
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(1000));
@@ -291,7 +294,7 @@ impl SitesWall {
     /// as Cove's tabs are (layout.rs). A window with more than one site has
     /// a strip of their names over it; any site's name drags it; the borders
     /// drag, and a double-click evens them.
-    fn windows(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, now: f64) -> Option<WallAct> {
+    fn windows(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, open: &[(String, Option<DomainInfo>)], active: Option<&str>, now: f64, paused: &[String]) -> Option<WallAct> {
         let mut act = None;
         let key = egui::Id::new("sites-layout");
         let hosts: Vec<String> = open.iter().map(|(h, _)| h.clone()).collect();
@@ -322,17 +325,33 @@ impl SitesWall {
                 // The window's sites as tabs; the one shown in bold with a bar under it.
                 let sr = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), STRIP));
                 strips.push((at, sr));
-                tile_r = egui::Rect::from_min_max(egui::pos2(r.left(), sr.bottom() + 2.0), r.max);
-                let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(sr).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("sites-strip", at)));
+                tile_r = egui::Rect::from_min_max(egui::pos2(r.left(), sr.bottom()), r.max);
+                // Drawn as the project tabs are (operator, 2026-12-16: "multi
+                // site tabs should look similar to domain tabs"): the bar's
+                // ground, each site's mark and name, the one shown joined to
+                // the window under it with a bar along its top, × to close.
+                ui.painter().rect_filled(sr, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::ground());
+                let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(sr).layout(egui::Layout::left_to_right(egui::Align::Max)).id_salt(("sites-strip", at)));
                 sui.set_clip_rect(sr.intersect(clip));
-                sui.spacing_mut().item_spacing.x = 0.0;
+                sui.spacing_mut().item_spacing.x = 6.0;
+                // Room for the first tab's left flare.
+                sui.add_space(6.0);
                 for h in &w.sites {
-                    let (resp, _) = theme::tab(&mut sui, h, *h == shown, None, false);
-                    let resp = resp.interact(Sense::click_and_drag());
+                    let d = open.iter().find(|(o, _)| o == h).and_then(|(_, d)| d.as_ref());
+                    let paused = paused.contains(h);
+                    let tw = crate::ui::ide::tab_width(&sui, h, paused).min((sr.width() - 12.0).max(80.0));
+                    let r = crate::ui::ide::project_tab(&mut sui, h, d, *h == shown, false, paused, 0, tw, false);
+                    if r.close {
+                        act = Some(WallAct::Close(h.clone()));
+                        continue;
+                    }
+                    let resp = r.resp;
                     if resp.drag_started() {
                         self.drag = Some(h.clone());
                     }
-                    if resp.on_hover_text(format!("{h} - click to show it here, drag it to another window or a window's edge")).clicked() {
+                    if resp.middle_clicked() {
+                        act = Some(WallAct::Close(h.clone()));
+                    } else if resp.on_hover_text(format!("{h} - click to show it here, drag it to another window or a window's edge · middle-click: close")).clicked() {
                         g.bring(h);
                         act = Some(WallAct::Select(h.clone()));
                     }

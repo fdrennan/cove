@@ -135,19 +135,35 @@ pub fn amber() -> Color32 {
 pub fn ok() -> Color32 {
     vision_color(Role::Ok).unwrap_or_else(|| rgb(pal().ok))
 }
-/// A tab whose agent is at work: a soft glow that breathes, in the working
-/// colour (warn, as the Agents tab's light while a turn runs), with an outline
-/// round the whole tab - a shape the tab in front never has (its mark is a
-/// bar at one edge). Operator, 2026-12-07: a still wash "looks too much like
-/// its selected, it should lightly pulse or glow and be an obviously
-/// different color". The running dot stays as well.
+/// A tab whose agent is at work: a dashed outline round the whole tab that
+/// moves, in the strong text colour - a shape and motion the tab in front
+/// never has (its mark is a solid bar at one edge and its fill). Operator,
+/// 2026-12-07: a still wash "looks too much like its selected, it should
+/// lightly pulse or glow and be an obviously different color"; then
+/// 2026-12-16, of the amber glow that replaced it: "difficult to tell apart
+/// but also kind of ugly". No hue carries it, so it reads the same to the
+/// colour blind, and it sits on any site's icon without muddying it.
 pub fn working_glow(ui: &egui::Ui, p: &egui::Painter, rect: egui::Rect, corners: egui::CornerRadius) {
-    let t = ui.input(|i| i.time);
-    // 0..1 and back over 2.4 s: slow enough to look smooth at ANIM_FRAME.
-    let k = ((t * std::f64::consts::TAU / 2.4).sin() as f32) * 0.5 + 0.5;
-    let c = warn();
-    p.rect_filled(rect, corners, c.gamma_multiply(0.08 + 0.14 * k));
-    p.rect_stroke(rect.shrink(1.0), corners, egui::Stroke::new(1.5, c.gamma_multiply(0.45 + 0.45 * k)), egui::StrokeKind::Inside);
+    let t = ui.input(|i| i.time) as f32;
+    let r = rect.shrink(1.5);
+    // The outline as a closed path: each corner its own radius.
+    let mut path: Vec<egui::Pos2> = Vec::with_capacity(32);
+    let corner = |path: &mut Vec<egui::Pos2>, c: egui::Pos2, rad: f32, from: f32| {
+        for k in 0..=4 {
+            let a = (from + 90.0 * k as f32 / 4.0).to_radians();
+            path.push(c + rad * egui::vec2(a.cos(), a.sin()));
+        }
+    };
+    let rad = |v: u8| f32::from(v).min(r.width() / 2.0).min(r.height() / 2.0);
+    let (nw, ne, se, sw) = (rad(corners.nw), rad(corners.ne), rad(corners.se), rad(corners.sw));
+    corner(&mut path, r.left_top() + egui::vec2(nw, nw), nw, 180.0);
+    corner(&mut path, r.right_top() + egui::vec2(-ne, ne), ne, 270.0);
+    corner(&mut path, r.right_bottom() + egui::vec2(-se, -se), se, 0.0);
+    corner(&mut path, r.left_bottom() + egui::vec2(sw, -sw), sw, 90.0);
+    path.push(path[0]);
+    // 5 on, 4 off, marching 12 px a second.
+    let offset = (t * 12.0) % 9.0;
+    p.extend(egui::Shape::dashed_line_with_offset(&path, egui::Stroke::new(1.5, text_strong().gamma_multiply(0.85)), &[5.0], &[4.0], offset));
     animate(ui.ctx());
 }
 

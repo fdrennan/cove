@@ -115,6 +115,12 @@ fn forget_keys() {
     *VALUES.lock().unwrap() = None;
 }
 
+/// How long a read waits on the AWS CLI. Each call is a Python start-up: on
+/// 2026-12-16, with the box at load 110 (stack and svbt builds), sts and
+/// get-secret-value took 17-29 s, past the old 15-20 s limits, and the
+/// Credentials window, asking six of them in a row, spun for minutes.
+const AWS_WAIT: Duration = Duration::from_secs(60);
+
 /// Run the AWS CLI as this setup's sign-in. `keys`: act with these instead
 /// of a profile. The answer is its output, or its last error line.
 fn aws(s: &AwsSetup, args: &[&str], keys: Option<&Keys>, limit: Duration) -> Result<String, String> {
@@ -278,7 +284,7 @@ pub(crate) fn keys(s: &AwsSetup) -> Result<Keys, String> {
         AwsLogin::None => return Err("no AWS sign-in is set up".into()),
         AwsLogin::Okta { .. } => okta::renew(s)?,
         AwsLogin::IdentityCenter { .. } | AwsLogin::Profile { .. } => {
-            let out = aws(s, &["configure", "export-credentials", "--format", "process"], None, Duration::from_secs(30)).map_err(|e| signin_words(&e))?;
+            let out = aws(s, &["configure", "export-credentials", "--format", "process"], None, AWS_WAIT).map_err(|e| signin_words(&e))?;
             let v: Value = serde_json::from_str(&out).map_err(|_| "the AWS CLI gave no keys".to_owned())?;
             keys_of(&v).ok_or("the AWS CLI gave no keys")?
         }
@@ -311,7 +317,7 @@ fn identity(s: &AwsSetup, k: &Keys) -> Result<(String, String), String> {
     if let Some(w) = WHO.lock().unwrap().clone() {
         return Ok(w);
     }
-    let out = aws(s, &["sts", "get-caller-identity", "--output", "json"], Some(k), Duration::from_secs(20))?;
+    let out = aws(s, &["sts", "get-caller-identity", "--output", "json"], Some(k), AWS_WAIT)?;
     let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
     let w = (v["Arn"].as_str().unwrap_or("").to_owned(), v["Account"].as_str().unwrap_or("").to_owned());
     *WHO.lock().unwrap() = Some(w.clone());
@@ -517,7 +523,7 @@ fn get(s: &AwsSetup, kind: &str, fresh: bool) -> Result<Option<Value>, String> {
             }
         }
     }
-    let read = keys(s).and_then(|k| aws(s, &["secretsmanager", "get-secret-value", "--secret-id", &secret_name(s, kind), "--query", "SecretString", "--output", "text"], Some(&k), Duration::from_secs(20)));
+    let read = keys(s).and_then(|k| aws(s, &["secretsmanager", "get-secret-value", "--secret-id", &secret_name(s, kind), "--query", "SecretString", "--output", "text"], Some(&k), AWS_WAIT));
     let v = match read {
         Ok(out) => Some(serde_json::from_str::<Value>(out.trim()).map_err(|_| format!("{} is not the JSON Cove keeps", secret_name(s, kind)))?),
         Err(e) if e.contains("ResourceNotFoundException") || e.contains("marked for deletion") => None,
@@ -539,15 +545,15 @@ fn put(s: &AwsSetup, kind: &str, v: &Value) -> Result<(), String> {
     let name = secret_name(s, kind);
     let body = Private::new(&v.to_string())?;
     let url = body.url();
-    let update = |k: &Keys| aws(s, &["secretsmanager", "put-secret-value", "--secret-id", &name, "--secret-string", &url], Some(k), Duration::from_secs(20));
+    let update = |k: &Keys| aws(s, &["secretsmanager", "put-secret-value", "--secret-id", &name, "--secret-string", &url], Some(k), AWS_WAIT);
     match update(&k) {
         Ok(_) => {}
         Err(e) if e.contains("ResourceNotFoundException") => {
-            aws(s, &["secretsmanager", "create-secret", "--name", &name, "--description", &format!("Cove: the {kind} key"), "--secret-string", &url], Some(&k), Duration::from_secs(20))?;
+            aws(s, &["secretsmanager", "create-secret", "--name", &name, "--description", &format!("Cove: the {kind} key"), "--secret-string", &url], Some(&k), AWS_WAIT)?;
         }
         // Removed in Cove within the last seven days: bring it back, then write.
         Err(e) if e.contains("marked for deletion") || e.contains("scheduled for deletion") => {
-            aws(s, &["secretsmanager", "restore-secret", "--secret-id", &name], Some(&k), Duration::from_secs(20))?;
+            aws(s, &["secretsmanager", "restore-secret", "--secret-id", &name], Some(&k), AWS_WAIT)?;
             update(&k)?;
         }
         Err(e) => return Err(e),
@@ -579,7 +585,7 @@ pub fn remove(kind: &str) -> Result<String, String> {
     let s = setup();
     let k = keys(&s)?;
     let name = secret_name(&s, kind);
-    match aws(&s, &["secretsmanager", "delete-secret", "--secret-id", &name, "--recovery-window-in-days", "7"], Some(&k), Duration::from_secs(20)) {
+    match aws(&s, &["secretsmanager", "delete-secret", "--secret-id", &name, "--recovery-window-in-days", "7"], Some(&k), AWS_WAIT) {
         Ok(_) => {}
         Err(e) if e.contains("ResourceNotFoundException") => {}
         Err(e) => return Err(e),
@@ -788,8 +794,8 @@ fn cli_and_profiles() -> (String, Vec<String>) {
         return c;
     }
     let s = AwsSetup::default();
-    let version = aws(&s, &["--version"], None, Duration::from_secs(15)).map(|v| v.split_whitespace().next().unwrap_or("").to_owned()).unwrap_or_default();
-    let profiles = if version.is_empty() { Vec::new() } else { aws(&s, &["configure", "list-profiles"], None, Duration::from_secs(15)).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect() };
+    let version = aws(&s, &["--version"], None, AWS_WAIT).map(|v| v.split_whitespace().next().unwrap_or("").to_owned()).unwrap_or_default();
+    let profiles = if version.is_empty() { Vec::new() } else { aws(&s, &["configure", "list-profiles"], None, AWS_WAIT).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect() };
     let c = (version, profiles);
     if !c.0.is_empty() {
         *CLI.lock().unwrap() = Some(c.clone());
@@ -818,10 +824,21 @@ pub fn view(note: String) -> AwsView {
             Err(_) => {}
         }
     }
+    // The kinds are read at once, not one after another: three AWS CLI
+    // start-ups in a row were most of the window's wait (2026-12-16).
+    let held: Vec<Option<Value>> = if v.signed_in {
+        let setup = &s;
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = KINDS.iter().map(|kind| sc.spawn(move || get(setup, kind, false).ok().flatten())).collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        })
+    } else {
+        vec![None; KINDS.len()]
+    };
     v.secrets = KINDS
         .iter()
-        .map(|kind| {
-            let held = if v.signed_in { get(&s, kind, false).ok().flatten() } else { None };
+        .zip(held)
+        .map(|(kind, held)| {
             SecretRow {
                 kind: (*kind).into(),
                 name: secret_name(&s, kind),
@@ -948,7 +965,7 @@ mod tests {
         let name = secret_name(&s, "openai");
         let cleanup = |s: &AwsSetup| {
             let k = keys(s).unwrap();
-            let _ = aws(s, &["secretsmanager", "delete-secret", "--secret-id", &name, "--force-delete-without-recovery"], Some(&k), Duration::from_secs(20));
+            let _ = aws(s, &["secretsmanager", "delete-secret", "--secret-id", &name, "--force-delete-without-recovery"], Some(&k), AWS_WAIT);
         };
         let result = std::panic::catch_unwind(|| {
             println!("{}", move_in("openai").unwrap());

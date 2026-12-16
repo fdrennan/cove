@@ -350,9 +350,11 @@ pub struct App {
     /// made on the first frame, its window open or not.
     messenger: Option<crate::ui::messenger::Messenger>,
     messages_open: bool,
-    /// A tab kept in the bottom bar, opened over the workspace (Messages
-    /// has its own window, `messages_open`).
-    bar_open: Option<Tab>,
+    /// The tabs kept in the bottom bar that are open over the workspace, each
+    /// its own window, the last opened on top (operator, 2026-12-16: "click on
+    /// more than one and have more than one window open"). Messages has its
+    /// own window, `messages_open`.
+    bar_open: Vec<Tab>,
     /// Project › Access (access.rs): who may open the open project's app.
     access: crate::ui::ide::access::Access,
     /// Connections' management of the person's own projects (manage.rs).
@@ -655,7 +657,7 @@ impl App {
             inbox: Default::default(),
             messenger: None,
             messages_open: false,
-            bar_open: None,
+            bar_open: Vec::new(),
             access: Default::default(),
             manage: Default::default(),
             request_drops: Default::default(),
@@ -1880,7 +1882,7 @@ impl App {
             },
             _ => (theme::State::Idle, t.name().to_owned()),
         };
-        let open = if t == Tab::Messages { self.messages_open } else { self.bar_open == Some(t) };
+        let open = if t == Tab::Messages { self.messages_open } else { self.bar_open.contains(&t) };
         let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click_and_drag());
         crate::ui::tour::mark(ui, &format!("bar:{t:?}"), r.rect);
         if open {
@@ -1911,7 +1913,10 @@ impl App {
         if t == Tab::Messages {
             self.messages_open = on;
         } else {
-            self.bar_open = on.then_some(t);
+            self.bar_open.retain(|x| *x != t);
+            if on {
+                self.bar_open.push(t);
+            }
         }
     }
 
@@ -1919,9 +1924,7 @@ impl App {
     fn bar_to_tab(&mut self, t: Tab, ctx: &egui::Context) {
         let Some(&(c, r)) = self.saved.grid.windows().last() else { return };
         self.saved.grid = self.saved.grid.dropped(t, Drop::Join(c, r));
-        if self.bar_open == Some(t) {
-            self.bar_open = None;
-        }
+        self.bar_open.retain(|x| *x != t);
         if t == Tab::Messages {
             self.messages_open = false;
         }
@@ -1938,42 +1941,63 @@ impl App {
         }
     }
 
-    /// A bar tab other than Messages, opened over the workspace: the same
-    /// pane a window would show, with its tools.
+    /// The bar tabs other than Messages that are open, each in its own
+    /// window over the workspace: the same pane a window would show, with its
+    /// tools. A new one opens a step down and right of the one before, so all
+    /// of them show; each moves and resizes on its own. Esc closes the one on
+    /// top.
     fn bar_window(&mut self, ctx: &egui::Context) {
-        let Some(t) = self.bar_open else { return };
-        if !self.saved.grid.bar.contains(&t) {
-            self.bar_open = None;
+        let bar = self.saved.grid.bar.clone();
+        self.bar_open.retain(|t| bar.contains(t));
+        if self.bar_open.is_empty() {
             return;
         }
         let screen = ctx.content_rect();
         let phone = screen.width() < 600.0;
-        let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(1100.0);
-        let h = if phone { screen.height() - 76.0 } else { (screen.height() - 120.0).min(720.0) };
-        let mut open = true;
-        let mut window = egui::Window::new(t.name()).id(egui::Id::new(("bar-window", t.name()))).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
-        window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([360.0f32.min(w), 240.0f32.min(h)]) };
-        let mut close = false;
-        let mut dock = false;
-        window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
-            ui.set_min_size(egui::vec2(w - 2.0, (h - 8.0).max(220.0)));
-            theme::pane(ui, |ui| {
-                theme::strip(ui, theme::TAB_H, theme::pane_hdr(), |ui| {
-                    let (label, _, _) = self.ide.tab_head(t);
-                    theme::tab(ui, &label, true, None, false);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui.add(egui::Button::new(RichText::new("Close").size(12.5)).frame(false)).clicked();
-                        dock = ui.add(egui::Button::new(RichText::new("Make it a tab").size(12.5)).frame(false)).on_hover_text("move it out of the bottom bar into a window").clicked();
-                        self.ide.tab_tools(ui, ctx, t);
+        let many = self.bar_open.len() > 1;
+        let w = (screen.width() - if phone { 12.0 } else { 48.0 }).min(if many { 720.0 } else { 1100.0 });
+        let h = if phone { screen.height() - 76.0 } else { (screen.height() - 120.0).min(if many { 480.0 } else { 720.0 }) };
+        let mut shut: Vec<Tab> = Vec::new();
+        let mut dock: Option<Tab> = None;
+        let top = self.bar_open.last().copied();
+        for (i, t) in self.bar_open.clone().into_iter().enumerate() {
+            let mut open = true;
+            let mut window = egui::Window::new(t.name()).id(egui::Id::new(("bar-window", t.name()))).order(egui::Order::Foreground).open(&mut open).collapsible(false).title_bar(false);
+            let step = 32.0 * i as f32;
+            window = if phone {
+                window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0])
+            } else {
+                window.resizable(true).default_size([w, h]).default_pos(screen.min + egui::vec2(24.0 + step, 48.0 + step)).min_size([360.0f32.min(w), 240.0f32.min(h)])
+            };
+            let mut close = false;
+            let mut to_tab = false;
+            window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
+                ui.set_min_size(egui::vec2((w - 2.0).min(ui.available_width()), (h - 8.0).max(220.0).min(ui.available_height().max(220.0))));
+                theme::pane(ui, |ui| {
+                    theme::strip(ui, theme::TAB_H, theme::pane_hdr(), |ui| {
+                        let (label, _, _) = self.ide.tab_head(t);
+                        theme::tab(ui, &label, true, None, false);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            close = ui.add(egui::Button::new(RichText::new("Close").size(12.5)).frame(false)).clicked();
+                            to_tab = ui.add(egui::Button::new(RichText::new("Make it a tab").size(12.5)).frame(false)).on_hover_text("move it out of the bottom bar into a window").clicked();
+                            self.ide.tab_tools(ui, ctx, t);
+                        });
                     });
+                    self.tab_body(ui, ctx, t, true);
                 });
-                self.tab_body(ui, ctx, t, true);
             });
-        });
-        if dock {
+            if to_tab {
+                dock = Some(t);
+            } else if !open || close {
+                shut.push(t);
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            shut.extend(top);
+        }
+        self.bar_open.retain(|t| !shut.contains(t));
+        if let Some(t) = dock {
             self.bar_to_tab(t, ctx);
-        } else if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.bar_open = None;
         }
     }
 
@@ -2937,9 +2961,7 @@ impl App {
                 self.tab_to_bar(t);
             } else if let Some(d) = target {
                 if in_bar {
-                    if self.bar_open == Some(t) {
-                        self.bar_open = None;
-                    }
+                    self.bar_open.retain(|x| *x != t);
                     if t == Tab::Messages {
                         self.messages_open = false;
                     }
@@ -4831,13 +4853,16 @@ impl App {
         let active = self.ide.domain.as_ref().map(|d| d.host.clone());
         let mut act = None;
         let backend = self.backend.clone();
+        let paused: Vec<String> = self.ide.tabs.open.iter().filter(|h| self.ide.live_paused(h)).cloned().collect();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::bg().gamma_multiply(0.92)).inner_margin(egui::Margin::symmetric(pad, pad))).show(root, |ui| {
             // Every pixel to the pages: no centred column, the switch in the
             // wall's own row of controls.
-            act = self.wall.show(ui, ctx, &backend, &open, active.as_deref(), &every);
+            act = self.wall.show(ui, ctx, &backend, &open, active.as_deref(), &every, &paused);
         });
-        if let Some(crate::ui::sites::WallAct::Select(h)) = act {
-            self.ide.select_tab(&h, ctx);
+        match act {
+            Some(crate::ui::sites::WallAct::Select(h)) => self.ide.select_tab(&h, ctx),
+            Some(crate::ui::sites::WallAct::Close(h)) => self.ide.close_tab(&h, ctx),
+            None => {}
         }
     }
 

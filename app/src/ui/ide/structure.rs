@@ -11,7 +11,7 @@
 //! closes it; the right-click menu is Files' own (explorer.rs). The walk is
 //! host/tree.rs, one answer for the whole project.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText};
@@ -42,6 +42,61 @@ pub struct TreePane {
     filter: String,
     all: bool,
     said: Option<(f64, String)>,
+    /// Folders the walk left unread, read when opened: by path from the
+    /// root. Asked again with the root's refresh.
+    deep: Arc<Mutex<HashMap<String, TreeView>>>,
+    /// Reads asked for and not answered yet.
+    reading: Arc<Mutex<HashSet<String>>>,
+    /// A path to open down to and scroll to (Files' Show in Tree).
+    reveal: Option<String>,
+    /// The folder Files was showing when Tree last followed it.
+    followed: String,
+}
+
+/// Reads of unread folders in flight at once: Open all on a huge project
+/// must not ask for thousands.
+const READS: usize = 4;
+
+impl TreePane {
+    /// Open down to `full` (an absolute path) and scroll to it.
+    pub(crate) fn reveal(&mut self, full: &str) {
+        self.reveal = Some(full.trim_end_matches('/').to_owned());
+        self.filter.clear();
+    }
+}
+
+/// The walk's entries with each unread folder that has been read since put
+/// in place: its contents under it, its counts its own.
+pub(crate) fn spliced(entries: &[TreeEntry], deep: &HashMap<String, TreeView>) -> Vec<TreeEntry> {
+    let mut out = Vec::with_capacity(entries.len());
+    splice_into(entries, "", 0, deep, &mut out);
+    out
+}
+
+fn splice_into(entries: &[TreeEntry], prefix: &str, depth: u16, deep: &HashMap<String, TreeView>, out: &mut Vec<TreeEntry>) {
+    for e in entries {
+        let mut e = e.clone();
+        e.path = format!("{prefix}{}", e.path);
+        e.depth += depth;
+        match deep.get(&e.path).filter(|_| e.unread) {
+            Some(sub) => {
+                e.unread = false;
+                e.partial = sub.cut;
+                e.files = sub.files;
+                e.bytes = sub.bytes;
+                let (p, d) = (format!("{}/", e.path), e.depth + 1);
+                out.push(e);
+                splice_into(&sub.entries, &p, d, deep, out);
+            }
+            None => out.push(e),
+        }
+    }
+}
+
+/// The folders on the way to `rel` (not `rel` itself), top first.
+fn ancestors(rel: &str) -> Vec<String> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    (1..parts.len()).map(|n| parts[..n].join("/")).collect()
 }
 
 /// What a row or a button asked for, done after the drawing.
@@ -130,6 +185,19 @@ pub(crate) fn ask_text(paths: &[String], entries: &[TreeEntry]) -> String {
     s
 }
 
+/// Read one folder the walk left unread (`rel` from `root`), into `deep`.
+fn read_folder(backend: &crate::backend::Backend, t: &TreePane, root: &str, rel: &str, ctx: &egui::Context) {
+    t.reading.lock().unwrap().insert(rel.to_owned());
+    let (deep, reading, key) = (t.deep.clone(), t.reading.clone(), rel.to_owned());
+    let path = format!("{}/{rel}", root.trim_end_matches('/'));
+    backend.query(Query::Tree { path, all: t.all }, ctx, move |r: Result<TreeView, String>| {
+        if let Ok(v) = r {
+            deep.lock().unwrap().insert(key.clone(), v);
+        }
+        reading.lock().unwrap().remove(&key);
+    });
+}
+
 impl Ide {
     /// The Tree tab.
     pub(crate) fn structure_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -148,6 +216,11 @@ impl Ide {
                 *slot.lock().unwrap() = Some(r);
                 busy.store(false, std::sync::atomic::Ordering::Relaxed);
             });
+            // The folders read since are read again with it.
+            let again: Vec<String> = t.deep.lock().unwrap().keys().cloned().collect();
+            for rel in again {
+                read_folder(&self.backend, t, &root, &rel, ctx);
+            }
         }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY));
         let got = t.got.lock().unwrap().clone();
@@ -157,6 +230,8 @@ impl Ide {
             t.open.clear();
             t.picked.clear();
             t.seeded = false;
+            t.deep.lock().unwrap().clear();
+            t.followed.clear();
         }
         let mut todo: Vec<Do> = Vec::new();
         let words = ui.available_width() > 420.0;
@@ -169,6 +244,7 @@ impl Ide {
             }
             if ui.checkbox(&mut t.all, "Hidden").on_hover_text("show dotfiles and what .gitignore leaves out (.git stays hidden)").changed() {
                 t.asked = None;
+                t.deep.lock().unwrap().clear();
             }
             ui.add(egui::TextEdit::singleline(&mut t.filter).hint_text("Filter by name or path").desired_width(if words { 200.0 } else { 110.0 }));
             if words {
@@ -215,13 +291,48 @@ impl Ide {
             t.open.extend(v.entries.iter().filter(|e| e.dir && e.depth == 0).map(|e| e.path.clone()));
         }
 
+        let merged = spliced(&v.entries, &t.deep.lock().unwrap());
+        let base = v.root.trim_end_matches('/').to_owned();
+        let rel_of = |full: &str| full.trim_end_matches('/').strip_prefix(&format!("{base}/")).map(str::to_owned);
+        // Follow Files: the folder it shows is opened down to and marked.
+        let in_files = rel_of(&self.files_path);
+        let mut scroll_to: Option<String> = None;
+        if self.files_path != t.followed {
+            t.followed = self.files_path.clone();
+            if let Some(rel) = &in_files {
+                t.open.extend(ancestors(rel));
+                scroll_to = Some(rel.clone());
+            }
+        }
+        if let Some(full) = t.reveal.take() {
+            if let Some(rel) = rel_of(&full) {
+                t.open.extend(ancestors(&rel));
+                if merged.iter().any(|e| e.dir && e.path == rel) {
+                    t.open.insert(rel.clone());
+                }
+                scroll_to = Some(rel);
+            }
+        }
+        // Open folders the walk had no room for are read now, a few at a time.
+        let want: Vec<String> = merged.iter().filter(|e| e.unread && t.open.contains(&e.path)).map(|e| e.path.clone()).collect();
+        for rel in want {
+            let n = t.reading.lock().unwrap().len();
+            if n >= READS {
+                break;
+            }
+            if !t.reading.lock().unwrap().contains(&rel) {
+                read_folder(&self.backend, t, &root, &rel, ctx);
+            }
+        }
+        let v = &TreeView { entries: merged, root: v.root.clone(), bytes: v.bytes, files: v.files, cut: v.cut };
         let folders = v.entries.iter().filter(|e| e.dir).count();
         egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(root.rsplit('/').next().unwrap_or(&root)).monospace().size(12.0).strong().color(theme::text_strong()));
                 ui.label(RichText::new(format!("{folders} folders · {} files · {}", v.files, human_bytes(v.bytes))).size(12.5).color(theme::text()));
-                if v.cut {
-                    ui.label(RichText::new(format!("first {} shown - the project has more", v.entries.len())).size(12.5).strong().color(theme::text_strong()));
+                let unread = v.entries.iter().filter(|e| e.unread).count();
+                if unread > 0 {
+                    ui.label(RichText::new(format!("{unread} folders not read yet - open one to read it")).size(12.5).strong().color(theme::text_strong()));
                 }
             });
         });
@@ -260,8 +371,12 @@ impl Ide {
         let rows = visible(&v.entries, &t.open, &t.filter);
         let filtering = !t.filter.trim().is_empty();
         let open_paths: HashSet<&str> = self.docs.iter().map(|d| d.path.as_str()).collect();
-        let base = v.root.trim_end_matches('/').to_owned();
-        egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, ROW_H, rows.len(), |ui, range| {
+        let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+        if let Some(i) = scroll_to.and_then(|rel| rows.iter().position(|e| e.path == rel)) {
+            area = area.vertical_scroll_offset((i as f32 - 3.0).max(0.0) * ROW_H);
+        }
+        let reading = t.reading.lock().unwrap().clone();
+        area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
             for i in range {
                 let e = rows[i];
                 let full = format!("{base}/{}", e.path);
@@ -294,15 +409,22 @@ impl Ide {
                 crate::ui::kit::icons::paint(ui.painter(), egui::Rect::from_center_size(egui::pos2(x + 7.0, r.center().y), egui::vec2(14.0, 14.0)), g, c);
                 x += 20.0;
                 let name = e.path.rsplit('/').next().unwrap_or(&e.path);
-                let what = if e.dir {
+                let mut what = if e.dir {
                     if e.link {
                         "linked folder".to_owned()
+                    } else if e.unread {
+                        if reading.contains(&e.path) { "reading…".to_owned() } else { "not read yet - open to read".to_owned() }
                     } else {
-                        format!("{} files · {}", e.files, human_bytes(e.bytes))
+                        // At least this much when part of it was not read.
+                        format!("{}{} files · {}", if e.partial { "≥ " } else { "" }, e.files, human_bytes(e.bytes))
                     }
                 } else {
                     human_bytes(e.bytes)
                 };
+                if in_files.as_deref() == Some(e.path.as_str()) {
+                    // The folder Files is showing: said in words, not a colour.
+                    what = format!("◂ in Files · {what}");
+                }
                 let wg = ui.painter().layout_no_wrap(what, egui::FontId::monospace(11.0), theme::text());
                 let right = r.right() - 8.0;
                 let name_w = (right - wg.size().x - 12.0 - x).max(40.0);
@@ -329,6 +451,10 @@ impl Ide {
                     }
                     if ui.button("Ask the agent about this").clicked() {
                         todo.push(Do::Ask(vec![e.path.clone()]));
+                    }
+                    if ui.button("Show in Files").clicked() {
+                        let dir = if e.dir { full.clone() } else { full.rsplit_once('/').map_or(base.clone(), |(d, _)| d.to_owned()) };
+                        todo.push(Do::Explore(explorer::Act::ShowInFiles(dir)));
                     }
                     ui.separator();
                     let mut acts = Vec::new();
@@ -412,6 +538,20 @@ mod tests {
         let open: HashSet<String> = ["src".to_owned()].into();
         assert_eq!(paths(visible(&t, &open, "")), ["src", "src/app", "src/lib.rs", "README.md"]);
         assert_eq!(paths(visible(&t, &HashSet::new(), "MAIN")), ["src", "src/app", "src/app/main.rs"]);
+    }
+
+    #[test]
+    fn a_folder_read_later_goes_in_its_place_with_its_own_counts() {
+        let mut man = e("src/manifest", true);
+        man.unread = true;
+        let t = vec![e("src", true), man, e("src/svbt.sh", false)];
+        let sub = TreeView { entries: vec![e("lane", true), e("lane/x.R", false)], files: 1, bytes: 9, ..Default::default() };
+        let deep: HashMap<String, TreeView> = [("src/manifest".to_owned(), sub)].into();
+        let m = spliced(&t, &deep);
+        let got: Vec<(&str, u16)> = m.iter().map(|e| (e.path.as_str(), e.depth)).collect();
+        assert_eq!(got, [("src", 0), ("src/manifest", 1), ("src/manifest/lane", 2), ("src/manifest/lane/x.R", 3), ("src/svbt.sh", 1)]);
+        assert!(!m[1].unread && m[1].files == 1 && m[1].bytes == 9);
+        assert_eq!(ancestors("a/b/c"), ["a", "a/b"]);
     }
 
     #[test]

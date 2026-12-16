@@ -250,9 +250,9 @@ enum TabAct {
     Rename(String),
 }
 
-struct TabResp {
-    resp: egui::Response,
-    close: bool,
+pub(crate) struct TabResp {
+    pub(crate) resp: egui::Response,
+    pub(crate) close: bool,
 }
 
 /// A tab's name as drawn: "⏸ " when its live reload is paused, then the host
@@ -269,7 +269,7 @@ const TAB_MAX: f32 = 220.0;
 /// A tab's width from its name: 8 points in, the 22-point mark, the name, and
 /// the 26-point room the × takes - kept whether or not × shows, so a tab does
 /// not change width under the pointer.
-fn tab_width(ui: &egui::Ui, host: &str, paused: bool) -> f32 {
+pub(crate) fn tab_width(ui: &egui::Ui, host: &str, paused: bool) -> f32 {
     let text = ui.ctx().fonts_mut(|f| f.layout_no_wrap(tab_name(host, paused), egui::FontId::proportional(TAB_FONT), egui::Color32::WHITE).size().x);
     (8.0 + 22.0 + text + 26.0).clamp(64.0, TAB_MAX)
 }
@@ -278,7 +278,7 @@ fn tab_width(ui: &egui::Ui, host: &str, paused: bool) -> f32 {
 /// pinned), ⏸ when its live reload is paused, and × to close (on the tab in
 /// front, or under the pointer).
 #[allow(clippy::too_many_arguments)]
-fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: bool, pinned: bool, paused: bool, going: u32, w: f32, small: bool) -> TabResp {
+pub(crate) fn project_tab(ui: &mut egui::Ui, host: &str, info: Option<&DomainInfo>, on: bool, pinned: bool, paused: bool, going: u32, w: f32, small: bool) -> TabResp {
     // The bar's height, so the tab in front meets the window under it.
     let h = if small { 34.0 } else { 30.0 };
     // Dragged to a new place with a mouse; on a phone a drag scrolls the
@@ -7778,6 +7778,9 @@ impl Ide {
                                 picked = true;
                             }
                         }
+                        if ui.button("Show in Tree").on_hover_text("the whole project, opened down to this").clicked() {
+                            explore.push(explorer::Act::ShowInTree(full.clone()));
+                        }
                         explorer::row_menu(ui, &full, e.dir, &mut explore);
                         ui.separator();
                         if let Some(f) = download_choices(ui, e.dir) {
@@ -8622,6 +8625,18 @@ impl Ide {
 
     /// The next open tab, as → in the tab strip: the status bar's Play steps
     /// it on a timer. Nothing with one tab, or a dialog open.
+    /// Close a project's tab as its × in the strip does (Sites' windows
+    /// carry the same tabs).
+    pub fn close_tab(&mut self, host: &str, ctx: &egui::Context) {
+        let active = self.domain.as_ref().map(|d| d.host.clone());
+        self.tab_act(TabAct::Close(vec![host.to_owned()]), active.as_deref(), ctx);
+    }
+
+    /// Whether `host`'s live reload is paused, as its tab shows with ⏸.
+    pub fn live_paused(&self, host: &str) -> bool {
+        self.live_off.contains(host)
+    }
+
     pub fn next_tab(&mut self, ctx: &egui::Context) {
         let n = self.tabs.open.len();
         if n < 2 || self.naming.is_some() || self.choosing.is_some() {

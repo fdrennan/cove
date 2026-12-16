@@ -287,6 +287,10 @@ const SETUP_TOKEN: &str = "unset -f claude 2>/dev/null; type -P claude >/dev/nul
 struct Helper {
     on: bool,
     found: Option<String>,
+    /// The token last sent to connect: a found token is connected at once, and
+    /// once only (operator, 2026-12-16: "when we paste and parse its good -
+    /// take it and run with it and dont ask the user anything else").
+    tried: Option<String>,
     /// The sign-in link claude printed, once it is on the screen.
     link: Option<String>,
     started: f64,
@@ -1559,8 +1563,10 @@ impl Setup {
                 let w = (ui.available_width() - 110.0).max(140.0);
                 ui.add(egui::TextEdit::singleline(&mut self.paste).password(true).hint_text("sk-ant-…").desired_width(w));
                 let ok = self.paste.trim().starts_with("sk-ant-");
-                if ui.add_enabled(ok && !busy, theme::primary_button(if busy { "Checking…" } else { "Connect" })).clicked() {
-                    let t = std::mem::take(&mut self.paste);
+                // A whole key pasted connects at once; the button is for one
+                // typed by hand or cut short.
+                if (whole_key(&self.paste) && !busy) || ui.add_enabled(ok && !busy, theme::primary_button(if busy { "Checking…" } else { "Connect" })).clicked() {
+                    let t = std::mem::take(&mut self.paste).trim().to_owned();
                     self.ask("connect", t, env.backend, ctx);
                 }
             });
@@ -1595,8 +1601,7 @@ impl Setup {
 
     // ── the Terminal helper ─────────────────────────────────────────────────
     /// A small window over the Terminal while `claude setup-token` runs: what
-    /// to do, and the token once it is on the screen - connected only on the
-    /// person's click.
+    /// to do, and the token, connected as soon as it is on the screen.
     /// A connect with no answer after 60 s - the reply lost to a server
     /// restart, as at 18:19:43 on 2026-11-27, when the connect itself had
     /// gone through at 18:19:04 - stops waiting and asks where things stand,
@@ -1622,8 +1627,17 @@ impl Setup {
             self.helper.link = env.ide.terminal_signin_link();
             ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
-        let busy = self.changing.load(Ordering::Relaxed);
+        let mut busy = self.changing.load(Ordering::Relaxed);
         let connected = matches!(self.note.lock().unwrap().as_ref(), Some(Ok(_)));
+        // The token on screen is connected as soon as it is seen; a new one
+        // (a second setup-token run) is tried in its turn.
+        if let Some(t) = self.helper.found.clone() {
+            if !busy && !connected && self.helper.tried.as_ref() != Some(&t) {
+                self.helper.tried = Some(t.clone());
+                self.ask("connect", t, env.backend, ctx);
+                busy = true;
+            }
+        }
         let mut close = false;
         let mut back = false;
         let w = 360.0f32.min(ctx.content_rect().width() - 24.0);
@@ -1650,7 +1664,7 @@ impl Setup {
                     }
                 }
                 step(ui, "2", got, "Approve in the browser. If it gives you a code, paste it back into the Terminal and press Enter.");
-                step(ui, "3", connected, "Cove spots the token claude prints, and connects it when you say so.");
+                step(ui, "3", connected, "Cove spots the token claude prints and connects it.");
                 ui.add_space(4.0);
                 let found = self.helper.found.clone();
                 match (&found, connected) {
@@ -1661,16 +1675,17 @@ impl Setup {
                         }
                     }
                     (Some(t), false) => {
-                        ui.label(RichText::new(format!("Found your token {}…{}", &t[..t.len().min(14)], &t[t.len().saturating_sub(4)..])).color(theme::text_strong()));
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(!busy, theme::primary_button(if busy { "Checking…" } else { "Connect it" })).clicked() {
-                                self.ask("connect", t.clone(), env.backend, ctx);
+                        let masked = format!("{}…{}", &t[..t.len().min(14)], &t[t.len().saturating_sub(4)..]);
+                        if busy {
+                            ui.label(RichText::new(format!("Connecting your token {masked}")).color(theme::text_strong()));
+                            checking_line(ui, ctx, busy, &mut self.checking_since);
+                        } else {
+                            // Only after a refusal: the error shows below.
+                            ui.label(RichText::new(format!("Your token {masked} was not taken")).color(theme::text_strong()));
+                            if ui.add(theme::primary_button("Try again")).clicked() {
+                                self.helper.tried = None;
                             }
-                            if ui.button("Not this one").clicked() {
-                                self.helper.found = None;
-                            }
-                        });
-                        checking_line(ui, ctx, busy, &mut self.checking_since);
+                        }
                     }
                     (None, false) => {
                         ui.horizontal(|ui| {
@@ -2239,9 +2254,26 @@ fn theme_card(ui: &mut egui::Ui, w: f32, p: ThemePref, picked: bool, ctx: &egui:
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
+/// A whole Anthropic key or token in the paste field: `sk-ant-`, the length
+/// of a real one (both kinds are about 108), and nothing a key never holds.
+/// Only then does a paste connect without a click.
+fn whole_key(s: &str) -> bool {
+    let t = s.trim();
+    t.starts_with("sk-ant-") && t.len() >= 60 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_pasted_key_connects_and_a_part_does_not() {
+        let key = format!("sk-ant-oat01-{}", "a".repeat(95));
+        assert!(whole_key(&key) && whole_key(&format!("  {key}\n")));
+        assert!(!whole_key("sk-ant-oat01-abc"));
+        assert!(!whole_key(&format!("{key} and more")));
+        assert!(!whole_key(&"a".repeat(108)));
+    }
 
     #[test]
     fn a_refusal_says_anthropics_reason_not_where_to_go() {

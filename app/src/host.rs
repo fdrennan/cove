@@ -39,6 +39,7 @@ pub(crate) mod stack;
 pub(crate) mod stacks;
 pub(crate) mod storage;
 pub(crate) mod tree;
+pub(crate) mod ignore;
 pub(crate) mod update;
 pub(crate) mod vitals;
 pub(crate) mod zippack;
@@ -3308,7 +3309,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 done <- character()
 for (h in hosts) {
@@ -3344,7 +3345,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 # Beyond ndexr.io only a name already theirs: one bought from Projects on an
 # admin's yes (registrar.rs) - never a name nobody has paid for.
@@ -3737,7 +3738,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner, " - the agent runs as you")))
 admin <- isTRUE(ud$user_domains_is_admin(email))
 # The Exec tab asks for "exec.ndexr.io" and this is the one place that decides
@@ -4008,7 +4009,7 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
         return Ok(id);
     }
     let pf = platform_file(&format!("prompt-{}-{}.txt", std::process::id(), unique()), prompt.as_bytes())?;
-    let v = platform_r_as(owner, "agent.R", AGENT_R, &[&domain, model, &pf.display().to_string(), &cwd, mode], 90);
+    let v = platform_r_as(owner, "agent.R", AGENT_R, &[&domain, model, &pf.display().to_string(), &cwd, mode], 180);
     let _ = std::fs::remove_file(&pf);
     let v = v?;
     if v["spawn_status"].as_i64().unwrap_or(0) != 0 {
@@ -4315,7 +4316,7 @@ email <- if (anon) "anonymous" else tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 page <- if (anon) "https://cove.ndexr.io/view/" else paste0("https://cove.ndexr.io/?domain=", domain)
 r <- tryCatch(cp$file_complaint(email, domain, page_url = page,
@@ -4403,7 +4404,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 box::use(sec = r/aws/secrets/secrets)
 raw <- tryCatch(suppressMessages(sec$secret_get(cc$secret_name(email), json = FALSE)), error = function(e) NULL)
@@ -4480,7 +4481,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 if (identical(op, "connect")) {
   token <- trimws(paste(readLines(args[[2]], warn = FALSE), collapse = ""))
@@ -4512,7 +4513,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 if (nzchar(revoke)) {
   r <- tryCatch(acct$revoke(email, revoke), error = function(e) list(error = conditionMessage(e)))
@@ -4614,7 +4615,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 plan <- tryCatch(tr$tier(email), error = function(e) out(list(error = conditionMessage(e))))
 cap <- pricing$storage_cap_for(email, plan)
@@ -5260,22 +5261,48 @@ pub fn archive_cmd(host: &str) -> Result<String, String> {
 
 fn list_dir(path: &str, all: bool) -> Result<Listing, String> {
     let p = resolve(path)?.canonicalize().map_err(|e| format!("{path}: {e}"))?;
-    let rd = std::fs::read_dir(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let ignored = ignored_names(&p);
-    let mut entries: Vec<DirEntry> = rd
+    let entries = listed(&p, all, &ignore::Rules::for_dir(&p))?
+        .into_iter()
+        .map(|k| {
+            let modified = k.meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+            DirEntry { dir: k.meta.is_dir(), bytes: if k.meta.is_dir() { 0 } else { k.meta.len() }, modified, name: k.name }
+        })
+        .collect();
+    Ok(Listing { path: p.display().to_string(), entries })
+}
+
+/// One entry of a folder as Files and Tree show it. `meta` follows a link,
+/// so a linked folder is a folder; `link` says it was one.
+pub(crate) struct Kid {
+    pub name: String,
+    pub meta: std::fs::Metadata,
+    pub link: bool,
+}
+
+/// A folder's entries as Files and Tree both show them, folders first, then
+/// by name: dotfiles and what the project's .gitignore files list are left
+/// out unless `all` (host/ignore.rs). One rule for both tabs, so they cannot
+/// disagree (operator, 2026-12-16: "improve consistency between those two
+/// tabs").
+pub(crate) fn listed(dir: &Path, all: bool, rules: &ignore::Rules) -> Result<Vec<Kid>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut kids: Vec<Kid> = rd
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !all && (name.starts_with('.') || ignored.contains(&name)) {
+            if !all && name.starts_with('.') {
                 return None;
             }
-            let m = e.metadata().ok()?;
-            let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-            Some(DirEntry { name, dir: m.is_dir(), bytes: if m.is_dir() { 0 } else { m.len() }, modified })
+            let link = e.file_type().ok()?.is_symlink();
+            let meta = std::fs::metadata(e.path()).or_else(|_| e.metadata()).ok()?;
+            if !all && rules.hides(&e.path(), meta.is_dir()) {
+                return None;
+            }
+            Some(Kid { name, meta, link })
         })
         .collect();
-    entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(Listing { path: p.display().to_string(), entries })
+    kids.sort_by(|a, b| b.meta.is_dir().cmp(&a.meta.is_dir()).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(kids)
 }
 
 /// `ndexr glimpse <path>`: the folder's tree with each file's text, the block
@@ -5295,20 +5322,6 @@ fn glimpse(path: &str) -> Result<String, String> {
         return Err(format!("the glimpse of {} is {} MB - open a smaller folder", p.display(), out.len() >> 20));
     }
     Ok(out)
-}
-
-/// The names the folder's own .gitignore lists outright - `target/`,
-/// `dist/`, `node_modules` - which the Files pane leaves out: build output
-/// and caches, no one's source (operator, 2026-11-01: "all projects need to
-/// have a clean top level directory"). A pattern (`*.log`, `a/b`) hides
-/// nothing; only a plain name does.
-pub(crate) fn ignored_names(dir: &Path) -> std::collections::HashSet<String> {
-    let Ok(text) = std::fs::read_to_string(dir.join(".gitignore")) else { return Default::default() };
-    text.lines()
-        .map(|l| l.trim().trim_start_matches('/').trim_end_matches('/'))
-        .filter(|l| !l.is_empty() && !l.starts_with(['#', '!']) && !l.contains(['/', '*', '?', '[']))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// A file's or folder's fingerprint: modified time (ns) and size; "" when it

@@ -1389,6 +1389,14 @@ pub struct TreeEntry {
     pub modified: i64,
     #[serde(default)]
     pub link: bool,
+    /// A folder the walk had no room to read: listed, its contents not.
+    /// Opening it in Tree reads it.
+    #[serde(default)]
+    pub unread: bool,
+    /// Something under this folder was not read, so `bytes` and `files` are
+    /// at least that much.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1398,7 +1406,7 @@ pub struct TreeView {
     pub entries: Vec<TreeEntry>,
     pub bytes: u64,
     pub files: u32,
-    /// More than host/tree.rs MAX entries: the rest are left out.
+    /// More than host/tree.rs MAX entries: some folders are left unread.
     pub cut: bool,
 }
 

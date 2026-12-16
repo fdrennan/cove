@@ -28,6 +28,11 @@ pub(crate) enum Act {
     Trash(String),
     CopyPath(String),
     CopyRelative(String),
+    /// The Tree tab, opened down to this path (operator, 2026-12-16:
+    /// "improve consistency between those two tabs").
+    ShowInTree(String),
+    /// Files, listing this folder.
+    ShowInFiles(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -124,6 +129,14 @@ impl Ide {
             Act::CopyRelative(p) => {
                 let root = self.domain.as_ref().map(|d| d.path.trim_end_matches('/').to_owned()).unwrap_or_default();
                 ctx.copy_text(p.strip_prefix(&format!("{root}/")).unwrap_or(&p).to_owned());
+            }
+            Act::ShowInTree(p) => {
+                self.structure.reveal(&p);
+                self.bring(super::Tab::Tree);
+            }
+            Act::ShowInFiles(dir) => {
+                self.set_folder(&dir, ctx);
+                self.bring(super::Tab::Files);
             }
         }
     }

@@ -258,18 +258,25 @@ impl ReleaseBar {
             ui.label(RichText::new("What's new in Cove").size(26.0).strong().color(theme::text_strong()));
             ui.label(RichText::new(format!("{} since you last used it", if lines.len() == 1 { "1 change".to_owned() } else { format!("{} changes", lines.len()) })).size(15.0).color(theme::text()));
             ui.add_space(10.0);
+            // One wrapped label per change, at the card's full width: a wrapped
+            // label inside a horizontal row is measured narrower on its sizing
+            // pass than it is drawn, so the card's frame came out shorter than
+            // its words and "Got it" sat below it, over the workspace (operator,
+            // Meta Quest, 2026-12-16: "overlapping menus").
             egui::ScrollArea::vertical().max_height(h - 140.0).auto_shrink([false, true]).show(ui, |ui| {
                 for l in &lines {
-                    ui.horizontal_top(|ui| {
-                        ui.label(RichText::new("•").size(18.0).color(theme::primary()));
-                        ui.add(egui::Label::new(RichText::new(l).size(16.0).color(theme::text())).wrap());
-                    });
+                    ui.add(egui::Label::new(RichText::new(format!("•  {l}")).size(16.0).color(theme::text())).wrap());
                     ui.add_space(8.0);
                 }
             });
             ui.add_space(10.0);
             done = ui.add(theme::primary_button("Got it").min_size(egui::vec2(140.0, 40.0))).clicked();
         });
+        // The frame takes the size the card had a frame before; with no hover
+        // to redraw it (a Quest's ray, a phone's finger), it kept a stale size
+        // until something moved. Asked again while the card is up, so it
+        // settles to its words.
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
         if done || r.should_close() {
             self.news = None;
         }

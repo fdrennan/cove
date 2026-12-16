@@ -46,6 +46,9 @@ pollster = "0.4"
 # The Data tab (db.rs): the person's SQLite database, read natively - SQLite
 # compiled in, so a cell, a Mac and Windows need no libsqlite3.
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "column_decltype"] }
+# Files and Tree leave out what a project's .gitignore files list, by git's
+# own rules (host/ignore.rs; operator, 2026-12-16: "Yes, follow them").
+ignore = "0.4"
 
 # `cove multiuser` (multiuser.rs): PAM loaded with dlopen, getpwnam_r,
 # initgroups/setgid/setuid for each person's session; serve's SIGTERM.

@@ -188,12 +188,9 @@ impl Ide {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon));
                     crate::ui::kit::site_icon::draw(&mut child, &self.backend, host, 18.0)
                 };
-                if own && !mark.is_empty() {
-                    let badge = egui::Rect::from_center_size(icon.right_bottom() + egui::vec2(-1.0, -1.0), egui::vec2(10.0, 10.0));
-                    ui.painter().circle_filled(badge.center(), 6.0, theme::surface());
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(badge));
-                    crate::ui::kit::frameworks::icon(&mut child, mark, 10.0);
-                }
+                // No framework badge on it: on every tab the same small marks
+                // made the tabs hard to tell apart (operator, 2026-12-16). The
+                // framework is in the tab's hover.
                 let drawn = own || (!mark.is_empty() && {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon));
                     crate::ui::kit::frameworks::icon(&mut child, mark, 18.0).is_some()
@@ -201,11 +198,6 @@ impl Ide {
                 if !drawn {
                     let first = Tabs::short(host).chars().next().unwrap_or('?').to_ascii_uppercase();
                     p.text(icon.center(), egui::Align2::CENTER_CENTER, first, theme::display(13.0), theme::text_strong());
-                }
-                if going > 0 {
-                    let c = icon.right_top() + egui::vec2(-1.0, 2.0);
-                    p.circle_filled(c, 4.5, theme::surface());
-                    p.circle_filled(c, 3.5, theme::ok());
                 }
                 let mut close = false;
                 if wide {
@@ -235,7 +227,14 @@ impl Ide {
                 let info = listed.iter().find(|d| &d.host == host);
                 let full = info.map_or(host.clone(), |d| if d.title.is_empty() { d.host.clone() } else { format!("{} · {}", d.host, d.title) });
                 let how = if coarse { "hold, or drag the dots at its end, to move" } else { "drag to move" };
-                let resp = resp.on_hover_text(format!("{full}\nright-click: the tab menu · middle-click: close · {how}"));
+                let mut tip = full;
+                if !mark.is_empty() {
+                    tip.push_str(&format!(" · {mark}"));
+                }
+                if going > 0 {
+                    tip.push_str("\nits agent is working");
+                }
+                let resp = resp.on_hover_text(format!("{tip}\nright-click: the tab menu · middle-click: close · {how}"));
                 if close || resp.middle_clicked() {
                     act = Some(TabAct::Close(vec![host.clone()]));
                 } else if resp.clicked() {

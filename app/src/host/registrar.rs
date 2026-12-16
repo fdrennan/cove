@@ -182,7 +182,7 @@ email <- tryCatch({
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) "")
+}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
 if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
 other <- tryCatch(reg$domain_owner(h), error = function(e) "")
 if (length(other) && nzchar(other[[1]]) && tolower(other[[1]]) != tolower(email)) out(list(error = paste0(h, " belongs to someone else")))
