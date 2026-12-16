@@ -1,58 +1,103 @@
-//! The machine's own OpenGL first, the stack's after it.
+//! Whether the stack's Mesa can drive this machine's GPU, and software
+//! rendering, said once, when it cannot.
 //!
-//! `ml cove` loads the stack's Mesa, which is software only (llvmpipe and
-//! swrast: no iris, radeonsi or zink), and its module sets
-//! `__EGL_VENDOR_LIBRARY_DIRS` to that Mesa's vendor folder. The variable
-//! *replaces* libglvnd's own list, so the machine's GPU driver was never
-//! tried: Cove drew in software and printed "MESA-LOADER: failed to open
-//! iris ... failed to load driver: iris" on every start (operator, a Gentoo
-//! desktop with an Intel GPU, 2026-12-16: "errors starting cove").
+//! The stack's desk build (cove-desk-stack, desk.rs) draws through the stack's
+//! WebKitGTK and the stack's Mesa. It runs on the Prefix's loader, which never
+//! searches /usr/lib, so the machine's own GPU driver is out of reach whatever
+//! libglvnd is told (measured 2026-12-16: libEGL_mesa.so.0 and
+//! libEGL_nvidia.so.0 do not resolve, and by full path they miss libgallium
+//! and libnvidia-glsi). Mesa picks a driver from the GPU's kernel driver;
+//! when the stack's Mesa lacks it, every start printed "MESA-LOADER: failed to
+//! open iris ... zink" and fell back to llvmpipe anyway (operator, Intel
+//! laptop, 2026-12-16).
 //!
-//! So the machine's vendor folders go back in front, and the stack's stay
-//! after them. A machine with no GPU, or one whose driver will not load
-//! beside the stack's libraries, gets the stack's Mesa as before: libglvnd
-//! moves on to the next vendor when one fails.
+//! So: when no GPU here has its Mesa driver in the stack's Mesa, the desk is
+//! told to draw in software from the start (LIBGL_ALWAYS_SOFTWARE for EGL/GLX,
+//! GBM_ALWAYS_SOFTWARE for GBM: both read by Mesa 24.1.3), which is what it
+//! did after the errors. A Mesa built with the hardware drivers (the stack
+//! kit's Mesa recipe, 2026-12-16) needs no change here: the driver file is
+//! there, and nothing is set.
 
-/// Where libglvnd looks when `__EGL_VENDOR_LIBRARY_DIRS` is unset.
-const SYSTEM: [&str; 2] = ["/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d"];
+use std::path::Path;
 
-/// The vendor folder list with the machine's own folders (those of `system`
-/// that hold a vendor file) first, each once.
-pub(crate) fn vendor_dirs(set: &str, system: &[&str], holds_vendor: impl Fn(&str) -> bool) -> String {
-    let mut out: Vec<&str> = system.iter().copied().filter(|d| holds_vendor(d)).collect();
-    for d in set.split(':').filter(|d| !d.is_empty()) {
-        if !out.contains(&d) {
-            out.push(d);
-        }
-    }
-    out.join(":")
+/// The GPU's kernel driver, and the Mesa drivers that can drive it.
+/// The proprietary `nvidia` driver has none in Mesa.
+const SERVES: [(&str, &[&str]); 7] = [
+    ("i915", &["iris", "crocus", "i915"]),
+    ("xe", &["iris"]),
+    ("amdgpu", &["radeonsi"]),
+    ("radeon", &["radeonsi", "r600", "r300"]),
+    ("nouveau", &["nouveau"]),
+    ("virtio_gpu", &["virgl"]),
+    ("vmwgfx", &["svga"]),
+];
+
+/// The variables that make Mesa draw in software.
+const SOFTWARE: [(&str, &str); 2] = [("LIBGL_ALWAYS_SOFTWARE", "1"), ("GBM_ALWAYS_SOFTWARE", "1")];
+
+/// Whether any GPU with kernel driver in `kernel` has a Mesa driver that
+/// `has` finds.
+pub(crate) fn hardware(kernel: &[String], has: impl Fn(&str) -> bool) -> bool {
+    kernel.iter().any(|k| SERVES.iter().any(|(d, mesa)| d == k && mesa.iter().any(|m| has(m))))
 }
 
-/// Called first thing, before any thread starts and before the window's GL
-/// is made; what Cove starts (terminals, R, the desk build) inherits it.
-pub fn machine_gl_first() {
-    let Some(set) = std::env::var_os("__EGL_VENDOR_LIBRARY_DIRS") else { return };
-    let set = set.to_string_lossy().into_owned();
-    let holds = |d: &str| std::fs::read_dir(d).is_ok_and(|rd| rd.flatten().any(|e| e.path().extension().is_some_and(|x| x == "json")));
-    let dirs = vendor_dirs(&set, &SYSTEM, holds);
-    if dirs != set {
-        std::env::set_var("__EGL_VENDOR_LIBRARY_DIRS", dirs);
+/// The kernel drivers of this machine's render nodes (/dev/dri/renderD*).
+fn kernel_drivers() -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|e| std::fs::read_link(e.path().join("device/driver")).ok())
+        .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// What to add to `env` (the stack desk's environment) so its Mesa draws in
+/// software when it has no driver for this machine's GPU. Nothing when `env`
+/// names no Mesa (EBROOTMESA), when the person already chose
+/// (LIBGL_ALWAYS_SOFTWARE set), or when a driver is there.
+pub(crate) fn software_unless_driver(env: &[(String, String)]) -> Vec<(String, String)> {
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let Some(root) = get("EBROOTMESA") else { return Vec::new() };
+    if get("LIBGL_ALWAYS_SOFTWARE").is_some() || std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_some() {
+        return Vec::new();
     }
+    let dri = Path::new(root).join("lib/dri");
+    if hardware(&kernel_drivers(), |m| dri.join(format!("{m}_dri.so")).is_file()) {
+        return Vec::new();
+    }
+    SOFTWARE.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn k(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     #[test]
-    fn the_machine_s_vendors_come_before_the_stack_s() {
-        let stack = "/opt/ndexr/stack/x86_64-pc-linux-gnu/eb/software/Mesa/24.1.3-GCCcore-13.3.0/share/glvnd/egl_vendor.d";
-        let only_usr = |d: &str| d == "/usr/share/glvnd/egl_vendor.d";
-        assert_eq!(vendor_dirs(stack, &SYSTEM, only_usr), format!("/usr/share/glvnd/egl_vendor.d:{stack}"));
-        // No GPU vendor on the machine: the stack's alone, unchanged.
-        assert_eq!(vendor_dirs(stack, &SYSTEM, |_| false), stack);
-        // Already in front: no second copy.
-        let both = format!("/usr/share/glvnd/egl_vendor.d:{stack}");
-        assert_eq!(vendor_dirs(&both, &SYSTEM, only_usr), both);
+    fn a_gpu_counts_only_when_its_mesa_driver_is_there() {
+        let swrast_only = |m: &str| m == "swrast";
+        let full = |m: &str| ["swrast", "iris", "crocus", "i915", "radeonsi", "nouveau", "zink"].contains(&m);
+        // The stack's software-only Mesa on the operator's Intel laptop.
+        assert!(!hardware(&k(&["i915"]), swrast_only));
+        // The same laptop once Mesa has iris; and Intel's newer xe driver.
+        assert!(hardware(&k(&["i915"]), full));
+        assert!(hardware(&k(&["xe"]), full));
+        assert!(hardware(&k(&["amdgpu"]), full));
+        // The proprietary NVIDIA driver: no Mesa driver, so software.
+        assert!(!hardware(&k(&["nvidia"]), full));
+        // A hybrid laptop: Intel drives the display, NVIDIA beside it.
+        assert!(hardware(&k(&["nvidia", "i915"]), full));
+        // No render node (ssh -X, a container): software.
+        assert!(!hardware(&[], full));
+    }
+
+    #[test]
+    fn nothing_is_set_without_the_stack_s_mesa() {
+        assert!(software_unless_driver(&[]).is_empty());
+        let chose = [("EBROOTMESA".to_owned(), "/nonexistent".to_owned()), ("LIBGL_ALWAYS_SOFTWARE".to_owned(), "0".to_owned())];
+        assert!(software_unless_driver(&chose).is_empty());
     }
 }

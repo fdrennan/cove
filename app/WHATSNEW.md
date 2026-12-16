@@ -5,7 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
-- 2026-12-16 14:11Z · Cove started with `ml cove` on a Linux desktop uses the machine's own graphics driver again, with the stack's software Mesa only as the fallback: it had drawn on the CPU and printed MESA-LOADER errors for iris and zink.
+- 2026-12-16 15:30Z · Cove started with `ml cove` on a Linux desktop no longer prints MESA-LOADER errors for iris and zink. When the stack's graphics library has no driver for your GPU, Cove draws in software from the start, as it did after the errors. Intel and AMD GPU drivers are coming to the stack, and Cove will use them as soon as they arrive.
 - 2026-12-16 04:01Z · The What's new card fits its words on a Meta Quest and a phone: its Got it button had been drawn below the card, over the workspace.
 - 2026-12-16 01:27Z · Project tabs are easier to tell apart: a tab whose agent is working has a moving dashed outline instead of the amber glow and blue dot, and the small framework badge is gone from every icon (hover a tab to see its framework).
 - 2026-12-16 01:27Z · In Sites, a window holding several sites shows them as tabs like the project tabs along the top: each site's mark and name, the one shown joined to its page with a bar along its top, and × (or a middle-click) to close it.

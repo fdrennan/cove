@@ -141,6 +141,10 @@ pub fn hand_over(args: &[String]) {
                         let _ = std::fs::write(f, &key);
                     }
                 }
+                // Software drawing, said up front, when the stack's Mesa has
+                // no driver for this GPU (gl.rs).
+                let mut env = env;
+                env.extend(super::gl::software_unless_driver(&env));
                 exec(&stack, args, &env);
             }
         }

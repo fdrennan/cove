@@ -169,10 +169,6 @@ fn main() -> eframe::Result<()> {
         },
         _ => {}
     }
-    // The machine's GPU before the stack's software Mesa (desktop/gl.rs),
-    // set before the desk build is handed the window and before any GL.
-    #[cfg(target_os = "linux")]
-    desktop::gl::machine_gl_first();
     // The App panel's embedded browser lives in a sibling build (desk.rs):
     // the stack's WebKitGTK first, then the system's. This binary links no
     // WebKit or GTK, so it always starts; when neither loads, it runs on and
