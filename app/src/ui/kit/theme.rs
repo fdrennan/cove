@@ -600,6 +600,65 @@ pub fn log_scroll<R>(area: egui::ScrollArea, ui: &mut egui::Ui, body: impl FnOnc
     out.inner
 }
 
+/// `ScrollArea::show_rows`, except that the row a text selection started on
+/// stays drawn after it scrolls out of view, and so does every row between it
+/// and the view. egui drops a selection the moment the row holding either end
+/// of it is not drawn, so dragging past the edge scrolled on and the
+/// selection vanished (operator, 2026-12-16: "when scrolling down in console
+/// while selecting, the scroll continues but the select disappears").
+/// `keep` remembers that row between frames: set by a press inside the area,
+/// cleared by a press outside it or Esc. Past `KEEP_MAX` rows from the view,
+/// the row is let go rather than drawing the whole page every frame. Rows
+/// get the same auto ids as with show_rows only if each takes the same
+/// number of them; callers give a row's widgets an id from its index.
+pub fn rows_keeping_selection<R>(
+    area: egui::ScrollArea,
+    ui: &mut egui::Ui,
+    row_h: f32,
+    total: usize,
+    keep: &mut Option<usize>,
+    add: impl FnOnce(&mut egui::Ui, std::ops::Range<usize>) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    const KEEP_MAX: usize = 5_000;
+    let step = row_h + ui.spacing().item_spacing.y;
+    area.show_viewport(ui, |ui, viewport| {
+        ui.set_height((step * total as f32 - ui.spacing().item_spacing.y).max(0.0));
+        let top = ui.max_rect().top();
+        // A press in the view (not on its scroll bar) marks the row it is on.
+        let view = ui.clip_rect();
+        let (pressed, from, esc, click) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.press_origin(), i.key_pressed(egui::Key::Escape), i.pointer.primary_clicked()));
+        // A click selects nothing: nothing to keep.
+        if esc || click {
+            *keep = None;
+        } else if pressed {
+            *keep = from.filter(|p| view.contains(*p) && p.x < view.right() - 12.0).map(|p| (((p.y - top) / step).max(0.0) as usize).min(total.saturating_sub(1)));
+        }
+        let mut lo = (viewport.min.y / step).floor() as usize;
+        let mut hi = (viewport.max.y / step).ceil() as usize + 1;
+        if hi > total {
+            let n = hi.saturating_sub(lo);
+            hi = total;
+            lo = total.saturating_sub(n);
+        }
+        (lo, hi, *keep) = kept_range(lo, hi, total, *keep, KEEP_MAX);
+        let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), (top + lo as f32 * step)..=(top + hi as f32 * step));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.skip_ahead_auto_ids(lo);
+            add(ui, lo..hi)
+        })
+        .inner
+    })
+}
+
+/// The rows to draw: the view's `lo..hi`, stretched to take in the kept row
+/// `keep`, which is let go when it is gone or more than `max` rows away.
+pub(crate) fn kept_range(lo: usize, hi: usize, total: usize, keep: Option<usize>, max: usize) -> (usize, usize, Option<usize>) {
+    match keep {
+        Some(k) if k < total && k + max >= lo && k <= hi + max => (lo.min(k), hi.max(k + 1), keep),
+        _ => (lo, hi, None),
+    }
+}
+
 /// While a drag that began inside a scroll area (a text selection) is held
 /// past its top or bottom edge, or in the 10 px just inside it, the area
 /// scrolls that way, faster the further out, so the selection reaches what
@@ -999,3 +1058,20 @@ mod follow_tests {
     }
 }
 
+#[cfg(test)]
+mod kept_range_tests {
+    use super::kept_range;
+
+    #[test]
+    fn the_row_a_selection_started_on_stays_drawn_with_all_between() {
+        // Started on row 3, scrolled down to rows 40..60.
+        assert_eq!(kept_range(40, 60, 100, Some(3), 5_000), (3, 60, Some(3)));
+        // Started below, scrolled up.
+        assert_eq!(kept_range(0, 20, 100, Some(90), 5_000), (0, 91, Some(90)));
+        // Nothing kept: the view alone.
+        assert_eq!(kept_range(40, 60, 100, None, 5_000), (40, 60, None));
+        // Too far away, or the row is gone: let go.
+        assert_eq!(kept_range(9_000, 9_040, 10_000, Some(3), 5_000), (9_000, 9_040, None));
+        assert_eq!(kept_range(0, 20, 10, Some(50), 5_000), (0, 20, None));
+    }
+}

@@ -2182,6 +2182,9 @@ pub struct Ide {
     /// again. Stuck to the bottom through a smooth scroll, it snapped back
     /// each repaint and the text shook (operator, 2026-11-17).
     console_follow: bool,
+    /// The console row a text selection started on: kept drawn while it is
+    /// scrolled out of view (theme::rows_keeping_selection).
+    console_keep: Option<usize>,
     /// The console in front was stopped at a prompt last frame: a new stop
     /// puts the cursor in the input.
     console_was_waiting: bool,
@@ -2621,6 +2624,7 @@ impl Ide {
             view_term: false,
             term_waiting: Vec::new(),
             console_follow: true,
+            console_keep: None,
             console_was_waiting: false,
             console_rect: None,
             after_stop: None,
@@ -6517,8 +6521,9 @@ impl Ide {
             if wheel_up {
                 self.console_follow = false;
             }
-            let out = egui::ScrollArea::both().id_salt("console-out").stick_to_bottom(self.console_follow).auto_shrink([false, false]).show_rows(ui, line_h, rows.len(), |ui, range| {
-                for row in &rows[range] {
+            let area = egui::ScrollArea::both().id_salt("console-out").stick_to_bottom(self.console_follow).auto_shrink([false, false]);
+            let out = crate::ui::kit::theme::rows_keeping_selection(area, ui, line_h, rows.len(), &mut self.console_keep, |ui, range| {
+                for (at, row) in range.clone().zip(&rows[range]) {
                     let (band, kind, text) = match row {
                         Row::Head(c) => {
                             // The band's head: its channel, then a rule.
@@ -6558,7 +6563,10 @@ impl Ide {
                     // A child the page does not allocate for: what it draws
                     // cannot make the row taller than the rect above.
                     {
-                        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                        // Its id from the row's place in the page, not from
+                        // how many rows were drawn above it: a selection is
+                        // held by id, and the drawn range moves as it scrolls.
+                        let ui = &mut ui.new_child(egui::UiBuilder::new().id(egui::Id::new(("console-line", at))).max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)));
                         // The line a full-screen program leaves (console_rows)
                         // takes you there (operator, 2026-11-25: "clicking
                         // terminal from the console should open the terminal
