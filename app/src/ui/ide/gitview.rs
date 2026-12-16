@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, FontId, RichText, Sense};
 
-use crate::api::{GitFile, Query, Version};
+use crate::api::{GitBranch, GitFile, Query, Version};
 use crate::backend::Backend;
 use crate::project::diff::model::{self, Folds, Model};
 use crate::project::diff::patch::{self, FilePatch};
@@ -93,6 +93,10 @@ pub struct GitView {
     /// its own domain) hides the section.
     runs: Slot<crate::api::AppVersions>,
     runs_at: f64,
+    /// The branches and where each is (Query::GitBranches), read when the
+    /// window opens and on Refresh: named on the history's rows.
+    branches: Slot<Vec<GitBranch>>,
+    branches_asked: bool,
 }
 
 const LOG_ROW: f32 = 46.0;
@@ -112,6 +116,9 @@ impl GitView {
         // The unsaved changes are where a person starts, as in PyCharm.
         if self.sha.is_none() {
             self.pick(Some(String::new()), backend, &ctx);
+        }
+        if !self.branches_asked {
+            self.ask_branches(backend, &ctx);
         }
         self.follow_file(backend, &ctx);
         self.apply_window(&ctx, backend);
@@ -181,6 +188,15 @@ impl GitView {
         self.revert = None;
         *self.diff.lock().unwrap() = None;
         self.ask_files(backend, ctx);
+    }
+
+    fn ask_branches(&mut self, backend: &Backend, ctx: &egui::Context) {
+        self.branches_asked = true;
+        let (slot, c) = (self.branches.clone(), ctx.clone());
+        backend.query(Query::GitBranches { host: self.host.clone() }, ctx, move |r: Result<Vec<GitBranch>, String>| {
+            *slot.lock().unwrap() = Some(r);
+            c.request_repaint();
+        });
     }
 
     fn ask_files(&self, backend: &Backend, ctx: &egui::Context) {
@@ -358,10 +374,25 @@ impl GitView {
         let mut tb = bar::Toolbar::top(ui);
         if bar::glyph(tb.right(), crate::ui::kit::icons::Glyph::Refresh, "read the history and the changes again", true).clicked() {
             *act = GitAct::Refresh;
+            self.ask_branches(backend, ctx);
             let sha = self.sha.clone();
             self.pick(sha, backend, ctx);
         }
-        bar::title(&mut tb.left(), "History", &list.len().to_string());
+        let branches: Vec<GitBranch> = self.branches.lock().unwrap().clone().and_then(Result::ok).unwrap_or_default();
+        let count = if branches.len() > 1 { format!("{} · {} branches", list.len(), branches.len()) } else { list.len().to_string() };
+        bar::title(&mut tb.left(), "History", &count);
+        // Every branch by name, the checked-out one first and ticked, so one
+        // whose tip is not on this history still shows (a branch per bulk commit).
+        if !branches.is_empty() {
+            let mut sorted: Vec<&GitBranch> = branches.iter().collect();
+            sorted.sort_by_key(|b| !b.current);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("⎇ Branches").size(11.5).strong().color(theme::text_strong()));
+                for b in sorted {
+                    ui.label(RichText::new(if b.current { format!("{} ✓", b.name) } else { b.name.clone() }).monospace().size(11.5).color(theme::text()));
+                }
+            });
+        }
         let now = crate::ui::software::now_secs();
         let rows = list.len() + 1;
         let mut picked = None;
@@ -400,7 +431,11 @@ impl GitView {
                 }
                 let tx = rect.left() + 32.0;
                 let right = rect.right() - 10.0;
-                let sha_g = ui.painter().layout_no_wrap(short, FontId::monospace(10.5), theme::hush());
+                // The branches at this version, named after its sha: "main ✓"
+                // for the one checked out - a word and a tick, not a colour.
+                let here: Vec<String> = branches.iter().filter(|b| !sha.is_empty() && b.sha == sha).map(|b| if b.current { format!("{} ✓", b.name) } else { b.name.clone() }).collect();
+                let short = if here.is_empty() { short } else { format!("{}  ⎇ {}", short, here.join(", ")) };
+                let sha_g = ui.painter().layout_no_wrap(short, FontId::monospace(10.5), if here.is_empty() { theme::hush() } else { theme::text_strong() });
                 let mut job = egui::text::LayoutJob::single_section(title, egui::TextFormat::simple(FontId::proportional(13.0), if i == 0 { theme::amber() } else if on { theme::text_strong() } else { theme::text() }));
                 job.wrap = egui::text::TextWrapping::truncate_at_width(right - tx);
                 let title_g = ui.painter().layout_job(job);

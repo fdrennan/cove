@@ -32,7 +32,7 @@ const READS: &[&str] = &[
     "site_progress", "claude_status", "open_ai_status", "local_models", "aws_status", "account", "agent_poll", "agent_history", "agent_busy", "term",
     "term_write", "domain_quote", "project_names", "inbox", "serving", "package_flow", "recap", "recap_brief", "spoken", "list_dir", "tree", "read_file",
     "app_log", "slurm", "slurm_log", "site_requests", "grep", "glimpse", "app_type", "deploy_job", "app_status", "app_job", "jobs", "posit_status",
-    "posit_account", "posit_job", "app_supervision", "versions", "app_versions", "git_changes", "git_diff", "git_status", "git_file_at", "mcp_grants",
+    "posit_account", "posit_job", "app_supervision", "versions", "app_versions", "git_changes", "git_diff", "git_status", "git_branches", "git_file_at", "mcp_grants",
     "app_route", "easyconfig", "stamps", "source_status", "candidate_job", "db_schema", "db_rows", "db_row", "storage", "manifests", "manifest",
     "install_info", "install_job", "my_builds", "ledger", "ledger_note", "project_rename_job",
 ];

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-16 18:22Z · The Git window shows branches: every branch by name above the history (the checked-out one first, with a tick), and a branch's name beside the version it is at.
 - 2026-12-16 17:55Z · A new domain goes under one you own. Names straight under ndexr.io are made by an admin; a domain you bought is yours, and every name under it is yours to make and no one else's.
 - 2026-12-16 17:47Z · New project shows each experiment running: every framework row says whether its public demo is Live (checked by apps.ndexr.io in the last day), Down, Not verified or has none, and in a browser the one you pick plays beside the list, with Refresh and Open in a new tab. The button reads Make it mine.
 - 2026-12-16 17:21Z · Help is documentation only. Check for updates and Update without asking moved to the Cove menu at the top right, under Updates, and Set up Cove sits beside Settings there.

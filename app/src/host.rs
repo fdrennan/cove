@@ -148,6 +148,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::GitChanges { host, sha } => serde_json::to_value(git::changes_at(Path::new(&app_dir(host)?), sha)?),
         Query::GitDiff { host, sha, path, old, area, full } => serde_json::to_value(git::diff_at(Path::new(&app_dir(host)?), sha, path, old, area, *full)?),
         Query::GitStatus { host } => serde_json::to_value(git::status_at(Path::new(&app_dir(host)?))?),
+        Query::GitBranches { host } => serde_json::to_value(git::branches_at(Path::new(&app_dir(host)?))?),
         Query::GitFileAt { host, sha, path } => serde_json::to_value(git::file_at(Path::new(&app_dir(host)?), sha, path)?),
         Query::GitPatch { host, action, patch } => serde_json::to_value(git::patch_at(Path::new(&app_dir(host)?), action, patch)?),
         Query::RunCommand { dir, command, timeout_secs } => Ok(crate::host::runner::run_command(&resolve(dir)?.display().to_string(), command, *timeout_secs)?),

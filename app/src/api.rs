@@ -476,6 +476,9 @@ pub enum Query {
     /// The changes not saved yet in their parts (host/git.rs status_at):
     /// each file with `area` "staged", "unstaged" or "untracked".
     GitStatus { host: String },
+    /// The project's branches and the version each is at (host/git.rs
+    /// branches_at), for the Git window's history.
+    GitBranches { host: String },
     /// One file as it was at a saved version (`git show <sha>:<path>`): a
     /// thread kept with a save, .cove/agent/thread.md (agent_keep.rs).
     GitFileAt { host: String, sha: String, path: String },
@@ -2303,6 +2306,16 @@ pub struct GitFile {
     /// Of the changes not saved yet (Query::GitStatus): "staged",
     /// "unstaged" or "untracked"; "" for a version's files.
     pub area: String,
+}
+
+/// A branch (Query::GitBranches): its name, the full sha it is at, and
+/// whether it is the one checked out.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitBranch {
+    pub name: String,
+    pub sha: String,
+    pub current: bool,
 }
 
 /// A project's row in `cove multiuser`'s supervisor (server/supervisor.rs):

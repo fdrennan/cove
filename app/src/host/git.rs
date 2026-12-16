@@ -180,6 +180,28 @@ pub fn diff_at(dir: &Path, sha: &str, path: &str, old: &str, area: &str, full: b
 /// (the index against the last version), unstaged (the files against the
 /// index) and untracked, each file with `area` saying which. A file can be in
 /// two: part staged, part not.
+/// The project's branches, each with the version it is at and whether it is
+/// checked out; a project without a repository has none. Local branches only:
+/// the autosave service keeps the history, and a branch per bulk commit is
+/// what the person is looking for.
+pub fn branches_at(dir: &Path) -> Result<Vec<crate::api::GitBranch>, String> {
+    if !dir.join(".git").exists() {
+        return Ok(Vec::new());
+    }
+    let out = platform_git(dir, &format!("{GIT}$g for-each-ref --format='%(HEAD)%09%(objectname)%09%(refname:short)' refs/heads"), &[])?;
+    Ok(parse_branches(&out))
+}
+
+fn parse_branches(out: &str) -> Vec<crate::api::GitBranch> {
+    out.lines()
+        .filter_map(|l| {
+            let mut p = l.splitn(3, '\t');
+            let (head, sha, name) = (p.next()?, p.next()?, p.next()?);
+            (!sha.is_empty() && !name.is_empty()).then(|| crate::api::GitBranch { name: name.to_owned(), sha: sha.to_owned(), current: head.trim() == "*" })
+        })
+        .collect()
+}
+
 pub fn status_at(dir: &Path) -> Result<Vec<GitFile>, String> {
     if !dir.join(".git").exists() {
         return Ok(Vec::new());
@@ -358,6 +380,38 @@ mod file_at_tests {
         assert!(file_at(&d, &sha, "../etc/passwd").is_err());
         assert!(file_at(&d, &sha, "missing.md").is_err());
         assert!(file_at(&d, "", ".cove/agent/thread.md").is_err(), "the working tree is not a version");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod branches_tests {
+    use super::*;
+
+    /// `for-each-ref`'s lines as the Git window wants them: the checked-out
+    /// branch marked, the name kept whole when it holds a slash.
+    #[test]
+    fn branches_parse_with_the_current_one_marked() {
+        let b = parse_branches("*\taaaa111\tmain\n \tbbbb222\tbulk/2026-12-16\n\n");
+        assert_eq!(b.len(), 2);
+        assert!(b[0].current && b[0].name == "main" && b[0].sha == "aaaa111");
+        assert!(!b[1].current && b[1].name == "bulk/2026-12-16");
+    }
+
+    #[test]
+    fn a_real_repository_lists_its_branches() {
+        let d = std::env::temp_dir().join(format!("cove-branches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let q = crate::api::shell_quote(&d.display().to_string());
+        let g = "git -c user.email=t@t -c user.name=t";
+        let ok = std::process::Command::new("bash").arg("-c").arg(format!("cd {q} && git init -q -b main && echo 1 > a && {g} add -A && {g} commit -qm one && git branch release")).output().unwrap();
+        assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+        let b = branches_at(&d).unwrap();
+        let names: Vec<&str> = b.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "release"]);
+        assert!(b[0].current && !b[1].current && b[0].sha == b[1].sha);
+        assert!(branches_at(&d.join("nothing")).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
