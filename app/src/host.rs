@@ -33,6 +33,8 @@ pub(crate) mod record;
 pub(crate) mod runner;
 pub(crate) mod secrets;
 #[cfg(unix)]
+pub(crate) mod prosecheck;
+#[cfg(unix)]
 pub(crate) mod shares;
 pub(crate) mod slurm;
 pub(crate) mod stack;
@@ -5030,6 +5032,14 @@ pub fn agent_poll(id: &str, offset: u64) -> Result<crate::api::AgentChunk, Strin
         chunk.offset = offset + upto as u64;
     }
     chunk.done = runs.join(format!("{id}.done")).exists();
+    // A run that used the house-voice agent: its edits held to prose
+    // (prosecheck.rs, referral #1173), the verdict last in the thread.
+    #[cfg(unix)]
+    if chunk.done {
+        if let Some((bad, text)) = prosecheck::after_run(runs, id) {
+            chunk.events.push(crate::api::AgentEvent { kind: if bad { "error" } else { "tool" }.into(), text });
+        }
+    }
     // A run killed before it could finish (2026-10-17: every Cove restart
     // killed the agents in its cgroup - ndexr-claude-run now detaches into a
     // scope of its own) never writes .done, and its turn spun forever. Its

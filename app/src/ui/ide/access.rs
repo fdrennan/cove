@@ -11,11 +11,16 @@
 //! as root (Query::AppAccess, assets/set-access.sh): the registry for a Shiny
 //! module, and the vhost's gate too for an app on its own port.
 //!
-//! A share is one of two roles (operator, 2026-11-02: "the ability for an end
-//! user to be able to help collaborate on a site with me"): Can open it, or
-//! Can work on it - its files at ~/shared/<host> in their Cove and its agent,
-//! whose thread is the owner's too (share_editors; multiuser.rs
-//! shares_reconcile). Archive, access and sharing stay the owner's.
+//! A share is one of the levels in ROLES (operator, 2026-11-02: "the ability
+//! for an end user to be able to help collaborate on a site with me"): open
+//! it, see its code, edit its writing, work on it - its files at
+//! ~/shared/<host> in their Cove and its agent, whose thread is the owner's
+//! too (share_editors; multiuser.rs shares_reconcile) - or manage it.
+//! Archive, access and sharing stay the owner's. Edit the writing (referral
+//! #1120, from prozen.ndexr.io) is for a co-author: their copy is read-only,
+//! and a save of a .qmd, .Rmd or .md lands only when the prose guard
+//! (project/prose.rs) finds no code, front matter or anything that runs
+//! changed; a refusal is shown beside its lines.
 //!
 //! Anyone can be shared with, found by typing part of their name (operator,
 //! 2026-11-02: "need to be able to easily select another user, all users
@@ -62,9 +67,10 @@ pub struct Access {
 /// A share's levels, lowest first, as they read them (people_sharing.sql;
 /// operator, 2026-11-02: repo-style, "with their level of ownership given by
 /// the user"). Each includes the ones before it.
-pub const ROLES: [(&str, &str, &str); 4] = [
+pub const ROLES: [(&str, &str, &str); 5] = [
     ("use", "Open it", "they can open the app"),
     ("read", "See the code", "they can open it and read its files in their Cove, without changing them"),
+    ("write", "Edit the writing", "they can change the words of its .qmd, .Rmd and .md files in their Cove; a save that changes code, front matter, includes or anything that runs is refused, with the reason beside the line"),
     ("edit", "Work on it", "they can change its files in their Cove and run its agent - the same thread as yours"),
     ("manage", "Manage it", "they can also share it with others and set who may open it; only you can archive it"),
 ];
@@ -73,6 +79,7 @@ pub const ROLES: [(&str, &str, &str); 4] = [
 pub fn role_words(role: &str) -> &'static str {
     match role {
         "read" => "can see the code",
+        "write" => "can edit the writing",
         "edit" => "can work on it",
         "manage" => "can manage it",
         _ => "can open it",
@@ -229,7 +236,7 @@ impl Access {
                 // what they may do; one click on a name shares it.
                 let mine: Vec<_> = p.shares.iter().filter(|s| s.mine && s.domain == host && s.status != "declined").collect();
                 let shared_to: Vec<String> = mine.iter().map(|s| s.to.to_lowercase()).collect();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("They can").size(13.5).color(theme::text()));
                     for (r, word, tip) in ROLES {
                         if ui.selectable_label(self.role == r, RichText::new(word).size(13.5)).on_hover_text(tip).clicked() {

@@ -1815,6 +1815,10 @@ pub struct Ide {
     /// listed, and whether any was running: a change lists the folder again,
     /// so what the agent writes shows as it lands (request #165).
     agent_marks: (usize, bool),
+    /// Saves the prose guard refused (a share to edit the writing, project/
+    /// prose.rs), by path: each line it named and why, drawn beside the
+    /// line until the next save of that file lands.
+    prose_refused: Arc<Mutex<HashMap<String, Vec<(usize, String)>>>>,
     /// Each ListDir asked is numbered; only the newest's answer is shown.
     list_seq: Arc<std::sync::atomic::AtomicU64>,
     listing: Slot<Result<Listing, String>>,
@@ -2460,6 +2464,7 @@ impl Ide {
             lower: Lower::App,
             files_path: String::new(),
             agent_marks: (0, false),
+            prose_refused: Default::default(),
             list_seq: Default::default(),
             listing: Default::default(),
             opened: Default::default(),
@@ -4658,6 +4663,7 @@ impl Ide {
                 _ => None,
             }
         };
+        let refusals = self.prose_refused.lock().unwrap().get(&self.docs[self.cur].path).cloned().unwrap_or_default();
         let Ide { docs, cur, memo, edc, backend, multi, .. } = self;
         let doc = &mut docs[*cur];
         // egui's cursor before the box takes this frame's click: Alt+click
@@ -4798,6 +4804,21 @@ impl Ide {
                         if on {
                             ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, theme::primary()), egui::StrokeKind::Outside);
                         }
+                    }
+                    // A save the prose guard refused: each line it named
+                    // gets a bar down its left edge and the reason at its
+                    // right, in words (never by colour alone).
+                    for (line, why) in refusals.iter().filter(|(l, _)| *l >= 1 && *l <= rows) {
+                        let row = row_rect(*line);
+                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(te.rect.left() - 4.0, row.top()), egui::vec2(4.0, row.height())), 0.0, theme::warn());
+                        let font = FontId::proportional(12.5);
+                        let words = format!("Not saved: {why}");
+                        let g = ui.painter().layout_no_wrap(words, font, theme::text_strong());
+                        let at = egui::pos2((ui.clip_rect().right() - g.size().x - 10.0).max(te.rect.left() + 40.0), row.center().y - g.size().y / 2.0);
+                        let back = egui::Rect::from_min_size(at, g.size()).expand(3.0);
+                        ui.painter().rect_filled(back, 3.0, theme::surface());
+                        ui.painter().rect_stroke(back, 3.0, egui::Stroke::new(1.0, theme::warn()), egui::StrokeKind::Outside);
+                        ui.painter().galley(at, g, theme::text_strong());
                     }
                     // Down to a line, never sideways: a target as wide as the
                     // text, centred, scrolled the view right past the line
@@ -5465,10 +5486,19 @@ impl Ide {
         }
         let errors = self.errors.clone();
         let listing = self.listing.clone();
+        let refused = self.prose_refused.clone();
         // Learn hears which file of the open project was saved, never what is in it.
         let saved_in = self.domain.as_ref().and_then(|d| path.strip_prefix(&format!("{}/", d.path.trim_end_matches('/'))).map(|rel| (d.host.clone(), rel.to_owned())));
         self.backend.query(Query::WriteFile { path: path.clone(), text }, ctx, move |r: Result<FileText, String>| {
             let (slot, p, before, sent, c) = back;
+            // A refusal of the prose guard names its lines: kept to draw
+            // beside them; any other answer clears the file's.
+            let lines = r.as_ref().err().map(|e| crate::project::prose::refused_lines(e)).unwrap_or_default();
+            if lines.is_empty() {
+                refused.lock().unwrap().remove(&p);
+            } else {
+                refused.lock().unwrap().insert(p.clone(), lines);
+            }
             slot.lock().unwrap().push((p, before, sent, r.is_ok()));
             c.request_repaint();
             match r {

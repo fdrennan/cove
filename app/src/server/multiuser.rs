@@ -988,6 +988,20 @@ fn workable_domains(user: &str, a: &Account) -> Vec<(String, String)> {
     out
 }
 
+/// The project and file a path is in when it is inside a project shared
+/// with this person to edit the writing (role 'write'): `~/shared/<host>/<rel>`.
+fn writing_share(a: &Account, path: &str) -> Option<(String, PathBuf)> {
+    let home = Path::new(&a.home);
+    let p = match path.trim() {
+        p if p.starts_with("~/") => home.join(&p[2..]),
+        p if p.starts_with('/') => PathBuf::from(p),
+        _ => return None,
+    };
+    let mut rest = p.strip_prefix(home.join("shared")).ok()?.components();
+    let host = rest.next()?.as_os_str().to_str()?.to_owned();
+    (crate::host::shares::role_of(home, &host).as_deref() == Some("write")).then(|| (host, rest.as_path().to_path_buf()))
+}
+
 /// Wakes the shares loop (`run`) now rather than in up to 20 s.
 static SHARES_KICK: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
 
@@ -1612,6 +1626,15 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 audit(ctx, owner, "version", &format!("{host} {verb} {ver} {}", if r.is_ok() { "done" } else { "refused" }));
             }
             r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        // A save into a project shared with them to edit the writing
+        // (shares.rs write_prose, referral #1120): their copy is read-only,
+        // so root writes it, after the prose guard.
+        Query::WriteFile { path, text } if writing_share(&account, path).is_some() => {
+            let (host, rel) = writing_share(&account, path).unwrap_or_default();
+            let r = crate::host::shares::write_prose(Path::new(&account.home), &host, &rel, text);
+            audit(ctx, owner, "prose-save", &format!("{host}/{} {}", rel.display(), if r.is_ok() { "saved" } else { "refused" }));
+            r.map(|()| serde_json::json!({ "path": path, "text": "" }))
         }
         _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::ProjectRename { .. } | Query::ProjectRenameJob | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => crate::host::agent_run_as(owner, domain, prompt, model, cwd.as_deref(), mode.as_deref()).map(|run| {

@@ -465,8 +465,8 @@ pub fn act(owner: &str, act: &InboxAct) -> Result<Value, String> {
             }
             let role = match role.trim() {
                 "" | "use" => "use",
-                r @ ("read" | "edit" | "manage") => r,
-                r => return Err(format!("{r}: not a level (use, read, edit or manage)")),
+                r @ ("read" | "write" | "edit" | "manage") => r,
+                r => return Err(format!("{r}: not a level (use, read, write, edit or manage)")),
             };
             let other = if *group == 0 { email_of(to)? } else { String::new() };
             // Mine to share (the registry's owner or a seat, as auth_svc
