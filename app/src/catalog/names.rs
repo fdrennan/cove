@@ -262,6 +262,21 @@ mod tests {
         assert_eq!(parse("cove.ndexr.io"), None);
     }
 
+    /// Shared with the ndexr CLI (`ndexr domain name`, ndexr.ndexr.io
+    /// crate/src/domain/name.rs `vectors`): the same identities give the same
+    /// digest names in both programs. Change the rule in both or neither.
+    #[test]
+    fn vectors() {
+        for (kind, name, want) in [
+            ("R", "data.table", "data-table-qzgruone5scj.r.u.ndexr.io"),
+            ("easybuild", "Boost.Python", "boost-python-6fy4ddh74wui.eb.u.ndexr.io"),
+            ("Python", "PyYAML", "pyyaml-t46duyad3rpm.py.u.ndexr.io"),
+            ("prefix", "sys-devel/gcc", "gcc-sys-devel-gyean4dhzmjc.prefix.u.ndexr.io"),
+        ] {
+            assert_eq!(Identity::of(kind, name).unwrap().hosts("u.ndexr.io")[1], want, "{kind} {name}");
+        }
+    }
+
     #[test]
     fn a_long_or_taken_name_carries_its_digest() {
         let id = Identity::of("R", &"a".repeat(70)).unwrap();

@@ -65,6 +65,8 @@ pub struct SettingsPane {
     note: Slot<Result<String, String>>,
     /// The side menu's chosen section.
     section: Section,
+    /// A phone: the section is open, not the list of them.
+    detail: bool,
     /// The container image: what ndexr reports, its build, and a pull login.
     image: Slot<Result<ImageStatus, String>>,
     image_job: Slot<Result<JobView, String>>,
@@ -148,9 +150,18 @@ impl SettingsPane {
         }
         let mut act = None;
         let mut refresh = false;
+        // A phone: the sections as a list, and one opened in the whole width
+        // with a way back. Beside a 136 pt menu the section's facts, fields
+        // and buttons were cut off on the right (operator's iPhone, 2026-12-17).
+        let narrow = ui.available_width() < 560.0;
+        let mut back = false;
         theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new(&d.host).monospace().size(12.5).color(theme::text_strong()));
+            if narrow && self.detail {
+                back = ui.add(egui::Button::new(RichText::new(format!("‹  {}", self.section.title())).size(14.0).strong().color(theme::text_strong())).frame(false).min_size(egui::vec2(0.0, 32.0))).on_hover_text("back to every setting").clicked();
+            } else {
+                ui.label(RichText::new(&d.host).monospace().size(12.5).color(theme::text_strong()));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
                 refresh = theme::tool_if(ui, true, "⟳", "read the settings again").clicked();
@@ -158,6 +169,9 @@ impl SettingsPane {
         });
         if refresh {
             self.read(d, backend, ctx);
+        }
+        if back {
+            self.detail = false;
         }
 
         // THE SIDE MENU, AS IN POSIT CONNECT (operator, 2026-10-30: "settings
@@ -173,7 +187,28 @@ impl SettingsPane {
             (Section::Image, self.image_state()),
             (Section::Record, self.record_state()),
         ];
-        let nav_w = if ui.available_width() < 560.0 { 136.0 } else { 172.0 };
+        if narrow && !self.detail {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::symmetric(8, 8))).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    for (s, state) in &states {
+                        let r = phone_item(ui, s.title(), state);
+                        match s {
+                            Section::Access => crate::ui::tour::mark(ui, "settings.access", r.rect),
+                            Section::Record => crate::ui::tour::mark(ui, "settings.record", r.rect),
+                            _ => {}
+                        }
+                        if r.clicked() {
+                            self.section = *s;
+                            self.detail = true;
+                        }
+                    }
+                });
+            });
+            return None;
+        }
+        let nav_w = 172.0;
+        if !narrow {
         egui::Panel::left(egui::Id::new(("settings-nav", &d.host)))
             .resizable(false)
             .default_size(nav_w)
@@ -195,9 +230,11 @@ impl SettingsPane {
                     }
                 }
             });
+        }
+        let pad: i8 = if narrow { 12 } else { 20 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::bg())).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 16, bottom: 20 }).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: pad, right: pad, top: 16, bottom: 20 }).show(ui, |ui| {
                     ui.set_width(ui.available_width().min(720.0));
                     let a = match self.section {
                         Section::Info => info_section(ui, d, app),
@@ -369,9 +406,13 @@ impl SettingsPane {
         }
         ui.add_space(10.0);
         subheading(ui, "Add a variable");
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.new_key).hint_text("NAME").desired_width((w * 0.3).max(110.0)).font(egui::TextStyle::Monospace));
-            ui.add(egui::TextEdit::singleline(&mut self.new_val).hint_text("value").password(true).desired_width((w * 0.42).max(120.0)).font(egui::TextStyle::Monospace));
+        // A phone: name, value and Add one under another, each full width.
+        let stack = w < 440.0;
+        let layout = if stack { egui::Layout::top_down_justified(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        ui.with_layout(layout, |ui| {
+            let fw = |part: f32, min: f32| if stack { w } else { (w * part).max(min) };
+            ui.add(egui::TextEdit::singleline(&mut self.new_key).hint_text("NAME").desired_width(fw(0.3, 110.0)).font(egui::TextStyle::Monospace).min_size(egui::vec2(0.0, if stack { 36.0 } else { 0.0 })));
+            ui.add(egui::TextEdit::singleline(&mut self.new_val).hint_text("value").password(true).desired_width(fw(0.42, 120.0)).font(egui::TextStyle::Monospace).min_size(egui::vec2(0.0, if stack { 36.0 } else { 0.0 })));
             let key = self.new_key.trim().to_owned();
             let why = key_problem(&key, &self.edit);
             if ui.add_enabled(why.is_none() && !key.is_empty(), button("Add")).on_disabled_hover_text(why.clone().unwrap_or_default()).clicked() {
@@ -830,6 +871,21 @@ fn nav_item(ui: &mut egui::Ui, title: &str, state: &str, on: bool) -> egui::Resp
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A phone's settings list row: the section, its state under it, and a
+/// chevron, 60 pt tall for a thumb.
+fn phone_item(ui: &mut egui::Ui, title: &str, state: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0), egui::Sense::click());
+    let p = ui.painter();
+    p.rect(rect, 10.0, if resp.is_pointer_button_down_on() { theme::surface_hi() } else { theme::surface() }, egui::Stroke::new(1.0, theme::pane_brd()), egui::StrokeKind::Inside);
+    let x = rect.left() + 16.0;
+    p.text(egui::pos2(x, rect.top() + 10.0), egui::Align2::LEFT_TOP, title, theme::display(15.5), theme::text_strong());
+    let st = egui::text::LayoutJob::simple_singleline(state.to_owned(), egui::FontId::proportional(13.0), theme::text());
+    let galley = p.layout_job(egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(rect.width() - 56.0), ..st });
+    p.galley(egui::pos2(x, rect.top() + 33.0), galley, theme::text());
+    p.text(egui::pos2(rect.right() - 18.0, rect.center().y), egui::Align2::CENTER_CENTER, "›", egui::FontId::proportional(22.0), theme::text_strong());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A full-width choice: a radio mark, the choice, and what it means.
 pub(crate) fn option_row(ui: &mut egui::Ui, title: &str, meaning: &str, on: bool, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 54.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
@@ -869,8 +925,18 @@ fn badge(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
     });
 }
 
-/// Facts in two aligned columns.
+/// Facts in two aligned columns; on a phone each name over its value, which
+/// wraps, so a long address or folder is read whole, not cut at the edge.
 fn facts(ui: &mut egui::Ui, id: &str, rows: &[(&str, String, bool)]) {
+    if ui.available_width() < 440.0 {
+        for (k, v, mono) in rows {
+            ui.label(RichText::new(*k).size(12.5).strong().color(theme::text()));
+            let t = RichText::new(v).size(13.5).color(theme::text_strong());
+            ui.add(egui::Label::new(if *mono { t.monospace() } else { t }).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.add_space(8.0);
+        }
+        return;
+    }
     egui::Grid::new(id).num_columns(2).spacing([22.0, 10.0]).show(ui, |ui| {
         for (k, v, mono) in rows {
             ui.label(RichText::new(*k).size(13.0).color(theme::text()));
@@ -895,7 +961,7 @@ fn info_section(ui: &mut egui::Ui, d: &DomainInfo, app: Option<&AppStatus>) -> O
     heading(ui, "Info", "What this app is, and where it lives.");
     let url = format!("https://{}", d.host);
     if !d.target.is_empty() {
-        ui.hyperlink_to(RichText::new(format!("Open {url}  ↗")).size(14.0).strong(), &url);
+        ui.hyperlink_to(RichText::new(format!("Open {url}  ↗")).size(14.0).strong().color(theme::primary()), &url);
         ui.add_space(12.0);
     }
     let mut rows: Vec<(&str, String, bool)> = Vec::new();
@@ -988,7 +1054,7 @@ fn visibility_section(ui: &mut egui::Ui, d: &DomainInfo) -> Option<Act> {
         badge(ui, "On the web", theme::ok());
         ui.add_space(12.0);
         let url = format!("https://{}", d.host);
-        ui.hyperlink_to(RichText::new(format!("Open {url}  ↗")).size(14.0).strong(), &url);
+        ui.hyperlink_to(RichText::new(format!("Open {url}  ↗")).size(14.0).strong().color(theme::primary()), &url);
         ui.add_space(12.0);
         facts(ui, "settings-visibility", &[("Address", url.clone(), true), ("Served by", d.target.clone(), true)]);
         ui.add_space(10.0);

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-17 01:21Z · Settings on a phone: a list of sections, each showing its state, that you tap to open across the whole width, with ‹ to go back. Facts sit name over value and wrap so nothing is cut off, the add-a-variable fields stack, and the Open link can be seen on dark themes.
 - 2026-12-17 00:04Z · On a phone the Projects dialog sits at the top of the screen, so tapping its name field brings up the keyboard and keeps it there instead of flickering.
 - 2026-12-16 23:54Z · On a phone, a request's Done, Won't fix, Reopen and Fix in exec buttons sit on their own row under its title instead of on top of it.
 - 2026-12-16 22:18Z · Referrals open on Waiting, which lists everything open or accepted, so work an agent has taken up no longer vanishes. Each filter (Waiting, Open, Accepted, Done, Declined, All) shows its count, and unfinished referrals load first.
