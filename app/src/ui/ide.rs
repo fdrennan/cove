@@ -9801,7 +9801,18 @@ impl Ide {
         let mut buy_pick: Option<api::DomainQuote> = None;
         let mut star_toggle: Option<String> = None;
         let mut fav_only = self.fav_only;
-        egui::Modal::new(egui::Id::new("new-project")).show(ctx, |ui| {
+        // A phone: pinned at the top, not centred. Centred, the keyboard
+        // opening shrank the screen under a dialog egui still placed from
+        // its old height, the name field went off the top, the browser
+        // dropped its focus, the keyboard closed, and round again: the
+        // dialog flickered and the field could not be typed in (operator's
+        // iPhone recording, 2026-12-16).
+        let mut modal = egui::Modal::new(egui::Id::new("new-project"));
+        if !desk {
+            let at = egui::pos2(screen.left() + ((screen.width() - w) / 2.0 - 8.0).max(4.0), screen.top() + 8.0);
+            modal = modal.area(egui::Area::new(egui::Id::new("new-project")).kind(egui::UiKind::Modal).sense(egui::Sense::hover()).order(egui::Order::Foreground).interactable(true).fixed_pos(at).constrain(false));
+        }
+        modal.show(ctx, |ui| {
             ui.set_width(w);
             ui.set_max_width(w);
             ui.horizontal(|ui| {
@@ -9852,7 +9863,7 @@ impl Ide {
             // A phone: the list keeps the screen's height below the controls,
             // whatever it lists. Shrinking to its rows left one row showing,
             // cut off at the dialog's foot (operator's iPhone, 2026-12-16).
-            let list_h = if desk { (screen.height() - 230.0).max(220.0) } else { (screen.height() - ui.min_rect().height() - 64.0).max(140.0) };
+            let list_h = if desk { (screen.height() - 230.0).max(220.0) } else { (screen.height() - ui.min_rect().height() - 48.0).max(100.0) };
             egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 let share = |ui: &mut egui::Ui, o: &api::OfferedShare, accept: &mut Option<api::OfferedShare>| {
                     let what = crate::ui::ide::access::role_words(&o.role);

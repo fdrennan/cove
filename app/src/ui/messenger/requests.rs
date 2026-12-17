@@ -242,15 +242,46 @@ impl Requests {
             s.net.act(&Query::RequestSeen { id: r.id }, |_| ());
         }
         let busy = self.busy.load(Ordering::Relaxed);
-        egui::Panel::top("request_head").frame(Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())).inner_margin(Margin::symmetric(16, 10))).show(ui, |ui| {
+        let moves: Vec<(&str, &str)> = if view.admin {
+            [("working", "Working"), ("resolved", "Done"), ("wontfix", "Won't fix"), ("open", "Reopen")].into_iter().filter(|(st, _)| *st != r.status).collect()
+        } else if r.mine && r.status != "resolved" {
+            vec![("resolved", "Mark done")]
+        } else if r.mine {
+            vec![("open", "Reopen")]
+        } else {
+            Vec::new()
+        };
+        // Exec works on it here in Cove, and its result comes back to this
+        // thread (host/messenger.rs fix): never a link out to exec.ndexr.io,
+        // the old site (operator, 2026-12-10).
+        let fixable = view.admin && matches!(r.status.as_str(), "open" | "working");
+        let mut asked: Option<Query> = None;
+        let mut actions = |ui: &mut egui::Ui, moves: &[(&str, &str)]| {
+            for (st, label) in moves {
+                let go = if *st == "resolved" { look::primary(ui, label) } else { look::quiet(ui, label) };
+                if go && !busy {
+                    asked = Some(Query::RequestStatus { id: r.id, status: (*st).into() });
+                }
+            }
+            if fixable && look::quiet(ui, "Fix in exec") && !busy {
+                asked = Some(Query::RequestFix { id: r.id });
+            }
+        };
+        egui::Panel::top("request_head").frame(Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())).inner_margin(Margin::symmetric(if narrow { 10 } else { 16 }, 10))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if narrow && back_button(ui) {
                     self.open = None;
                 }
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
                 look::paint_avatar(ui, rect.center(), 42.0, &r.who, false, false);
+                // On a phone the title, its pills and the sender wrap in the
+                // room left, and the buttons take a row of their own below:
+                // drawn right to left beside them, they sat on the title
+                // (operator's iPhone, 2026-12-16).
+                let title_w = if narrow { ui.available_width() } else { (ui.available_width() - 420.0).max(200.0) };
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.set_max_width(title_w);
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("#{} · {}", r.id, r.domain)).size(16.5).strong().color(look::text()));
                         pill(ui, status_word(&r.status), status_colour(&r.status));
                         if r.urgency == "blocked" {
@@ -258,36 +289,25 @@ impl Requests {
                         }
                     });
                     let who = if r.email.is_empty() { format!("from {}", r.who) } else { format!("from {} · {}", r.who, r.email) };
-                    ui.label(RichText::new(who).size(13.0).color(look::muted()));
+                    ui.add(egui::Label::new(RichText::new(who).size(13.0).color(look::text())).truncate());
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let moves: Vec<(&str, &str)> = if view.admin {
-                        [("working", "Working"), ("resolved", "Done"), ("wontfix", "Won't fix"), ("open", "Reopen")].into_iter().filter(|(st, _)| *st != r.status).collect()
-                    } else if r.mine && r.status != "resolved" {
-                        vec![("resolved", "Mark done")]
-                    } else if r.mine {
-                        vec![("open", "Reopen")]
-                    } else {
-                        Vec::new()
-                    };
-                    for (st, label) in moves.into_iter().rev() {
-                        let go = if st == "resolved" { look::primary(ui, label) } else { look::quiet(ui, label) };
-                        if go && !busy {
-                            self.send(s, Query::RequestStatus { id: r.id, status: st.into() });
-                        }
-                    }
-                    // Exec works on it here in Cove, and its result comes
-                    // back to this thread (host/messenger.rs fix): never a
-                    // link out to exec.ndexr.io, the old site (operator,
-                    // 2026-12-10).
-                    if view.admin && matches!(r.status.as_str(), "open" | "working") && look::quiet(ui, "Fix in exec") && !busy {
-                        self.send(s, Query::RequestFix { id: r.id });
-                    }
-                });
+                if !narrow {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let rev: Vec<(&str, &str)> = moves.iter().rev().copied().collect();
+                        actions(ui, &rev);
+                    });
+                }
             });
+            if narrow && (!moves.is_empty() || fixable) {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| actions(ui, &moves));
+            }
             ui.add_space(6.0);
             track(ui, &r.status);
         });
+        if let Some(q) = asked {
+            self.send(s, q);
+        }
         let sent = egui::Panel::bottom("request_compose").frame(Frame::new().fill(look::canvas()).inner_margin(Margin::symmetric(16, 12))).show(ui, |ui| {
             if !(r.mine || view.admin) {
                 return false;

@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-17 00:04Z · On a phone the Projects dialog sits at the top of the screen, so tapping its name field brings up the keyboard and keeps it there instead of flickering.
+- 2026-12-16 23:54Z · On a phone, a request's Done, Won't fix, Reopen and Fix in exec buttons sit on their own row under its title instead of on top of it.
 - 2026-12-16 22:18Z · Referrals open on Waiting, which lists everything open or accepted, so work an agent has taken up no longer vanishes. Each filter (Waiting, Open, Accepted, Done, Declined, All) shows its count, and unfinished referrals load first.
 - 2026-12-16 22:10Z · On a phone the bottom bar no longer runs into the rounded corner of the browser window: Cove stops at the screen's safe edge, and the strip below the bar is the bar's own colour.
 - 2026-12-16 21:54Z · Messages on a phone: the tabs run across the top instead of a side rail, the window stays on screen, and each referral card leads with its status and has a full-width Accept button you can hit with a thumb (Mark done once accepted). The Referrals tab counts the open ones waiting on you.
