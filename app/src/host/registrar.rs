@@ -230,6 +230,8 @@ pub fn register(admin: &str, id: i64) -> Result<String, String> {
     }
     if at_porkbun {
         point_when_zoned(name.clone());
+    } else if !held {
+        point_registration_at_site_zone(name.clone());
     }
     let words = if held {
         format!("Approved: {name} is ndexr's already, so nothing was bought. It is set up as your site: its DNS and HTTPS follow on their own, and it is in your projects as {name}.")
@@ -244,14 +246,30 @@ pub fn register(admin: &str, id: i64) -> Result<String, String> {
     Ok(name)
 }
 
-/// The Route 53 zone's name servers, once the provisioner has made it.
+/// The Route 53 zone's name servers, once the provisioner has made it: the
+/// zone holding the site's A record. Buying at Route 53 makes a second, empty
+/// zone of its own ("HostedZone created by Route53 Registrar") and delegates
+/// the name to that one, so the first zone by name can be the wrong one
+/// (yarnvm.com, 2026-12-17: bought, A record in one zone, .com pointed at the
+/// other, and the site never resolved).
 fn zone_ns(name: &str) -> Result<Vec<String>, String> {
-    let z = aws_on("route53", &format!("list-hosted-zones-by-name --dns-name {name} --max-items 1"))?;
-    let zone = &z["HostedZones"][0];
-    if zone["Name"].as_str() != Some(&format!("{name}.")) {
-        return Err(format!("no Route 53 zone for {name} yet"));
-    }
-    let id = zone["Id"].as_str().unwrap_or_default().trim_start_matches("/hostedzone/").to_owned();
+    let z = aws_on("route53", &format!("list-hosted-zones-by-name --dns-name {name} --max-items 5"))?;
+    let want = format!("{name}.");
+    let ids: Vec<String> = z["HostedZones"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| h["Name"].as_str() == Some(want.as_str()))
+        .filter_map(|h| h["Id"].as_str().map(|i| i.trim_start_matches("/hostedzone/").to_owned()))
+        .collect();
+    let id = ids
+        .into_iter()
+        .find(|id| {
+            aws_on("route53", &format!("list-resource-record-sets --hosted-zone-id {id}"))
+                .map(|r| r["ResourceRecordSets"].as_array().into_iter().flatten().any(|x| x["Type"].as_str() == Some("A") && x["Name"].as_str() == Some(want.as_str())))
+                .unwrap_or(false)
+        })
+        .ok_or(format!("no Route 53 zone with {name}'s address yet"))?;
     let g = aws_on("route53", &format!("get-hosted-zone --id {id}"))?;
     let ns: Vec<String> = g["DelegationSet"]["NameServers"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
     if ns.is_empty() {
@@ -264,6 +282,40 @@ fn zone_ns(name: &str) -> Result<Vec<String>, String> {
 /// zone is looked for and Porkbun pointed at it. The provisioner waits 20
 /// minutes for a new zone to resolve before its certificate, which this
 /// fits inside.
+/// A name bought at Route 53: once the provisioner's zone holds its address,
+/// the registration is delegated to that zone's name servers, not the empty
+/// one buying made. Tries every 30 s for 30 minutes.
+fn point_registration_at_site_zone(name: String) {
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        for _ in 0..60 {
+            let step = zone_ns(&name).and_then(|ns| {
+                let d = aws_on("route53domains", &format!("get-domain-detail --domain-name {name}"))?;
+                let mut now: Vec<String> = d["Nameservers"].as_array().into_iter().flatten().filter_map(|n| n["Name"].as_str().map(|x| x.trim_end_matches('.').to_lowercase())).collect();
+                let mut want: Vec<String> = ns.iter().map(|x| x.trim_end_matches('.').to_lowercase()).collect();
+                now.sort();
+                want.sort();
+                if now == want {
+                    return Ok(false);
+                }
+                let list: Vec<String> = ns.iter().map(|n| format!("Name={n}")).collect();
+                aws_on("route53domains", &format!("update-domain-nameservers --domain-name {name} --nameservers {}", list.join(" ")))?;
+                Ok(true)
+            });
+            match step {
+                Ok(false) => {
+                    eprintln!("registrar: {name} is delegated to its site's zone");
+                    return;
+                }
+                Ok(true) => eprintln!("registrar: {name} pointed at its site's zone"),
+                Err(e) => last = e,
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        eprintln!("registrar: {name}: not delegated to its site's zone after 30 minutes: {last}");
+    });
+}
+
 fn point_when_zoned(name: String) {
     std::thread::spawn(move || {
         let mut last = String::new();

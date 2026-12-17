@@ -254,10 +254,29 @@ impl Requests {
         // Exec works on it here in Cove, and its result comes back to this
         // thread (host/messenger.rs fix): never a link out to exec.ndexr.io,
         // the old site (operator, 2026-12-10).
-        let fixable = view.admin && matches!(r.status.as_str(), "open" | "working");
+        let live = matches!(r.status.as_str(), "open" | "working");
+        // One Cove carries out itself (buying a domain): Approve does it, no
+        // agent, so it leads and Fix in exec is not offered (2026-12-17).
+        let approve = view.admin && live && crate::api::messenger::approvable(&r.trying);
+        let fixable = view.admin && live && !approve;
         let mut asked: Option<Query> = None;
         let mut actions = |ui: &mut egui::Ui, moves: &[(&str, &str)]| {
+            if approve {
+                let label = format!("✓ Approve · buy {}", r.domain);
+                if ui.add(egui::Button::new(RichText::new(label).size(14.5).strong().color(look::on_accent())).fill(look::accent()).corner_radius(18.0).min_size(egui::vec2(0.0, 34.0)))
+                    .on_hover_text("asks the registrar again, buys it for them at the price it says (nothing, when ndexr holds it already), sets it up, tells them, and closes this - no agent")
+                    .clicked()
+                    && !busy
+                {
+                    asked = Some(Query::RequestApprove { id: r.id });
+                }
+            }
             for (st, label) in moves {
+                if approve && *st == "resolved" {
+                    // Done without buying is Won't fix or a reply; Done
+                    // beside Approve read as the same thing.
+                    continue;
+                }
                 let go = if *st == "resolved" { look::primary(ui, label) } else { look::quiet(ui, label) };
                 if go && !busy {
                     asked = Some(Query::RequestStatus { id: r.id, status: (*st).into() });
@@ -298,7 +317,7 @@ impl Requests {
                     });
                 }
             });
-            if narrow && (!moves.is_empty() || fixable) {
+            if narrow && (!moves.is_empty() || fixable || approve) {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| actions(ui, &moves));
             }
@@ -317,6 +336,8 @@ impl Requests {
                 Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())).corner_radius(22.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
                     let hint = if busy {
                         "Sending…"
+                    } else if approve {
+                        "Answer them, or write \"approved\" to buy it"
                     } else if view.admin {
                         "Answer as the ndexr team"
                     } else {

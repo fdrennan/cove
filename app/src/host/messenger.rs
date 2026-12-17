@@ -31,11 +31,41 @@ pub fn answer(owner: &str, q: &Query) -> Result<Value, String> {
         Query::Resolve { id, status, resolution } => v(serde_json::to_value(db::resolve(email, *id, status, resolution)?)),
         Query::Requests { all } => v(serde_json::to_value(db::requests(email, *all)?)),
         Query::RequestNew { domain, what, trying, blocked } => v(serde_json::to_value(db::request_new(email, domain, what, trying, *blocked)?)),
-        Query::RequestPost { id, body } => v(serde_json::to_value(db::request_post(email, *id, body)?)),
+        Query::RequestPost { id, body } => {
+            let posted = db::request_post(email, *id, body)?;
+            // An admin's "approved" on a request Cove can carry out is the
+            // Approve button, typed: it is done, with no agent.
+            if crate::api::messenger::says_yes(body) {
+                if let Some(d) = approve_if_approvable(owner, *id) {
+                    return v(serde_json::to_value(d));
+                }
+            }
+            v(serde_json::to_value(posted))
+        }
+        Query::RequestApprove { id } => v(serde_json::to_value(approve(owner, *id))),
         Query::RequestStatus { id, status } => v(serde_json::to_value(db::request_status(email, *id, status)?)),
         Query::RequestSeen { id } => v(serde_json::to_value(db::request_seen(email, *id)?)),
         Query::RequestFix { id } => v(serde_json::to_value(fix(owner, email, *id)?)),
     }
+}
+
+/// Approve request `id` and carry it out: only a "register a domain" request
+/// can be, today (registrar.rs register checks the viewer is an admin, the
+/// request's kind and that it is still open, buys, sets up, answers the
+/// sender and closes it).
+fn approve(owner: &str, id: i64) -> crate::api::messenger::Done {
+    match crate::host::registrar::register(owner, id) {
+        Ok(name) => crate::api::messenger::Done::ok(format!("Approved: {name} is being bought and set up, and they have been told.")),
+        Err(e) => crate::api::messenger::Done { ok: false, msg: e },
+    }
+}
+
+/// `approve`, when request `id` is one Cove carries out and the viewer an
+/// admin; None leaves a "yes" an ordinary message.
+fn approve_if_approvable(owner: &str, id: i64) -> Option<crate::api::messenger::Done> {
+    let r = crate::host::messages::request_for_approval(owner, id).ok()?;
+    let open = !matches!(r["status"].as_str(), Some("resolved" | "wontfix"));
+    (r["admin"].as_bool() == Some(true) && open && crate::api::messenger::approvable(r["trying"].as_str().unwrap_or_default())).then(|| approve(owner, id))
 }
 
 /// The model a Fix in exec runs on: the exec thread's own.

@@ -21,7 +21,16 @@ set -euo pipefail
 from="${1:?from}" to="${2:?to}" user="${3:?user}" account="${4:?account}" dir="${5:?dir}" admin="${6:-0}"
 re='^[a-z0-9][a-z0-9.-]+\.[a-z]+$'
 [[ "$from" =~ $re && "$to" =~ $re ]] || { echo "not a domain: $from or $to"; exit 2; }
-[[ "$to" == *.ndexr.io ]] || { echo "$to: only names under ndexr.io are renamed to from Cove"; exit 2; }
+# A name of our own outside ndexr.io (crochet.ndexr.io -> yarnvm.com, operator,
+# 2026-12-17): an admin's rename, and only to a name whose zone Route 53 already
+# hosts. provision_start registers a name it cannot find, and a rename must
+# never buy one.
+if [[ "$to" != *.ndexr.io ]]; then
+  [[ "$admin" == 1 ]] || { echo "$to: only names under ndexr.io are renamed to from Cove"; exit 2; }
+  zone="$(runuser -u ubuntu -- aws route53 list-hosted-zones-by-name --dns-name "$to." --max-items 1 \
+    --query 'HostedZones[0].Name' --output text 2>/dev/null || true)"
+  [[ "$zone" == "$to." ]] || { echo "$to: no Route 53 zone of ours hosts it - register the name first"; exit 2; }
+fi
 [[ "$from" != "$to" ]] || { echo "the name is the same"; exit 2; }
 [[ "$user" =~ ^[a-z0-9_][a-z0-9_-]*$ && "$account" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] || { echo "not a user"; exit 2; }
 ROOT=/home/ubuntu/ndexr

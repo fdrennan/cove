@@ -66,6 +66,24 @@ pub enum Query {
     /// update inside the requests to the ndexr team section, absolute not a
     /// redirect to the old site").
     RequestFix { id: i64 },
+    /// An admin's Approve on a request Cove can carry out itself, with no
+    /// agent: a "register a domain" one is bought and set up
+    /// (host/registrar.rs register), the sender told, and the request closed
+    /// (operator, 2026-12-17: "approve immediately ... if approved
+    /// automatically do it (no agent in the approval process at all)").
+    RequestApprove { id: i64 },
+}
+
+/// Whether Cove can carry out request `trying` on an admin's yes alone.
+pub fn approvable(trying: &str) -> bool {
+    trying == crate::api::REGISTER_TRYING
+}
+
+/// An answer that says yes: "approved", "approve", "yes", "👍" (any case,
+/// trailing stop or ! allowed). Sent on an approvable request, it approves.
+pub fn says_yes(body: &str) -> bool {
+    let b = body.trim().trim_end_matches(['.', '!']).trim().to_lowercase();
+    matches!(b.as_str(), "approve" | "approved" | "yes" | "yes, approved" | "👍" | "go ahead" | "buy it")
 }
 
 /// One person in the list.
@@ -203,5 +221,20 @@ pub struct Done {
 impl Done {
     pub fn ok(msg: impl Into<String>) -> Self {
         Done { ok: true, msg: msg.into() }
+    }
+}
+
+#[cfg(test)]
+mod approve_tests {
+    #[test]
+    fn a_plain_yes_approves_and_a_sentence_does_not() {
+        use super::{approvable, says_yes};
+        for y in ["approved", "Approved.", " approve ", "YES!", "👍", "buy it"] {
+            assert!(says_yes(y), "{y}");
+        }
+        for n in ["approved, but ask them first", "not approved", "", "yes but later"] {
+            assert!(!says_yes(n), "{n}");
+        }
+        assert!(approvable(crate::api::REGISTER_TRYING) && !approvable("fix a bug"));
     }
 }
