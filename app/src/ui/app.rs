@@ -5557,7 +5557,11 @@ impl eframe::App for App {
         if self.ndexr_due && self.ide.own_site_settled() {
             self.ndexr_due = false;
             if self.ide.domain.is_none() {
-                self.ide.want_folder = Some(format!("{}/ndexr", self.ide.home.trim_end_matches('/')));
+                // A server older than ndexr_dir sends none: its ~/ndexr, as before.
+                let dir = self.probe.lock().unwrap().as_ref().and_then(|p| p.ndexr_dir.clone()).unwrap_or_else(|| format!("{}/ndexr", self.ide.home.trim_end_matches('/')));
+                if !dir.is_empty() {
+                    self.ide.want_folder = Some(dir);
+                }
             }
         }
         if let Some(f) = self.ide.want_folder.take() {

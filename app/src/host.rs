@@ -1065,7 +1065,15 @@ fn probe() -> Probe {
         home: home(),
         host: capture("hostname").unwrap_or_default(),
         os: std::env::consts::OS.into(),
+        ndexr_dir: Some(ndexr_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
     }
+}
+
+/// The person's own ndexr checkout: a cell's NDEXR_REPO_ROOT, else ~/ndexr,
+/// whichever is a folder.
+pub(crate) fn ndexr_dir() -> Option<PathBuf> {
+    let env = std::env::var_os("NDEXR_REPO_ROOT").map(PathBuf::from).filter(|p| p.is_absolute());
+    env.into_iter().chain([Path::new(&home()).join("ndexr")]).find(|p| p.join("src").is_dir() || p.join(".git").exists())
 }
 
 // ── settings: asked once, kept on the machine, never assumed ────────────────
@@ -2479,8 +2487,12 @@ fn list_domains() -> Vec<crate::api::DomainInfo> {
     // before the choice stay listed (they are left where they are).
     let mut ours = vec![projects_root(&s)];
     let fallback = projects_root(&Settings { projects_dir: String::new(), ..s.clone() });
-    if !ours.contains(&fallback) {
-        ours.push(fallback);
+    // ~/.cove/projects too: a cell made its projects there before it found
+    // its owner folder (2026-12-17), and they stay where they are.
+    for p in [fallback, Path::new(&home()).join(".cove/projects")] {
+        if !ours.contains(&p) {
+            ours.push(p);
+        }
     }
     let mut out: Vec<crate::api::DomainInfo> = ours.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten()).filter_map(|e| domain_at(&e.path())).collect();
     let mine = out.len();
@@ -3849,17 +3861,37 @@ fn agent_run(domain: &str, prompt: &str, model: &str, cwd: Option<&str>, mode: O
 /// where the provisioner then made a second, Shiny copy under the owner's
 /// folder (2026-10-26). None on a machine with neither (the desktop app).
 pub(crate) fn own_domains() -> Option<PathBuf> {
-    let owner = session_owner();
-    let platform = Path::new(PLATFORM_DOMAINS).join(&owner);
-    if !owner.is_empty() && platform.is_dir() {
-        return Some(platform);
+    owned_in(&session_owner(), std::env::var_os("NDEXR_REPO_ROOT").map(PathBuf::from), Path::new(&home()))
+}
+
+/// The owner's folder in the platform checkout, else in this account's own
+/// checkout (a cell mounts it at $NDEXR_REPO_ROOT/src/domains/<owner>), else
+/// ~/domains. A cell runs Cove as /root with no USER, so none of these was
+/// found and its desktop listed one starter project out of 297 (2026-12-17).
+fn owned_in(owner: &str, repo: Option<PathBuf>, home: &Path) -> Option<PathBuf> {
+    let checkouts = [Some(PathBuf::from(PLATFORM_DOMAINS)), repo.filter(|r| r.is_absolute()).map(|r| r.join("src/domains"))];
+    let mut places: Vec<PathBuf> = if owner.is_empty() || owner.contains(['/', '.']) { Vec::new() } else { checkouts.into_iter().flatten().map(|c| c.join(owner)).collect() };
+    places.push(home.join("domains"));
+    places.into_iter().find(|p| p.is_dir())
+}
+
+#[cfg(test)]
+mod owned_in_tests {
+    #[test]
+    fn a_cell_finds_its_owner_folder_in_its_own_checkout() {
+        let t = std::env::temp_dir().join(format!("cove-owned-{}", std::process::id()));
+        let mine = t.join("root/src/domains/someone-cell");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(t.join("home/domains")).unwrap();
+        assert_eq!(super::owned_in("someone-cell", Some(t.join("root")), &t.join("home")), Some(mine));
+        assert_eq!(super::owned_in("", Some(t.join("root")), &t.join("home")), Some(t.join("home/domains")), "no owner: ~/domains");
+        assert_eq!(super::owned_in("../x", Some(t.join("root")), &t.join("nohome")), None);
+        std::fs::remove_dir_all(&t).unwrap();
     }
-    let home = Path::new(&home()).join("domains");
-    home.is_dir().then_some(home)
 }
 
 pub(crate) fn session_owner() -> String {
-    std::env::var("COVE_OWNER").ok().filter(|o| !o.is_empty()).or_else(|| std::env::var("USER").ok()).unwrap_or_default()
+    ["COVE_OWNER", "NDEXR_CELL_OWNER", "USER"].iter().filter_map(|k| std::env::var(k).ok()).find(|o| !o.is_empty()).unwrap_or_default()
 }
 
 /// `agent_run` for a named owner - also what `cove multiuser` answers for a

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-17 18:07Z · Cove on your cell lists all your projects, not only the ones made there, and opens without the "/root/ndexr: No such file" error.
 - 2026-12-17 03:02Z · Requests to buy a domain get one Approve button in Messages. It buys the domain, sets it up, tells the sender and closes the request, with no agent involved. Replying "approved" in the thread does the same.
 - 2026-12-17 01:21Z · Settings on a phone: a list of sections, each showing its state, that you tap to open across the whole width, with ‹ to go back. Facts sit name over value and wrap so nothing is cut off, the add-a-variable fields stack, and the Open link can be seen on dark themes.
 - 2026-12-17 00:04Z · On a phone the Projects dialog sits at the top of the screen, so tapping its name field brings up the keyboard and keeps it there instead of flickering.

@@ -2527,6 +2527,11 @@ pub struct Probe {
     pub home: String,
     pub host: String,
     pub os: String,
+    /// The person's own ndexr checkout, "" when there is none. A cell's is
+    /// its NDEXR_REPO_ROOT (/root), not ~/ndexr: opening ~/ndexr there
+    /// failed with "500 /root/ndexr: No such file" (2026-12-17).
+    #[serde(default)]
+    pub ndexr_dir: Option<String>,
 }
 
 /// One shell word, single-quoted. Shared: the UI builds the commands it shows
