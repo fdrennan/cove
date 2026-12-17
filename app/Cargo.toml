@@ -49,6 +49,9 @@ rusqlite = { version = "0.37", features = ["bundled", "hooks", "column_decltype"
 # Files and Tree leave out what a project's .gitignore files list, by git's
 # own rules (host/ignore.rs; operator, 2026-12-16: "Yes, follow them").
 ignore = "0.4"
+# Cove's own X11 window id, for recording it (host/broadcast.rs); already in
+# the tree through eframe.
+raw-window-handle = "0.6"
 
 # `cove multiuser` (multiuser.rs): PAM loaded with dlopen, getpwnam_r,
 # initgroups/setgid/setuid for each person's session; serve's SIGTERM.

@@ -960,6 +960,7 @@ dependencies = [
  "panache-parser",
  "pollster 0.4.0",
  "postgres",
+ "raw-window-handle",
  "regex-lite",
  "rfd",
  "ring",

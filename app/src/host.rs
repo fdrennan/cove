@@ -8,6 +8,8 @@ pub(crate) mod apps;
 pub(crate) mod boxcomplete;
 pub(crate) mod boxes;
 pub(crate) mod brief;
+#[cfg(target_os = "linux")]
+pub(crate) mod broadcast;
 pub(crate) mod envs;
 pub(crate) mod fileops;
 #[cfg(unix)]

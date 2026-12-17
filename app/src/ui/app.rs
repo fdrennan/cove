@@ -320,6 +320,12 @@ pub struct App {
     ndexr_due: bool,
     /// The device's sizes applied (device.rs), on the first frame.
     device_set: bool,
+    /// Cove's own X11 window, when it has one (host/broadcast.rs records it).
+    #[cfg(target_os = "linux")]
+    x11_window: Option<u64>,
+    /// The recording in progress.
+    #[cfg(target_os = "linux")]
+    recording: Option<crate::host::broadcast::Recording>,
     /// The machine: None until it answers.
     probe: Slot<api::Probe>,
     settings: Slot<SettingsView>,
@@ -730,6 +736,10 @@ impl App {
             toast: None,
             ndexr_due: false,
             device_set: false,
+            #[cfg(target_os = "linux")]
+            x11_window: None,
+            #[cfg(target_os = "linux")]
+            recording: None,
             source_ready: Default::default(),
             claim_ready: Default::default(),
             storage: Slot::default(),
@@ -1017,6 +1027,39 @@ impl App {
         match crate::host::account::relaunch() {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => self.toast(e, ctx),
+        }
+    }
+
+    /// Record, beside Full screen: this window into ~/Videos/Cove. Pressing
+    /// it is the consent; while it runs the bar says so in words and time,
+    /// with a dot, never by colour alone. Absent without an X11 window
+    /// (a browser, COVE_WAYLAND).
+    #[cfg(target_os = "linux")]
+    fn record_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::ui::kit::{bar, icons::ctl};
+        let Some(window) = self.x11_window else { return };
+        if let Some(r) = self.recording.as_mut() {
+            if let Err(why) = r.check() {
+                self.recording = None;
+                self.toast(why, ctx);
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            let stop = bar::button(ui, &ctl::STOP_RECORDING, bar::Weight::Icon).clicked();
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, crate::ui::kit::theme::warn());
+            ui.label(egui::RichText::new(format!("Recording {}", r.elapsed())).strong());
+            if stop {
+                if let Some(r) = self.recording.take() {
+                    let path = r.stop();
+                    self.toast(format!("Saved {}", path.display()), ctx);
+                }
+            }
+        } else if bar::button(ui, &ctl::RECORD, bar::Weight::Icon).clicked() {
+            match crate::host::broadcast::start(window) {
+                Ok(r) => self.recording = Some(r),
+                Err(why) => self.toast(why, ctx),
+            }
         }
     }
 
@@ -4324,6 +4367,10 @@ impl App {
                         self.toast(why, ctx);
                     }
                 }
+                #[cfg(target_os = "linux")]
+                if !small {
+                    self.record_control(ui, ctx);
+                }
                 // Credentials and connections, one click from anywhere
                 // (operator, 2026-12-04: "shouldnt be under help for setup
                 // they should be in the project or top right settings").
@@ -5463,6 +5510,15 @@ impl eframe::App for App {
         // is also a very real device used often for cove").
         if !self.device_set {
             self.device_set = true;
+            #[cfg(target_os = "linux")]
+            {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                self.x11_window = match frame.window_handle().map(|h| h.as_raw()) {
+                    Ok(RawWindowHandle::Xlib(h)) => Some(h.window as u64),
+                    Ok(RawWindowHandle::Xcb(h)) => Some(u64::from(h.window.get())),
+                    _ => None,
+                };
+            }
             if crate::ui::kit::device::headset() && (ctx.zoom_factor() - 1.0).abs() < 0.01 {
                 ctx.set_zoom_factor(1.3);
             }

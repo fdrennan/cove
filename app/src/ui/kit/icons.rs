@@ -136,6 +136,8 @@ pub enum Glyph {
     Pause,
     /// Stop or interrupt: a square.
     Halt,
+    /// Record: a dot in a ring.
+    Record,
     /// Build: a hammer.
     Build,
     /// A log: lines of text.
@@ -282,6 +284,10 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
         Glyph::Pause => {
             p.rect_filled(egui::Rect::from_min_max(at(-5.0, -6.0), at(-1.5, 6.0)), 1.0 * s, c);
             p.rect_filled(egui::Rect::from_min_max(at(1.5, -6.0), at(5.0, 6.0)), 1.0 * s, c);
+        }
+        Glyph::Record => {
+            p.circle_stroke(o, 6.5 * s, st);
+            p.circle_filled(o, 3.5 * s, c);
         }
         Glyph::Halt => {
             p.rect_filled(egui::Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0)), 1.5 * s, c);
@@ -573,6 +579,8 @@ pub mod ctl {
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");
+    pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window to a video in ~/Videos/Cove (the stack's FFmpeg)");
+    pub const STOP_RECORDING: Ctl = Ctl::new(Glyph::Halt, "Stop recording", "stop and save the video");
     pub const EXIT_FULLSCREEN: Ctl = Ctl::new(Glyph::Collapse, "Exit full screen", "exit full screen (F11)");
     // The Git window's diff (ui/ide/gitview).
     pub const DIFF_SPLIT: Ctl = Ctl::new(Glyph::Split, "Side by side", "the old file on the left, the new on the right");
