@@ -11,6 +11,7 @@ pub(crate) mod diff;
 pub(crate) mod find;
 pub(crate) mod library;
 pub(crate) mod modes;
+pub(crate) mod prose;
 pub(crate) mod qmd;
 pub(crate) mod rcall;
 pub(crate) mod starters;
