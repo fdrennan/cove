@@ -33,6 +33,8 @@ pub(crate) enum Act {
     ShowInTree(String),
     /// Files, listing this folder.
     ShowInFiles(String),
+    /// A .docx, .tex, .html … brought in as a .qmd beside it (host/import.rs).
+    Import(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +66,12 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, full: &str, dir: bool, acts: &mut Vec<
         }
         if ui.button("New folder…").clicked() {
             acts.push(Act::NewFolder(full.to_owned()));
+        }
+        ui.separator();
+    }
+    if !dir && crate::project::manuscript::import_format(full).is_some() {
+        if ui.button("Bring in as Quarto").on_hover_text("write a .qmd beside it with Pandoc, open it beside its page, and say in one line each what did not come across").clicked() {
+            acts.push(Act::Import(full.to_owned()));
         }
         ui.separator();
     }
@@ -138,6 +146,13 @@ impl Ide {
                 self.set_folder(&dir, ctx);
                 self.bring(super::Tab::Files);
             }
+            Act::Import(p) => {
+                let (done, c, from) = (self.import_done.clone(), ctx.clone(), name(&p).to_owned());
+                self.backend.query(Query::Import { path: p }, ctx, move |r: Result<crate::api::Imported, String>| {
+                    done.lock().unwrap().push((from, r));
+                    c.request_repaint();
+                });
+            }
         }
     }
 
@@ -152,6 +167,18 @@ impl Ide {
     /// Answers in: the listing again, a new file opened, open tabs following
     /// a rename, trashed files' tabs closed (unless they hold unsaved work).
     pub(crate) fn explorer_poll(&mut self, ctx: &egui::Context) {
+        // A document brought in: open beside its page, its notes on top.
+        for (from, r) in std::mem::take(&mut *self.import_done.lock().unwrap()) {
+            match r {
+                Err(e) => Ide::fail(&self.errors, format!("bring in: {e}")),
+                Ok(i) => {
+                    self.import_notes.insert(i.path.clone(), (from, i.notes));
+                    super::set_editor_page(ctx, true);
+                    self.open(i.path, ctx);
+                    self.files_stale.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
         let done: Vec<_> = std::mem::take(&mut *self.file_done.lock().unwrap());
         for (op, from, r) in done {
             match r {

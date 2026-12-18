@@ -79,11 +79,11 @@ pub fn approvable(trying: &str) -> bool {
     trying == crate::api::REGISTER_TRYING
 }
 
-/// An answer that says yes: "approved", "approve", "yes", "👍" (any case,
+/// An answer that says yes: "approved", "approve", "yes", a thumbs-up (any case,
 /// trailing stop or ! allowed). Sent on an approvable request, it approves.
 pub fn says_yes(body: &str) -> bool {
     let b = body.trim().trim_end_matches(['.', '!']).trim().to_lowercase();
-    matches!(b.as_str(), "approve" | "approved" | "yes" | "yes, approved" | "👍" | "go ahead" | "buy it")
+    matches!(b.as_str(), "approve" | "approved" | "yes" | "yes, approved" | "\u{1F44D}" | "go ahead" | "buy it")
 }
 
 /// One person in the list.
@@ -229,7 +229,7 @@ mod approve_tests {
     #[test]
     fn a_plain_yes_approves_and_a_sentence_does_not() {
         use super::{approvable, says_yes};
-        for y in ["approved", "Approved.", " approve ", "YES!", "👍", "buy it"] {
+        for y in ["approved", "Approved.", " approve ", "YES!", "\u{1F44D}", "buy it"] {
             assert!(says_yes(y), "{y}");
         }
         for n in ["approved, but ask them first", "not approved", "", "yes but later"] {

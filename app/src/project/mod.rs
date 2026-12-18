@@ -10,6 +10,7 @@ pub(crate) mod appfile;
 pub(crate) mod diff;
 pub(crate) mod find;
 pub(crate) mod library;
+pub(crate) mod manuscript;
 pub(crate) mod modes;
 pub(crate) mod prose;
 pub(crate) mod qmd;

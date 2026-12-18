@@ -202,6 +202,32 @@ pub fn more<R>(ui: &mut egui::Ui, tip: &str, body: impl FnOnce(&mut egui::Ui) ->
     inner.map(|i| i.inner)
 }
 
+/// A control that opens a menu (Record: start, and what sound to take),
+/// drawn as `button` draws it.
+pub fn menu<R>(ui: &mut egui::Ui, ctl: &Ctl, weight: Weight, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let m = metrics(ui.ctx());
+    let word = shows_word(&m, weight).then_some(ctl.word);
+    let font = egui::FontId::proportional(m.font);
+    let galley = word.map(|w| ui.painter().layout_no_wrap(w.to_owned(), font, Color32::WHITE));
+    let content = m.glyph + galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
+    let btn = egui::Button::new("").frame(false).min_size(egui::vec2((content + m.pad * 2.0).max(m.h), m.h));
+    let (r, inner) = egui::containers::menu::MenuButton::from_button(btn).ui(ui, |ui| {
+        theme::chrome_menu(ui, 220.0);
+        body(ui)
+    });
+    let (gc, tc) = paint_state(ui, r.rect, &r, true, false, weight == Weight::Primary);
+    let left = r.rect.center().x - content / 2.0;
+    let g = egui::Rect::from_center_size(egui::pos2(left + m.glyph / 2.0, r.rect.center().y), egui::vec2(m.glyph, m.glyph));
+    icons::paint(ui.painter(), g, ctl.glyph, gc);
+    if let Some(gal) = galley {
+        ui.painter().galley_with_override_text_color(egui::pos2(g.right() + 6.0, r.rect.center().y - gal.size().y / 2.0), gal, tc);
+    }
+    let name = ctl.word.to_owned();
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    r.on_hover_text(format!("{} - {}", ctl.word, ctl.tip));
+    inner.map(|i| i.inner)
+}
+
 /// A row in a ⋯ or any Cove menu: the control's glyph, then its word.
 pub fn menu_item(ui: &mut egui::Ui, ctl: &Ctl, enabled: bool) -> bool {
     let tall = if device::coarse() { 40.0 } else { 30.0 };

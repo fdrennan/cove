@@ -213,6 +213,24 @@ fragmented MP4) into `~/Videos/Cove`, and Stop sends `q`. Pressing Record is
 the consent, and the bar reads "■ Recording 0:42". It was measured on a
 private Xtigervnc display at load ~110: 1280x820, about 10 fps, two
 recordings that played back.
+**Sound, 2026-12-18** (operator: "make sure we are managing sound and getting
+sound"). The Record control opens a menu: Start recording, then Microphone
+and Computer sound, each a switch saved in `Saved.record_sound`. The script in
+`host/broadcast.rs` finds the default microphone and the default output's
+monitor with `pactl`. It leaves out what is missing, and a "microphone" that is
+itself a monitor counts as missing. It mixes two sources with `amix`
+(normalize=0) into AAC 160k, and its first line says what it records, which
+the bar shows. It needs FFmpeg's `pulse` input. The stack's FFmpeg 8.0.3 had
+none until the recipe gained `--enable-libpulse --enable-alsa` the same day,
+so until that rebuild reaches CernVM-FS, recordings are picture only and say
+so. It was measured on this box with a null sink, leaving the default output
+alone, and a 440 Hz tone:
+- the computer source recorded at -21 dB peak, the tone's own level;
+- the two-source mix produced H.264 plus AAC 48 kHz;
+- the unchanged stack FFmpeg recorded picture only, with the reason.
+"Computer sound" is everything the default output plays, not Cove's alone:
+PulseAudio has no per-window capture to ask for.
+
 Not built yet:
 - the admin policy file;
 - masking secrets, which means anything shown on screen is recorded;

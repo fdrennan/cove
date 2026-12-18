@@ -579,7 +579,8 @@ pub mod ctl {
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");
-    pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window to a video in ~/Videos/Cove (the stack's FFmpeg)");
+    pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window, with its sound, to a video in ~/Videos/Cove (the stack's FFmpeg)");
+    pub const START_RECORDING: Ctl = Ctl::new(Glyph::Record, "Start recording", "record this window and the sound chosen below to ~/Videos/Cove; press the bar again to stop");
     pub const EXIT_FULLSCREEN: Ctl = Ctl::new(Glyph::Collapse, "Exit full screen", "exit full screen (F11)");
     // The Git window's diff (ui/ide/gitview).
     pub const DIFF_SPLIT: Ctl = Ctl::new(Glyph::Split, "Side by side", "the old file on the left, the new on the right");
@@ -613,6 +614,7 @@ pub mod ctl {
     pub const OUTLINE: Ctl = Ctl::new(Glyph::Outline, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition");
     pub const VIM: Ctl = Ctl::new(Glyph::Vim, "Vim keys", "edit with vim's keys: Esc for normal mode, i to type · Alt+V");
     pub const WRAP: Ctl = Ctl::new(Glyph::Wrap, "Wrap lines", "wrap long lines to the pane's width, or stop · Alt+Z");
+    pub const PAGE: Ctl = Ctl::new(Glyph::Split, "Side by side", "the page this document makes, beside its source, as you type · Alt+P");
     pub const RUN_APP: Ctl = Ctl::new(Glyph::Play, "Run App", "start the app and show it in App");
     pub const RESTART_APP: Ctl = Ctl::new(Glyph::Refresh, "Restart App", "stop the app and start it again, shown in App");
     pub const BUILD_RUN: Ctl = Ctl::new(Glyph::Play, "Build & Run", "build it with the stack's compiler and run it in the Terminal · Ctrl+Shift+Enter");

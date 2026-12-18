@@ -698,6 +698,16 @@ fn file_kind(doc: &Doc) -> Option<crate::ui::editor::syntax::Kind> {
 
 /// The editor's soft wrap, kept in egui's persisted memory: one choice for
 /// every file, remembered by the browser or desktop app.
+/// Side by side (project/manuscript.rs): a document's page beside its
+/// source, kept across sessions as Wrap is.
+fn editor_page(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new("cove-editor-page")).unwrap_or(false))
+}
+
+pub(crate) fn set_editor_page(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("cove-editor-page"), on));
+}
+
 fn editor_wrap(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new("cove-editor-wrap")).unwrap_or(false))
 }
@@ -1914,6 +1924,11 @@ pub struct Ide {
     /// Files' New file / Rename / trash window, and the host's answers.
     file_ask: Option<explorer::Ask>,
     file_done: explorer::Done,
+    /// Documents brought in (Files › Bring in as Quarto): answers waiting,
+    /// then each .qmd's lines of what did not come across, shown at the top
+    /// of its Side by side page.
+    import_done: Arc<Mutex<Vec<(String, Result<crate::api::Imported, String>)>>>,
+    import_notes: HashMap<String, (String, Vec<String>)>,
     /// A close waiting on Save / Don't save (closing.rs), files to close once
     /// their save lands, the last ones closed (Ctrl+Shift+T), save answers.
     close_ask: Option<String>,
@@ -2513,6 +2528,8 @@ impl Ide {
             renaming: None,
             file_ask: None,
             file_done: Default::default(),
+            import_done: Default::default(),
+            import_notes: Default::default(),
             close_ask: None,
             files_all: false,
             files_sort: (0, false),
@@ -4544,6 +4561,13 @@ impl Ide {
                 if bar::toggle(ui, &wrap_ctl, wrap, bar::Weight::Icon).clicked() {
                     set_editor_wrap(ctx, !wrap);
                 }
+                if crate::project::manuscript::manuscript(&self.docs[self.cur].path) {
+                    let on = editor_page(ctx);
+                    let c = ctl::PAGE.tip(if on { "Side by side: on - the page beside the source, numbered, with what will not resolve at the top · Alt+P" } else { "Side by side: off - show the page this document makes beside it, as you type · Alt+P" });
+                    if bar::toggle(ui, &c, on, bar::Weight::Icon).clicked() {
+                        set_editor_page(ctx, !on);
+                    }
+                }
                 let vim = editor_vim(ctx);
                 let vim_ctl = ctl::VIM.tip(if vim { "Vim keys: on - Esc for normal mode, i to type, :w saves · Alt+V" } else { "Vim keys: off - the editor types as it always has · Alt+V" });
                 if bar::toggle(ui, &vim_ctl, vim, bar::Weight::Icon).clicked() {
@@ -4632,6 +4656,11 @@ impl Ide {
         if scroll_to_mark {
             self.debug_scrolled = self.debug_mark.clone();
         }
+
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::P)) && crate::project::manuscript::manuscript(&self.docs[self.cur].path) {
+            set_editor_page(ctx, !editor_page(ctx));
+        }
+        self.page_beside(ui, ctx);
 
         // The editor: line numbers, then the text, in ndexr Dark. Long lines
         // run on past the pane unless Wrap is on (the toolbar, Alt+Z); then
@@ -5253,6 +5282,62 @@ impl Ide {
     /// content"). In a browser it is a frame over the editor's rectangle on
     /// the server's /preview, which the browser draws as it draws any such
     /// file; the desktop app decodes images itself and opens the rest.
+    /// Side by side: the page the document in front makes, beside it, as it
+    /// is typed - numbered references, the title, callouts - with one line
+    /// for each thing that will not resolve; a line goes to it.
+    fn page_beside(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let path = self.docs[self.cur].path.clone();
+        if !editor_page(ctx) || !crate::project::manuscript::manuscript(&path) || ui.available_width() < 520.0 {
+            return;
+        }
+        let text = &self.docs[self.cur].text;
+        let (problems, page) = (crate::project::manuscript::problems(text), crate::project::manuscript::page(text));
+        let (mut go, mut run, mut forget) = (None, Vec::new(), false);
+        let imported = self.import_notes.get(&path).cloned();
+        let half = ui.available_width() * 0.5;
+        egui::Panel::right("doc-page")
+            .resizable(true)
+            .default_size(half)
+            .min_size(240.0)
+            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::symmetric(16, 10)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("doc-page-scroll", &path)).auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some((from, notes)) = imported.filter(|(_, n)| !n.is_empty()) {
+                        ui.label(RichText::new(format!("Brought in from {from} · {} {}", notes.len(), if notes.len() == 1 { "note" } else { "notes" })).size(13.0).strong().color(theme::text_strong()));
+                        for n in notes {
+                            ui.label(RichText::new(format!("· {n}")).size(12.5).color(theme::text()));
+                        }
+                        if ui.button("Done with these notes").on_hover_text("put them away; the document stays as it is").clicked() {
+                            forget = true;
+                        }
+                        ui.separator();
+                    }
+                    if !problems.is_empty() {
+                        let n = problems.len();
+                        ui.label(RichText::new(format!("✕ {n} {} will not come out right", if n == 1 { "thing" } else { "things" })).size(13.0).strong().color(theme::text_strong()));
+                        for p in &problems {
+                            let r = ui.add(egui::Label::new(RichText::new(format!("line {} · {}", p.line, p.text)).size(12.5).color(theme::text())).sense(egui::Sense::click()));
+                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("go to the line").clicked() {
+                                go = Some(p.line);
+                            }
+                        }
+                        ui.separator();
+                    }
+                    crate::ui::kit::md::show(ui, &page, 14.0, &mut run);
+                });
+            });
+        if forget {
+            self.import_notes.remove(&path);
+        }
+        if let Some(line) = go {
+            self.goto = Some((path, line));
+            ctx.request_repaint();
+        }
+        for (lang, code) in run {
+            self.send(lang, code, ctx);
+        }
+    }
+
     fn preview_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let path = self.docs[self.cur].path.clone();
         let kind = crate::api::preview_type(&path).unwrap_or("");

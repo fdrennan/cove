@@ -44,6 +44,7 @@ pub(crate) mod stacks;
 pub(crate) mod storage;
 pub(crate) mod tree;
 pub(crate) mod ignore;
+pub(crate) mod import;
 pub(crate) mod update;
 pub(crate) mod vitals;
 pub(crate) mod zippack;
@@ -117,6 +118,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::LocalInstall => serde_json::to_value(stack::local_install()),
         Query::Render { path } => serde_json::to_value(render(path)?),
         Query::RenderJob => serde_json::to_value(stack::jobs::view("render")),
+        Query::Import { path } => serde_json::to_value(import::import(path)?),
         Query::ListDomains => serde_json::to_value(list_domains()),
         Query::Inbox { all, chat, find } => serde_json::to_value(crate::host::messages::inbox(&session_owner(), *all, chat, find)?),
         Query::Messenger { ask } => serde_json::to_value(crate::host::messenger::answer(&session_owner(), ask)?),

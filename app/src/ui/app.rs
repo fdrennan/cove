@@ -249,6 +249,10 @@ struct Saved {
     #[serde(default)]
     nav: crate::ui::ide::sidebar::NavPrefs,
     /// First-start setup has been through (or skipped) on this machine / browser.
+    /// What sound Record takes: the microphone, the computer's (broadcast.rs).
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    record_sound: crate::host::broadcast::Sound,
     #[serde(default)]
     setup_seen: bool,
     /// First start's choices and where it stopped (setup.rs Prefs).
@@ -1030,10 +1034,13 @@ impl App {
         }
     }
 
-    /// Record, beside Full screen: this window into ~/Videos/Cove. Pressing
-    /// it is the consent; while it runs the bar says so in words and time
-    /// ("■ Recording 0:42"), never by colour alone. Absent without an X11 window
-    /// (a browser, COVE_WAYLAND).
+    /// Record, beside Full screen: this window and its sound into
+    /// ~/Videos/Cove. It opens a menu - Start recording, then Microphone and
+    /// Computer sound, each a switch kept between starts - so pressing Start is
+    /// the consent and the sound is chosen before, not discovered after. While
+    /// it runs the bar says what is going in, in words and time ("Recording
+    /// 0:42 · mic + computer"), never by colour alone. Absent without an X11
+    /// window (a browser, COVE_WAYLAND).
     #[cfg(target_os = "linux")]
     fn record_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use crate::ui::kit::{bar, icons::ctl};
@@ -1045,15 +1052,38 @@ impl App {
                 return;
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
-            let word = format!("Recording {}", r.elapsed());
-            if bar::live(ui, crate::ui::kit::icons::Glyph::Halt, &word, "stop and save the video", bar::Weight::Primary).clicked() {
+            let sound = match r.sound() {
+                Some(s) if s.starts_with("none") => " · no sound".to_owned(),
+                Some(s) => format!(" · {s}"),
+                None => String::new(),
+            };
+            let word = format!("Recording {}{sound}", r.elapsed());
+            let tip = match r.sound() {
+                Some(s) if s.starts_with("none") => format!("stop and save the video - recording without sound: {}", s.trim_start_matches("none").trim_matches(|c| c == ' ' || c == '(' || c == ')')),
+                _ => "stop and save the video".to_owned(),
+            };
+            if bar::live(ui, crate::ui::kit::icons::Glyph::Halt, &word, &tip, bar::Weight::Primary).clicked() {
                 if let Some(r) = self.recording.take() {
                     let path = r.stop();
                     self.toast(format!("Saved {}", path.display()), ctx);
                 }
             }
-        } else if bar::button(ui, &ctl::RECORD, bar::Weight::Icon).clicked() {
-            match crate::host::broadcast::start(window) {
+            return;
+        }
+        let mut sound = self.saved.record_sound;
+        let start = bar::menu(ui, &ctl::RECORD, bar::Weight::Icon, |ui| {
+            let go = bar::menu_item(ui, &ctl::START_RECORDING, true);
+            ui.separator();
+            ui.checkbox(&mut sound.mic, "Microphone").on_hover_text("the default microphone");
+            ui.checkbox(&mut sound.computer, "Computer sound")
+                .on_hover_text("what this computer plays through its default output: the App panel's site, a video, an alert");
+            go
+        });
+        if sound != self.saved.record_sound {
+            self.saved.record_sound = sound;
+        }
+        if start == Some(true) {
+            match crate::host::broadcast::start(window, sound) {
                 Ok(r) => self.recording = Some(r),
                 Err(why) => self.toast(why, ctx),
             }

@@ -123,6 +123,9 @@ pub enum Query {
     /// job; `RenderJob` reports it and names the HTML it wrote.
     Render { path: String },
     RenderJob,
+    /// Bring a .docx, .tex, .html … in as a .qmd beside it (host/import.rs);
+    /// answers `Imported`.
+    Import { path: String },
     /// The ndexr domains the person can open: under the project folder (a
     /// cell starts there, in its domains/), one level of owner folders deep.
     ListDomains,
@@ -2443,6 +2446,14 @@ pub struct Quota {
     pub cpus: f64,
     /// Times the kernel killed something of theirs for memory.
     pub oom_kills: u64,
+}
+
+/// A document brought in as Quarto: the .qmd written, and one plain line
+/// for each thing that did not come across.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Imported {
+    pub path: String,
+    pub notes: Vec<String>,
 }
 
 /// A background job (stack setup, settings apply, a render) as far as it got.
