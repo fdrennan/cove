@@ -99,11 +99,14 @@ fn ok_file() -> Option<PathBuf> {
 }
 
 fn exec(bin: &Path, args: &[String], env: &[(String, String)]) {
-    let err = Command::new(bin)
-        .args(&args[1..])
-        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-        .env("COVE_DESK", "1")
-        .exec();
+    let mut cmd = Command::new(bin);
+    cmd.args(&args[1..]).envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).env("COVE_DESK", "1");
+    // The host's GTK_MODULES name its own GTK 3 modules (Gentoo's desktop sets
+    // canberra-gtk-module); the stack GTK finds none of them and prints
+    // "Failed to load module" twice a start (laptop, 2026-12-18). Keep only
+    // modules the stack's GTK can load: none ships, so the variable goes.
+    cmd.env_remove("GTK_MODULES");
+    let err = cmd.exec();
     eprintln!("cove: could not start {}: {err}", bin.display());
 }
 
