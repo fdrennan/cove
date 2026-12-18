@@ -271,3 +271,8 @@ Measured 2026-10-24 from each set's `current.json` and Cove's Packages view
    is identified; older ones are not known to be kept.
 
 Each is a measurement from 2026-10-21; re-measure before quoting it.
+
+**The step past EESSI and Compute Canada** (operator, 2026-12-17): both proved that Gentoo Prefix,
+EasyBuild, Lmod and CernVM-FS can distribute scientific software independently of the host. ndexr
+uses the same base to go from distribution to accountability: build all of CRAN in one controlled
+environment so that its mathematics can be compared and checked. See `vision.md`, "Why".

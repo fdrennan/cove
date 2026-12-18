@@ -580,7 +580,6 @@ pub mod ctl {
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");
     pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window to a video in ~/Videos/Cove (the stack's FFmpeg)");
-    pub const STOP_RECORDING: Ctl = Ctl::new(Glyph::Halt, "Stop recording", "stop and save the video");
     pub const EXIT_FULLSCREEN: Ctl = Ctl::new(Glyph::Collapse, "Exit full screen", "exit full screen (F11)");
     // The Git window's diff (ui/ide/gitview).
     pub const DIFF_SPLIT: Ctl = Ctl::new(Glyph::Split, "Side by side", "the old file on the left, the new on the right");

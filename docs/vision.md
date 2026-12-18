@@ -4,6 +4,46 @@ Freddy, 2026-12-05. This is the direction Cove grows in. It is not a plan to reb
 "lets consider only those which are easy to implement with existing architecture, we arent
 trying to rebuild everything". Each step below builds on a part Cove already has.
 
+## Why: one person and all of open source
+
+Freddy, 2026-12-17, in his words:
+
+> Compiling the entirety of CRAN is probably not in everybody's life goals, but for some odd
+> reason, it has been one of mine. I think I am beginning to understand why.
+
+> Science has become contingent on compiling scientific software that is statistically sound. You
+> can sum up the entire open source science industry on making sure that one idea holds true for
+> your external data.
+
+> well the space you can express all of that problem is through a distributed stack through cvmfs
+> with gentoo prefix as a base
+
+> the goal is with this modle to start and focus on the expression of scientific software as an
+> individual while consuming the entirety of open source software into a medium a single human can
+> reason about it
+
+Compiling CRAN was the starting point, not the end. Between a statistical idea and a scientific
+conclusion sit compilers, numerical libraries, dependencies and decades of other people's code. Gentoo
+Prefix gives control of that userland apart from the host; CernVM-FS carries it, versioned, to any
+machine. On that base the whole of open-source science can be built in one place, compared and
+questioned, and one person can stand on all of it and express an idea of their own. Compilation is
+the prerequisite, verifying the mathematics is the ambition and scientific trust is the purpose. AI
+is the instrument; the person stays the author.
+
+The stack this needs, bottom up, and where ndexr stands (measured 2026-12-17):
+
+| Layer | What it gives | Where ndexr is |
+|---|---|---|
+| CernVM-FS | one versioned tree, mounted anywhere | stack.ndexr.io, revision 126 |
+| Gentoo Prefix | a userland independent of the host | own glibc and loader under /opt/ndexr/stack/<triple>/prefix |
+| EasyBuild and Lmod | compiled, pinned software behind `ml` | R 4.4.3, 4.5.3 and 4.6.1, foss-2024a |
+| CRAN | executable statistical ideas | 16,645 of 25,936 locked packages built or loaded in allpkgs.ndexr.io; set cran-r4.6.1 (17,433 records) building into repo.ndexr.io/env |
+| Verification | proofs, numerical checks, comparing packages that claim the same method | nothing yet |
+| Research | hypotheses, data, conclusions | Cove projects |
+
+The limit, stated once: this makes correctness investigable. It does not guarantee it. A package
+that compiles, passes its tests and reproduces a result can still be wrong.
+
 ## The objective, in his words
 
 > Build a unified, open, extensible scientific computing system that connects researchers,

@@ -159,6 +159,12 @@ pub fn glyph_named(ui: &mut egui::Ui, g: icons::Glyph, word: &str, tip: &str, en
     draw(ui, g, word, tip, Weight::Icon, enabled, None)
 }
 
+/// A control whose word changes as it runs ("Recording 0:42"): a word a
+/// `Ctl` cannot hold, since its words are fixed.
+pub fn live(ui: &mut egui::Ui, g: icons::Glyph, word: &str, tip: &str, weight: Weight) -> Response {
+    draw(ui, g, word, tip, weight, true, None)
+}
+
 /// A glyph alone at a rect the caller laid out - inside a row of a list
 /// that paints by rect (the diff's hunk and fold lines). Same states and
 /// name as `glyph`.

@@ -206,6 +206,25 @@ allow it. Record and Go live are also explicit controls in the header
 
 Each phase ships with a line in `app/WHATSNEW.md`.
 
+**Built 2026-12-17, a slice of phase 1** (`app/src/host/broadcast.rs`, the
+Record control in `app/src/ui/app.rs` `record_control`). It records Cove's own
+X11 window with the stack's FFmpeg 8.0.3 (`x11grab -window_id`, libx264,
+fragmented MP4) into `~/Videos/Cove`, and Stop sends `q`. Pressing Record is
+the consent, and the bar reads "■ Recording 0:42". It was measured on a
+private Xtigervnc display at load ~110: 1280x820, about 10 fps, two
+recordings that played back.
+Not built yet:
+- the admin policy file;
+- masking secrets, which means anything shown on screen is recorded;
+- the capture that only writes frames when the window changes;
+- VAAPI, which waits on #1187;
+- macOS and Windows; the control is hidden wherever there is no X11 window.
+
+The fragments are written only when the recording stops. The test file
+stayed at 28 B for minutes while the recording ran and grew when Stop was
+pressed, so the crash safety that fragmented MP4 is meant to give was not
+seen in the test.
+
 ## Open questions
 
 - Default delay (4 s proposed) and whether recordings carry it.

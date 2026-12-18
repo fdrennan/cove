@@ -1031,8 +1031,8 @@ impl App {
     }
 
     /// Record, beside Full screen: this window into ~/Videos/Cove. Pressing
-    /// it is the consent; while it runs the bar says so in words and time,
-    /// with a dot, never by colour alone. Absent without an X11 window
+    /// it is the consent; while it runs the bar says so in words and time
+    /// ("■ Recording 0:42"), never by colour alone. Absent without an X11 window
     /// (a browser, COVE_WAYLAND).
     #[cfg(target_os = "linux")]
     fn record_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1045,11 +1045,8 @@ impl App {
                 return;
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
-            let stop = bar::button(ui, &ctl::STOP_RECORDING, bar::Weight::Icon).clicked();
-            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 4.0, crate::ui::kit::theme::warn());
-            ui.label(egui::RichText::new(format!("Recording {}", r.elapsed())).strong());
-            if stop {
+            let word = format!("Recording {}", r.elapsed());
+            if bar::live(ui, crate::ui::kit::icons::Glyph::Halt, &word, "stop and save the video", bar::Weight::Primary).clicked() {
                 if let Some(r) = self.recording.take() {
                     let path = r.stop();
                     self.toast(format!("Saved {}", path.display()), ctx);

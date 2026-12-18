@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-17 23:45Z · Record, beside Full screen in the desktop app, records the Cove window (the panels and the App panel's site) to an MP4 in ~/Videos/Cove with the stack's FFmpeg; the bar reads "Recording 0:42" until you press it again to stop and save. Linux desktop only for now; no sound yet.
 - 2026-12-17 18:07Z · Cove on your cell lists all your projects, not only the ones made there, and opens without the "/root/ndexr: No such file" error.
 - 2026-12-17 03:02Z · Requests to buy a domain get one Approve button in Messages. It buys the domain, sets it up, tells the sender and closes the request, with no agent involved. Replying "approved" in the thread does the same.
 - 2026-12-17 01:21Z · Settings on a phone: a list of sections, each showing its state, that you tap to open across the whole width, with ‹ to go back. Facts sit name over value and wrap so nothing is cut off, the add-a-variable fields stack, and the Open link can be seen on dark themes.
