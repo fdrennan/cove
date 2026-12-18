@@ -135,16 +135,22 @@ impl Requests {
                 } else if self.open.is_some() {
                     self.thread(ui, s, &view, &inbox_now, off, true);
                 } else {
-                    self.list(ui, &view, &inbox_now, off);
+                    if let Some(q) = self.list(ui, &view, &inbox_now, off) {
+                        self.send(s, q);
+                    }
                 }
             });
             return;
         }
-        egui::Panel::left("request_list")
+        let closed = egui::Panel::left("request_list")
             .resizable(false)
             .exact_size(LIST_W)
             .frame(Frame::new().fill(look::pane()).stroke(Stroke::new(1.0, look::line())))
-            .show(ui, |ui| self.list(ui, &view, &inbox_now, off));
+            .show(ui, |ui| self.list(ui, &view, &inbox_now, off))
+            .inner;
+        if let Some(q) = closed {
+            self.send(s, q);
+        }
         egui::CentralPanel::default().frame(Frame::new().fill(look::canvas())).show(ui, |ui| {
             if self.composing {
                 self.compose(ui, s, &view, false);
@@ -156,7 +162,9 @@ impl Requests {
 
     // ── The list ─────────────────────────────────────────────────────────────
 
-    fn list(&mut self, ui: &mut egui::Ui, view: &api::Requests, now: &str, off: i64) {
+    /// The list, and a status a row's menu asked for (Mark done, Reopen).
+    fn list(&mut self, ui: &mut egui::Ui, view: &api::Requests, now: &str, off: i64) -> Option<Query> {
+        let mut asked = None;
         let waiting = view.requests.iter().filter(|r| r.unread).count();
         let open = view.requests.iter().filter(|r| matches!(r.status.as_str(), "open" | "working")).count();
         let blocked = view.requests.iter().filter(|r| r.urgency == "blocked" && matches!(r.status.as_str(), "open" | "working")).count();
@@ -211,9 +219,22 @@ impl Requests {
             .collect();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for r in &shown {
-                if row(ui, self.open == Some(r.id), r, view.admin, now, off) {
+                let resp = row(ui, self.open == Some(r.id), r, view.admin, now, off);
+                if resp.clicked() {
                     self.open = Some(r.id);
                     self.composing = false;
+                }
+                // Closing one without opening it (operator, 2026-12-18: "need
+                // an easier way to close a request").
+                if view.admin || r.mine {
+                    resp.context_menu(|ui| {
+                        for (st, label) in row_moves(&r.status, view.admin) {
+                            if ui.button(label).clicked() {
+                                asked = Some(Query::RequestStatus { id: r.id, status: st.into() });
+                                ui.close();
+                            }
+                        }
+                    });
                 }
             }
             if shown.is_empty() {
@@ -229,6 +250,7 @@ impl Requests {
                 });
             }
         });
+        asked
     }
 
     // ── One request ──────────────────────────────────────────────────────────
@@ -257,7 +279,10 @@ impl Requests {
         let live = matches!(r.status.as_str(), "open" | "working");
         // One Cove carries out itself (buying a domain): Approve does it, no
         // agent, so it leads and Fix in exec is not offered (2026-12-17).
-        let approve = view.admin && live && crate::api::messenger::approvable(&r.trying);
+        // Only while nobody has acted: once it is working or done, buying
+        // again is wrong and Done must be there (#216 sat at "working" with
+        // no way to close it, 2026-12-18).
+        let approve = view.admin && r.status == "open" && crate::api::messenger::approvable(&r.trying);
         let fixable = view.admin && live && !approve;
         let mut asked: Option<Query> = None;
         let mut actions = |ui: &mut egui::Ui, moves: &[(&str, &str)]| {
@@ -272,12 +297,8 @@ impl Requests {
                 }
             }
             for (st, label) in moves {
-                if approve && *st == "resolved" {
-                    // Done without buying is Won't fix or a reply; Done
-                    // beside Approve read as the same thing.
-                    continue;
-                }
-                let go = if *st == "resolved" { look::primary(ui, label) } else { look::quiet(ui, label) };
+                // Beside Approve, Done is the quiet one: approving closes it too.
+                let go = if *st == "resolved" && !approve { look::primary(ui, label) } else { look::quiet(ui, label) };
                 if go && !busy {
                     asked = Some(Query::RequestStatus { id: r.id, status: (*st).into() });
                 }
@@ -532,7 +553,16 @@ fn track(ui: &mut egui::Ui, status: &str) {
 }
 
 /// One request in the list; true when clicked.
-fn row(ui: &mut egui::Ui, open: bool, r: &Request, admin: bool, now: &str, off: i64) -> bool {
+/// What a row's right-click offers: close it, or open it again.
+fn row_moves(status: &str, admin: bool) -> Vec<(&'static str, &'static str)> {
+    match (status, admin) {
+        ("open" | "working", true) => vec![("resolved", "✓ Mark done"), ("wontfix", "Won't fix")],
+        ("open" | "working", false) => vec![("resolved", "✓ Mark done")],
+        _ => vec![("open", "Reopen")],
+    }
+}
+
+fn row(ui: &mut egui::Ui, open: bool, r: &Request, admin: bool, now: &str, off: i64) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if open {
@@ -562,7 +592,7 @@ fn row(ui: &mut egui::Ui, open: bool, r: &Request, admin: bool, now: &str, off: 
         p.circle_filled(Pos2::new(right - 5.0, rect.top() + 41.0), 5.0, if admin { look::bad() } else { look::live() });
     }
     p.hline(x..=rect.right(), rect.bottom() - 0.5, Stroke::new(1.0, look::line()));
-    resp.clicked()
+    resp
 }
 
 fn welcome(ui: &mut egui::Ui, admin: bool, composing: &mut bool) {
