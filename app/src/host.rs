@@ -21,6 +21,7 @@ pub(crate) mod ledger;
 pub(crate) mod limits;
 pub(crate) mod localagent;
 pub(crate) mod lsp;
+pub(crate) mod tsserver;
 #[cfg(unix)]
 pub(crate) mod media;
 pub mod toolchain;
@@ -3592,7 +3593,8 @@ pub fn versions_at(dir: &Path) -> Result<Vec<crate::api::Version>, String> {
 
 /// The editor's completion (Query::CodeComplete): in the session of the
 /// code's language - what it has loaded, argument names inside a call
-/// included - or, for Rust, from rust-analyzer (lsp.rs).
+/// included - or from the file's language server (lsp.rs: Rust, CSS, SCSS,
+/// Less, HTML, JSON, C and C++) or tsserver (TypeScript, JavaScript).
 pub fn code_complete(path: &str, lang: &str, line: &str, col: usize, text: &str, row: usize) -> Result<crate::api::Completion, String> {
     // `alias$` of a box::use: the module's own exports, R running or not.
     if lang == "r" {
@@ -3621,8 +3623,17 @@ pub fn code_complete(path: &str, lang: &str, line: &str, col: usize, text: &str,
         "python" => Lang::Python,
         "julia" => Lang::Julia,
         "shell" => Lang::Shell,
-        "rust" => return crate::host::lsp::complete_rust(path, text, row, col),
-        _ => return Err("this kind of file completes from its own words only".into()),
+        // Everything else: its language server (the registry's), else
+        // tsserver for TypeScript and JavaScript. The editor keeps its own
+        // vocabulary (syntax.rs) for a kind with neither, or while one starts.
+        _ => {
+            let p = Path::new(path);
+            return if crate::host::tsserver::served(p).is_some() {
+                crate::host::tsserver::complete(path, text, row, col)
+            } else {
+                crate::host::lsp::complete(path, text, row, col)
+            };
+        }
     };
     kernel::complete(session, line, col)
 }

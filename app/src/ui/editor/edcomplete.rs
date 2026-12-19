@@ -178,6 +178,8 @@ impl EdComplete {
             Some(':') => before.len() >= 2 && before[before.len() - 2] == ':' || matches!(lang.as_deref(), Some("css" | "scss")),
             Some(' ') => matches!(lang.as_deref(), Some("css" | "scss")) && before.iter().rev().nth(1) == Some(&':') || matches!(lang.as_deref(), Some("html" | "xml" | "php" | "javascript" | "typescript")) && in_open_tag(&before),
             Some('(') | Some(',') => matches!(lang.as_deref(), Some("r" | "python" | "julia" | "rust")),
+            // C and C++: a member through a pointer.
+            Some('>') => matches!(lang.as_deref(), Some("c" | "cpp")) && before.len() >= 2 && before[before.len() - 2] == '-',
             _ => false,
         };
         if ask || trigger {
@@ -199,6 +201,10 @@ impl EdComplete {
         if let Some((seq, r)) = answer {
             if seq == self.seq {
                 match r {
+                    // A server that has nothing here (or is still starting)
+                    // leaves the list already up.
+                    Ok(c) if c.items.is_empty() && lang.as_deref().is_some_and(listed) => {}
+                    Err(_) if lang.as_deref().is_some_and(listed) => {}
                     Ok(c) => {
                         let mut got: Vec<Item> = c.items.iter().enumerate().map(|(k, t)| Item { text: t.clone(), detail: c.detail.get(k).cloned().unwrap_or_default(), start: c.start, from_file: false }).collect();
                         got.retain(|i| !i.text.is_empty());
@@ -238,7 +244,9 @@ impl EdComplete {
         self.narrow(before);
         let Some(lang) = lang else { return };
         if !served(lang) {
-            // Answered here: the language's own words, then the file's.
+            // Answered here at once: the language's own words, then the
+            // file's. A language server, where the kind has one, answers
+            // after and its list takes over (lsp.rs, tsserver.rs).
             if let Some(kind) = kind_of(h.path, h.text) {
                 let byte = h.text.char_indices().nth(line_at + col).map_or(h.text.len(), |(i, _)| i);
                 let line_text: String = before.iter().collect();
@@ -251,12 +259,15 @@ impl EdComplete {
                     self.narrow(before);
                 }
             }
-            return;
+            if !server_kind(lang) {
+                return;
+            }
         }
         let slot = self.slot.clone();
         let seq = self.seq;
-        // R's too: the host reads its box::use lines (boxcomplete.rs).
-        let text = if lang == "rust" || lang == "r" { h.text.clone() } else { String::new() };
+        // R's too: the host reads its box::use lines (boxcomplete.rs). A
+        // language server is told the whole file.
+        let text = if lang == "r" || server_kind(lang) { h.text.clone() } else { String::new() };
         let q = Query::CodeComplete { path: h.path.to_owned(), lang: lang.to_owned(), line: line.to_owned(), col, text, row };
         backend.query(q, ctx, move |r: Result<Completion, String>| {
             *slot.lock().unwrap() = Some((seq, r));
@@ -423,6 +434,18 @@ fn kind_of(path: &str, text: &str) -> Option<crate::ui::editor::syntax::Kind> {
 /// the rest are answered here, from syntax.rs's vocabularies.
 fn served(lang: &str) -> bool {
     matches!(lang, "r" | "python" | "julia" | "shell" | "rust")
+}
+
+/// A kind syntax.rs lists words for, whose server may come after.
+fn listed(lang: &str) -> bool {
+    server_kind(lang) && !served(lang)
+}
+
+/// The kinds a language server answers on the host (lsp.rs, tsserver.rs):
+/// what the toolchain registry gives a server for. Their answer replaces the
+/// list syntax.rs puts up at once.
+fn server_kind(lang: &str) -> bool {
+    matches!(lang, "rust" | "css" | "scss" | "html" | "json" | "javascript" | "typescript" | "c" | "cpp")
 }
 
 /// Among a tag's attributes: `<a href="x" |`.

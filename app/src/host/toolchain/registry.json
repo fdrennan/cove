@@ -265,6 +265,12 @@
         "language_server": {
           "missing": "typescript-language-server is not in the stack (tsserver is, but speaks its own protocol, not LSP)"
         },
+        "completion": {
+          "tool": "tsserver (TypeScript 5.8, from code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/node_modules/typescript/lib/tsserver.js\" --disableAutomaticTypingAcquisition",
+          "via": "tsserver",
+          "note": "the editor's completion (host/tsserver.rs); tsserver speaks its own protocol, so it is not the LSP role"
+        },
         "test": {
           "tool": "node --test",
           "run": "node --test",
@@ -310,6 +316,12 @@
         },
         "language_server": {
           "missing": "typescript-language-server is not in the stack"
+        },
+        "completion": {
+          "tool": "tsserver (TypeScript 5.8, from code-server)",
+          "run": "node \"$EBROOTCODEMINSERVER/node_modules/typescript/lib/tsserver.js\" --disableAutomaticTypingAcquisition",
+          "via": "tsserver",
+          "note": "the editor's completion (host/tsserver.rs); tsserver speaks its own protocol, so it is not the LSP role"
         },
         "test": {
           "tool": "node --test",

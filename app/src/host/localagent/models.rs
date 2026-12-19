@@ -77,6 +77,29 @@ pub fn view() -> crate::api::LocalModelsView {
 /// llama-server router also lists models it has not loaded yet, each loaded
 /// on its first request.
 fn list(url: &str) -> Result<Vec<String>, String> {
+    let v = models(url)?;
+    let ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect();
+    Ok(ordered(ids, std::env::var("COVE_MODELS_DEFAULT").ok().as_deref()))
+}
+
+/// The context the server gives `id`, in tokens, where it says: a
+/// llama-server router lists each model's `--ctx-size`, vLLM its
+/// `max_model_len`. Without it OpenCode did not know the window, never
+/// compacted, and sent turns past it: "request (66633 tokens) exceeds the
+/// available context size (65536)", 7 times in 48 h (2026-12-19).
+pub fn context(url: &str, id: &str) -> Option<u64> {
+    let v = models(url).ok()?;
+    let m = v["data"].as_array()?.iter().find(|m| m["id"] == id)?;
+    window(m)
+}
+
+fn window(m: &serde_json::Value) -> Option<u64> {
+    let args: Vec<&str> = m["status"]["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect();
+    let flag = args.windows(2).find(|w| matches!(w[0], "--ctx-size" | "-c")).and_then(|w| w[1].parse().ok());
+    flag.or_else(|| m["max_model_len"].as_u64()).filter(|n| *n > 0)
+}
+
+fn models(url: &str) -> Result<serde_json::Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
     let mut req = agent.get(format!("{url}/v1/models"));
     if let Some(k) = key() {
@@ -87,9 +110,7 @@ fn list(url: &str) -> Result<Vec<String>, String> {
         return Err(format!("the model server at {url} answered {}", resp.status()));
     }
     let body = resp.body_mut().with_config().limit(4 << 20).read_to_string().map_err(|e| format!("the model server at {url} sent no model list: {e}"))?;
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("the model server at {url} sent no model list: {e}"))?;
-    let ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect();
-    Ok(ordered(ids, std::env::var("COVE_MODELS_DEFAULT").ok().as_deref()))
+    serde_json::from_str(&body).map_err(|e| format!("the model server at {url} sent no model list: {e}"))
 }
 
 /// The server's models, the deployment's best first. A new thread with no
@@ -117,6 +138,16 @@ mod tests {
         assert_eq!(ordered(ids(), None), ["gemma-4-e4b", "qwen3.5-9b"]);
         assert_eq!(ordered(ids(), Some("qwen3.5-9b")), ["qwen3.5-9b", "gemma-4-e4b"]);
         assert_eq!(ordered(ids(), Some("not-here")), ["gemma-4-e4b", "qwen3.5-9b"], "a name the server lacks changes nothing");
+    }
+
+    #[test]
+    fn window_is_the_served_context_not_the_trained_one() {
+        // A llama-server router entry, as listed 2026-12-19: context_length is
+        // what the model was trained on; --ctx-size is what it was given.
+        let router = serde_json::json!({"id":"qwen","context_length":131072,"status":{"args":["llama-server","--alias","qwen","--ctx-size","65536","--parallel","1"]}});
+        assert_eq!(window(&router), Some(65536));
+        assert_eq!(window(&serde_json::json!({"id":"m","max_model_len":32768})), Some(32768));
+        assert_eq!(window(&serde_json::json!({"id":"m"})), None);
     }
 
     #[test]

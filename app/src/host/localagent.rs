@@ -388,6 +388,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     };
     // `fresh`: a saved thread brought back "as it was" starts a new session.
     let resume = if fresh { None } else { last_session(&td, &runs, agent) };
+    let resuming = resume.is_some();
     let id = new_id();
     let f = |ext: &str| runs.join(format!("{id}.{ext}"));
     std::fs::write(f("prompt"), prompt).map_err(|e| e.to_string())?;
@@ -442,6 +443,16 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         let rules = f("rules.md");
         std::fs::write(&rules, opencode::rules(mode, Path::new(&dir), look.as_deref())).map_err(|e| e.to_string())?;
         cmd.envs(opencode::env(models::id(model), mode, &rules, Path::new(&dir))?);
+        // One database per thread. Every run shared ~/.local/share/opencode/
+        // opencode.db, and two at once lock it: a map.ndexr.io turn hit
+        // "SQLiteError: database is locked" and then sat 19 hours with no
+        // output (2026-12-19). A thread's own opens in 1 s against 2 s for the
+        // shared 45 MB one. A thread whose session lives in the shared
+        // database keeps it until it starts afresh, so its history stays.
+        let db = td.join("opencode.db");
+        if !resuming || db.exists() {
+            cmd.env("OPENCODE_DB", &db);
+        }
     }
     // What the person keeps in their AWS Secrets Manager, and Bedrock: after
     // the files, so a key kept there wins. A turn picked on Bedrock gets its

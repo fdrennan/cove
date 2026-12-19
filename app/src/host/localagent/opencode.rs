@@ -283,7 +283,7 @@ const INTENT: &str = "(I will|I.ll|I am going to|I am now|I.m now|let me|next,? 
 /// instructions beside the project's own AGENTS.md.
 pub fn env(model: &str, mode: Option<&str>, rules: &Path, dir: &Path) -> Result<Vec<(String, String)>, String> {
     let url = super::models::url().ok_or_else(why_not)?;
-    let mut config = config(&url, super::models::key().as_deref(), model, mode);
+    let mut config = config(&url, super::models::key().as_deref(), model, mode, super::models::context(&url, model));
     config["instructions"] = serde_json::json!(instructions(rules, dir));
     Ok(vec![
         ("OPENCODE_CONFIG_CONTENT".into(), config.to_string()),
@@ -398,7 +398,7 @@ fn instructions(rules: &Path, dir: &Path) -> Vec<String> {
 /// shell commands, a web fetch) took 27 rounds and 34 tool calls (2026-12-08).
 const STEPS: u32 = 60;
 
-fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serde_json::Value {
+fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>, window: Option<u64>) -> serde_json::Value {
     // The modes mean what they mean for Claude: Auto and Presenting do the
     // work (bypassPermissions), Supervised edits and runs no command
     // (acceptEdits), Plan and Ask change nothing (plan). Everything else -
@@ -413,6 +413,13 @@ fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serd
         Some("supervised") => serde_json::json!({ "*": "allow", "bash": "deny", "question": "deny" }),
         _ => serde_json::json!({ "*": "allow", "question": "deny" }),
     };
+    // The window the server gives the model, so OpenCode compacts the
+    // session before a turn outgrows it instead of the server refusing it.
+    // A quarter is kept for the answer, up to 16k tokens.
+    let mut entry = serde_json::json!({ "name": model });
+    if let Some(n) = window {
+        entry["limit"] = serde_json::json!({ "context": n, "output": (n / 4).min(16384) });
+    }
     serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
         "autoupdate": false,
@@ -434,7 +441,7 @@ fn config(url: &str, key: Option<&str>, model: &str, mode: Option<&str>) -> serd
                 "npm": "@ai-sdk/openai-compatible",
                 "name": "Your model server",
                 "options": { "baseURL": format!("{url}/v1"), "apiKey": key.unwrap_or("none") },
-                "models": { model: { "name": model } }
+                "models": { model: entry }
             }
         }
     })
@@ -493,7 +500,7 @@ mod tests {
 
     #[test]
     fn config_names_only_the_given_server() {
-        let c = config("http://10.0.0.5:8090", None, "qwen", Some("supervised"));
+        let c = config("http://10.0.0.5:8090", None, "qwen", Some("supervised"), None);
         assert_eq!(c["model"], "cove/qwen");
         assert_eq!(c["provider"]["cove"]["options"]["baseURL"], "http://10.0.0.5:8090/v1");
         assert_eq!(c["permission"]["bash"], "deny");
@@ -503,8 +510,16 @@ mod tests {
     }
 
     #[test]
+    fn the_served_window_reaches_opencode() {
+        let c = config("http://h", None, "qwen", None, Some(65536));
+        assert_eq!(c["provider"]["cove"]["models"]["qwen"]["limit"]["context"], 65536);
+        assert_eq!(c["provider"]["cove"]["models"]["qwen"]["limit"]["output"], 16384);
+        assert!(config("http://h", None, "qwen", None, None)["provider"]["cove"]["models"]["qwen"].get("limit").is_none());
+    }
+
+    #[test]
     fn plan_changes_nothing() {
-        let c = config("http://h", Some("k"), "m", Some("plan"));
+        let c = config("http://h", Some("k"), "m", Some("plan"), None);
         assert_eq!(c["permission"]["edit"], "deny");
         assert_eq!(c["permission"]["bash"], "deny");
         assert_eq!(c["provider"]["cove"]["options"]["apiKey"], "k");
@@ -526,14 +541,14 @@ mod tests {
     #[test]
     fn every_mode_allows_what_claude_allows_and_asks_nothing() {
         for mode in [None, Some("supervised"), Some("plan"), Some("ask"), Some("presenting")] {
-            let c = config("http://h", None, "m", mode);
+            let c = config("http://h", None, "m", mode, None);
             let p = c["permission"].as_object().unwrap();
             assert_eq!(p["*"], "allow", "{mode:?}");
             assert!(p.values().all(|v| v != "ask"), "{mode:?}: a run cannot answer an ask");
             assert!(p.get("websearch").is_none() && p.get("webfetch").is_none(), "{mode:?}: the web stays readable");
         }
-        assert_eq!(config("http://h", None, "m", None)["permission"].as_object().unwrap().len(), 2);
-        assert_eq!(config("http://h", None, "m", Some("plan"))["websearch"]["provider"], "exa", "no first-search question");
+        assert_eq!(config("http://h", None, "m", None, None)["permission"].as_object().unwrap().len(), 2);
+        assert_eq!(config("http://h", None, "m", Some("plan"), None)["websearch"]["provider"], "exa", "no first-search question");
     }
 
     #[test]

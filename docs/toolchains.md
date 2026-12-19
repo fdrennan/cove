@@ -51,6 +51,11 @@ a browser (HTML) does the job, and the matrix does not drive those.
   It reads seven output forms: cargo JSON, lintr JSON, mypy, tsc, Julia's parser, bash and gcc/clang.
 
   HTML, CSS and JSON go through VS Code's own language servers, which ship inside the stack's code-server (`toolchain/lsp_once.rs`).
+- **Completion as you type** (2026-12-19):
+  - R, Python, Julia and the shell complete from their live session (`host/kernel.rs`, `boxcomplete`).
+  - Every other language with a `language_server` role completes from that server, kept running per project (`host/lsp.rs`: at most two per language, closed after 10 idle minutes). That is CSS, SCSS and Less (properties, values, `$variables`, `@mixin`s), HTML, JSON, C and C++ (clangd) and Rust (rust-analyzer, inside a crate).
+  - TypeScript and JavaScript complete from tsserver, which speaks its own protocol, so they carry a separate `completion` role with `via: tsserver` (`host/tsserver.rs`). The server is TypeScript 5.8 from code-server's own copy.
+  - The editor shows its built-in word list (`syntax.rs`) at once and swaps in the server's answer when it arrives. A server that is slow or missing leaves the list as it was.
 - **The same tools reach everyone through four routes:**
   - **People in Cove's editor:** Format (Ctrl+Shift+A) and Check (Ctrl+Shift+E) in the editor bar, with a Problems strip whose rows jump to the line.
   - **Agents:** `tools format|check|test FILE` is on PATH in every local-model turn. After a turn that changed files, Cove runs `tools check` on them and gives the model any errors to fix before it builds.
