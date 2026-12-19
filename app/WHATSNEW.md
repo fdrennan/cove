@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-19 02:12Z · Recap sits beside Send in the agent's message box: in Exec it recaps all your sites, in a site's agent only that site; pick 1 to 24 hours. Run now and Queue are now small icons there (a forward arrow and a clock), and Recap has left the top bar.
 - 2026-12-18 22:34Z · Requests close in one step: right-click one in the list for Mark done (or Won't fix, or Reopen). A domain request that is already working or done always shows Done, and Approve appears only while it is still open.
 - 2026-12-18 19:52Z · Starting the desktop app from a terminal no longer prints "Failed to load module canberra-gtk-module" twice.
 - 2026-12-18 16:10Z · Side by side (the split icon in the editor's bar, or Alt+P): a .qmd, .Rmd or .md shows the page it makes beside its source as you type, with figures, tables, equations and theorems numbered and every @ reference read as "Figure 2". Anything that will not resolve, such as a reference to no label, a label used twice or a figure chunk with no fig-cap, is one line at the top that takes you to it.

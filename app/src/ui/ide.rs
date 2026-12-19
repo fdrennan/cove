@@ -369,18 +369,6 @@ const STRIP_TABS_MIN: f32 = 240.0;
 /// every point left of the tools, and the tabs were drawn under it:
 /// "Agents" over "bash 5.1.16 · Prefix …" (operator's screenshots,
 /// 2026-11-15: "agents is still covering text or overlapping").
-/// What the Recap button asks Exec: the last 3 hours of every domain, from
-/// what the machines recorded, as an executive summary - prose, never a list
-/// of commits or request numbers.
-/// How far back Recap can look (operator, 2026-11-23: "1 hr, 3 hr, 6 hr,
-/// 12 hr, 24 hr").
-const RECAP_HOURS: [u32; 5] = [1, 3, 6, 12, 24];
-
-fn recap_prompt(hours: u32) -> String {
-    let span = if hours == 1 { "hour".to_owned() } else { format!("{hours} hours") };
-    format!("Recap the last {span} across all of my domains. Read what actually happened in that time - each domain's git history and uncommitted changes, agent runs and how they ended, builds, releases and deploys, failures and errors - not what anyone said they did. Write it as an executive summary: what changed and why, what it was for, what is broken or waiting on someone, and the next steps. Prose grouped by what matters, with the domain named where it helps; not a list of commits, files or request numbers. Say plainly if nothing happened.")
-}
-
 fn strip_note(ui: &mut egui::Ui, label: egui::Label) -> Option<egui::Response> {
     let room = ui.available_width() - STRIP_TABS_MIN;
     if room < 60.0 {
@@ -8417,7 +8405,6 @@ impl Ide {
     /// (a field, the editor, a console, the terminal, which all use the
     /// arrows) and no dialog is open.
     pub fn tab_strip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, keys: bool) -> bool {
-        let mut recap_asked: Option<u32> = None;
         self.ask_domains(ctx);
         // A tab clicked, a tab closed, a share accepted: each leaves the
         // project to open in `pending_open`, and this opens it. Only the
@@ -8554,11 +8541,9 @@ impl Ide {
                 }
             }); }
             // + after the last tab, as in Chrome: its room is kept.
-            // Room after the tabs for + and Recap (it was + alone, and Recap
-            // ran over Workspace beside it: "RecWorkspace", 2026-11-22).
-            let recap_font = crate::ui::kit::bar::metrics(ctx).font;
-            let recap_w = ui.fonts_mut(|f| f.layout_no_wrap("Recap".into(), egui::FontId::proportional(recap_font), Color32::WHITE).size().x) + ui.spacing().button_padding.x * 2.0 + 8.0;
-            let tail = side + 6.0 + recap_w;
+            // Room after the tabs for +. Recap moved beside Send, where it
+            // follows the agent in front, Exec or the site (2026-12-19).
+            let tail = side + 6.0;
             let room = (ui.available_width() - tail).max(80.0);
             // No tabs on a phone (operator, 2026-11-22: "we don't need to see
             // the tabs on mobile ... the scrolling on the mobile is just too
@@ -8643,25 +8628,6 @@ impl Ide {
             if plus.clicked() {
                 act = Some(TabAct::New);
             }
-            // A recap of every domain over the span picked, from Exec
-            // (operator, 2026-11-22: "a button ... you can push to get a recap
-            // of all of your domains", in the room beside + on a phone; 11-23:
-            // "1 hr, 3 hr, 6 hr, 12 hr, 24 hr"). Exec runs wherever this Cove
-            // runs, so it needs the tools Exec needs there.
-            let m = crate::ui::kit::bar::metrics(ctx);
-            let btn = egui::Button::new(RichText::new("Recap").size(m.font).color(theme::text())).frame(false).min_size(egui::vec2(0.0, m.h));
-            let (r, _) = egui::containers::menu::MenuButton::from_button(btn).ui(ui, |ui| {
-                theme::chrome_menu(ui, 200.0);
-                ui.label(RichText::new("Recap all your domains, the last").size(12.5).color(theme::text()));
-                for h in RECAP_HOURS {
-                    let word = if h == 1 { "1 hour".to_owned() } else { format!("{h} hours") };
-                    if ui.add(egui::Button::new(RichText::new(word).size(if small { 15.0 } else { 13.0 })).min_size(egui::vec2(0.0, if small { 40.0 } else { 30.0 }))).clicked() {
-                        recap_asked = Some(h);
-                        ui.close();
-                    }
-                }
-            });
-            r.on_hover_text("Exec recaps all your domains, as a summary - pick how far back");
         });
         let free = keys && act.is_none() && self.naming.is_none() && self.choosing.is_none() && ctx.memory(|m| m.focused().is_none());
         if free && self.tabs.open.len() > 1 {
@@ -8687,10 +8653,7 @@ impl Ide {
         if let Some(a) = act {
             self.tab_act(a, active.as_deref(), ctx);
         }
-        if let Some(h) = recap_asked {
-            self.exec_ask(ctx, &recap_prompt(h));
-        }
-        forward || recap_asked.is_some()
+        forward
     }
 
     /// One tab's menu, as a browser's: what it opens, its place, what closes.

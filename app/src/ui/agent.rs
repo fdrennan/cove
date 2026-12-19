@@ -721,6 +721,23 @@ impl Default for AgentPane {
     }
 }
 
+/// How far back Recap can look (operator, 2026-11-23: "1 hr, 3 hr, 6 hr,
+/// 12 hr, 24 hr").
+const RECAP_HOURS: [u32; 5] = [1, 3, 6, 12, 24];
+
+/// What Recap asks: of every domain (Exec, `host` None) or of one site, from
+/// what the machines recorded, as an executive summary - prose, never a
+/// list of commits or request numbers.
+pub(crate) fn recap_prompt(hours: u32, host: Option<&str>) -> String {
+    let span = if hours == 1 { "hour".to_owned() } else { format!("{hours} hours") };
+    let (what, each) = match host {
+        None => ("across all of my domains".to_owned(), "each domain's git history and uncommitted changes"),
+        Some(h) => (format!("of {h}"), "its git history and uncommitted changes"),
+    };
+    let named = if host.is_none() { ", with the domain named where it helps" } else { "" };
+    format!("Recap the last {span} {what}. Read what actually happened in that time - {each}, agent runs and how they ended, builds, releases and deploys, failures and errors - not what anyone said they did. Write it as an executive summary: what changed and why, what it was for, what is broken or waiting on someone, and the next steps. Prose grouped by what matters{named}; not a list of commits, files or request numbers. Say plainly if nothing happened.")
+}
+
 impl AgentPane {
     /// The Exec tab's pane: the person's executive agent over every domain
     /// they own (operator, 2026-10-15), kept apart from the Agents tab's.
@@ -1834,6 +1851,7 @@ impl AgentPane {
         let mut run_now = false;
         // The button beside Send while a run goes: the other of the two.
         let mut queue_it = false;
+        let mut recap: Option<String> = None;
         let mut run_queued: Option<String> = None;
         let at_once_on = at_once(ctx);
         if ui.memory(|m| m.has_focus(input_id)) {
@@ -2024,12 +2042,13 @@ impl AgentPane {
                         if r.on_hover_text(if uploading { "waiting for the files to upload" } else { "send · Enter" }).clicked() {
                             send = true;
                         }
-                        // A run going: the other way to send, in words
-                        // (operator, 2026-12-15: "send a thread to the agent
-                        // immediately without waiting if preferred").
+                        // A run going: the other way to send (operator,
+                        // 2026-12-15: "send a thread to the agent immediately
+                        // without waiting if preferred"), as an icon since
+                        // 2026-12-19 ("make the push now button smaller").
                         if going > 0 && ready && !uploading {
-                            let (word, tip) = if at_once_on { ("Queue", "wait for the run going to end, then send · Ctrl+Enter") } else { ("Run now", "start it now as its own run, beside the one going · Ctrl+Enter") };
-                            if ui.add(egui::Button::new(RichText::new(word).size(13.0)).min_size(egui::vec2(0.0, size))).on_hover_text(tip).clicked() {
+                            let c = if at_once_on { &crate::ui::kit::icons::ctl::QUEUE } else { &crate::ui::kit::icons::ctl::RUN_NOW };
+                            if crate::ui::kit::bar::button(ui, c, crate::ui::kit::bar::Weight::Icon).clicked() {
                                 send = true;
                                 if at_once_on {
                                     queue_it = true;
@@ -2038,6 +2057,23 @@ impl AgentPane {
                                 }
                             }
                         }
+                        // Recap, for whichever agent this is: Exec recaps every
+                        // domain, a site's agent its own (operator, 2026-12-19:
+                        // "recap should be a button down by submit ... with any
+                        // domain, whatever is selected exec or the site level").
+                        let rr = crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::RECAP, crate::ui::kit::bar::Weight::Icon);
+                        egui::Popup::menu(&rr).show(|ui| {
+                            theme::chrome_menu(ui, 200.0);
+                            let whom = if self.scope_label.is_some() { "all your sites".to_owned() } else { d.host.clone() };
+                            ui.label(RichText::new(format!("Recap {whom}, the last")).size(12.5).color(theme::text()));
+                            for h in RECAP_HOURS {
+                                let word = if h == 1 { "1 hour".to_owned() } else { format!("{h} hours") };
+                                if ui.add(egui::Button::new(RichText::new(word).size(if narrow { 15.0 } else { 13.0 })).min_size(egui::vec2(0.0, if narrow { 40.0 } else { 30.0 }))).clicked() {
+                                    recap = Some(recap_prompt(h, if self.scope_label.is_some() { None } else { Some(&d.host) }));
+                                    ui.close();
+                                }
+                            }
+                        });
                     });
                 });
             });
@@ -2051,6 +2087,10 @@ impl AgentPane {
             send = true;
         }
         if let Some(q) = resend {
+            self.input = q;
+            send = true;
+        }
+        if let Some(q) = recap {
             self.input = q;
             send = true;
         }
