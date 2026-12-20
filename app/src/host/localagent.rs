@@ -559,7 +559,7 @@ pub fn agent_key(model: &str) -> String {
 /// nothing. Agents cannot read each other's sessions, so this is how one
 /// picks up where another left off (operator, 2026-12-20: switching agents
 /// within a thread).
-fn handoff(domain: &str, td: &Path, runs: &Path, key: &str) -> Option<String> {
+pub(crate) fn handoff(domain: &str, td: &Path, runs: &Path, key: &str) -> Option<String> {
     let ids = crate::host::threads::current(td, prompts(td));
     let done = |id: &String| runs.join(format!("{id}.done")).is_file();
     let from = ids.iter().rposition(|id| done(id) && ran(runs, id) == key).map_or(0, |i| i + 1);
@@ -570,9 +570,9 @@ fn handoff(domain: &str, td: &Path, runs: &Path, key: &str) -> Option<String> {
     let turns: Vec<AgentTurn> = missed
         .iter()
         .map(|id| {
-            let mut t = turn_of(td, id);
-            t.by = agent_name(&ran(runs, id));
-            t
+            let chunk = poll_in(runs, id, 0).unwrap_or_default();
+            let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
+            AgentTurn { id: (*id).clone(), prompt, events: chunk.events, done: true, by: agent_name(&ran(runs, id)), at: 0, agent: String::new() }
         })
         .collect();
     let md = crate::project::agent_keep::markdown(&crate::project::agent_keep::compact(domain, &turns, 0));
@@ -583,7 +583,17 @@ fn handoff(domain: &str, td: &Path, runs: &Path, key: &str) -> Option<String> {
         None => md,
     };
     let joined = if from == 0 { "You are joining this thread: other agents worked in it before you." } else { "Other agents worked in this thread since your last turn in it." };
-    Some(format!("[Thread handoff - from Cove, not typed by the person]\n{joined} What they were asked, what they answered and the tools they used, oldest first. The files in the project are as they left them.\n\n{md}\n---\nThe request now:\n"))
+    use crate::project::agents::{HANDOFF_END, HANDOFF_HEAD};
+    Some(format!("{HANDOFF_HEAD}\n{joined} What they were asked, what they answered and the tools they used, oldest first. The files in the project are as they left them.\n\n{md}{HANDOFF_END}"))
+}
+
+/// Who answered turn `id`, for its thread: empty on Claude Code, the agent
+/// most turns run on, so only a turn on another agent carries a name.
+pub fn turn_agent(runs: &Path, id: &str) -> String {
+    match ran(runs, id).as_str() {
+        "claude" => String::new(),
+        k => agent_name(k),
+    }
 }
 
 /// An agent as people call it: "Claude Code", "Codex", "Gemini CLI".
@@ -636,11 +646,16 @@ fn alive(pid: u32) -> bool {
 }
 
 fn poll(id: &str, offset: u64) -> Result<AgentChunk, String> {
+    poll_in(&runs(), id, offset)
+}
+
+/// `poll`, in `runs`: this computer's own, or the platform's (a handoff
+/// reads the thread where its turns ran).
+fn poll_in(runs: &Path, id: &str, offset: u64) -> Result<AgentChunk, String> {
     use std::io::{Read, Seek, SeekFrom};
     if !valid_id(id) {
         return Err("bad run id".into());
     }
-    let runs = runs();
     let mut chunk = AgentChunk { offset, ..Default::default() };
     if let Ok(mut f) = std::fs::File::open(runs.join(format!("{id}.stream"))) {
         let _ = f.seek(SeekFrom::Start(offset));
@@ -662,7 +677,7 @@ fn poll(id: &str, offset: u64) -> Result<AgentChunk, String> {
     if chunk.done && offset == chunk.offset {
         let rc = done.as_deref().map(str::trim).unwrap_or("");
         let stream = std::fs::read_to_string(runs.join(format!("{id}.stream"))).unwrap_or_default();
-        let agent = ran(&runs, id);
+        let agent = ran(runs, id);
         let said = match agent.as_str() {
             "codex" => codex::answered(&stream),
             "opencode" => opencode::answered(&stream),
@@ -703,7 +718,7 @@ fn turn_of(td: &Path, id: &str) -> AgentTurn {
     let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
     let chunk = poll(id, 0).unwrap_or_default();
     let at = id.split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by: String::new(), at }
+    AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by: String::new(), at, agent: turn_agent(&runs(), id) }
 }
 
 /// `Query::AgentThreads` on this machine's own agent threads.
@@ -747,6 +762,41 @@ mod tests {
         assert_eq!(super::model_name("x; rm -rf /"), "opus");
         let id = super::new_id();
         assert!(super::valid_id(&id), "{id}");
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+
+    /// A thread that went Claude, then Codex: Claude is told what Codex did,
+    /// Codex nothing, and an agent joining is told all of it.
+    #[test]
+    fn an_agent_is_told_what_it_missed() {
+        let root = std::env::temp_dir().join(format!("cove-handoff-{}", std::process::id()));
+        let (runs, td) = (root.join("runs"), root.join("thread"));
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::create_dir_all(&td).unwrap();
+        let turn = |id: &str, agent: &str, asked: &str, line: &str| {
+            std::fs::write(td.join(format!("{id}.prompt")), asked).unwrap();
+            std::fs::write(runs.join(format!("{id}.stream")), format!("{line}\n")).unwrap();
+            std::fs::write(runs.join(format!("{id}.done")), "0").unwrap();
+            if agent != "claude" {
+                std::fs::write(runs.join(format!("{id}.agent")), agent).unwrap();
+            }
+        };
+        turn("1000-a", "claude", "make the plot blue", r#"{"type":"assistant","message":{"content":[{"type":"text","text":"It is blue now."}]}}"#);
+        turn("1001-b", "acp:codex", "add tests", r#"{"type":"acp","kind":"text","text":"Added six tests."}"#);
+        let to_claude = handoff("a.example.org", &td, &runs, "claude").expect("Claude missed Codex's turn");
+        assert!(to_claude.contains("Added six tests.") && to_claude.contains("Codex"), "{to_claude}");
+        assert!(!to_claude.contains("It is blue now."), "not what Claude said itself: {to_claude}");
+        assert!(to_claude.starts_with(crate::project::agents::HANDOFF_HEAD) && to_claude.ends_with(crate::project::agents::HANDOFF_END));
+        assert_eq!(handoff("a.example.org", &td, &runs, "acp:codex"), None, "Codex spoke last");
+        let joining = handoff("a.example.org", &td, &runs, "acp:gemini").expect("all of it");
+        assert!(joining.contains("It is blue now.") && joining.contains("Added six tests.") && joining.contains("joining"), "{joining}");
+        assert_eq!(turn_agent(&runs, "1001-b"), "Codex");
+        assert_eq!(turn_agent(&runs, "1000-a"), "", "Claude's turns carry no name");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

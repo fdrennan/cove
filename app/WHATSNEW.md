@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-20 19:30Z · The agent menu lists other coding agents under "Other coding agents · your sign-in": Codex, Gemini CLI, OpenCode, Qwen Code, GitHub Copilot, Cline, Goose and Claude Code, installed on first use. One thread can move between them, and the agent that picks it up is told what the others did.
 - 2026-12-20 17:06Z · Ctrl+/ (or Ctrl+Shift+C) comments and uncomments in every file Cove edits: HTML, XML, CSS and Markdown lines get <!-- --> or /* */, and inside a Quarto chunk the chunk's own language decides. Alt+Shift+A puts the selection in one block comment.
 - 2026-12-20 17:06Z · In R, Ctrl+- writes <- as Alt+- does (in a Quarto document, inside R chunks); elsewhere Ctrl+- still zooms out.
 - 2026-12-20 16:57Z · Ctrl+/ and Ctrl+Shift+C comment lines in every kind of file Cove edits: <!-- --> in HTML and Markdown, /* */ in CSS, and inside a Quarto chunk the chunk's own language. Alt+Shift+A puts one block comment round a selection. In a browser Ctrl+Shift+C no longer opens the page inspector while you edit.

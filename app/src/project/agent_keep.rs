@@ -135,6 +135,7 @@ mod tests {
             done: true,
             by: String::new(),
             at: 1_794_873_600,
+            agent: String::new(),
         }];
         let k = compact("a.example.org", &turns, 1_795_712_400);
         assert_eq!(k.turns[0].prompt, "make the plot blue");

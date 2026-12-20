@@ -1408,6 +1408,11 @@ pub struct AgentTurn {
     /// Shown beside it (operator, 2026-11-09: "timestamp visible on threads").
     #[serde(default)]
     pub at: i64,
+    /// The agent that answered it, when the thread is not on Claude Code
+    /// alone ("Codex", "Gemini CLI"): a thread may move between agents
+    /// (host/localagent.rs handoff), and each turn says who it was.
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// One folder or file in a project's tree (host/tree.rs), in depth-first

@@ -89,7 +89,15 @@ fn refresh_local(backend: &Backend, ctx: &egui::Context) {
 }
 
 /// "qwen · your model server": how a `local:` model is named in the picker.
+/// "Gemini CLI · agent": how an ACP agent is named, with the model asked of
+/// it when one was.
 fn local_label(model: &str) -> Option<String> {
+    if let Some((a, m)) = crate::project::agents::parse(model) {
+        return Some(match m {
+            Some(m) => format!("{} {m} · agent", a.name),
+            None => format!("{} · agent", a.name),
+        });
+    }
     model.strip_prefix("local:").map(|id| format!("{id} · your model server"))
 }
 
@@ -122,6 +130,14 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
             let name = l.split(" · ").next().unwrap_or(l);
             ui.selectable_value(model, (*m).to_owned(), RichText::new(name));
         }
+    }
+    // Other coding agents, each on its own sign-in, over the Agent Client
+    // Protocol (project/agents.rs): Cove installs the one picked on its first
+    // turn, and the thread carries on whichever answers.
+    ui.separator();
+    ui.label(RichText::new("Other coding agents · your sign-in").size(10.5).strong().color(theme::hush()));
+    for a in crate::project::agents::AGENTS {
+        ui.selectable_value(model, format!("acp:{}", a.id), RichText::new(a.name)).on_hover_text(format!("{} over the Agent Client Protocol. Signing in: {}", a.name, a.sign_in));
     }
 }
 
@@ -574,7 +590,7 @@ static DEFAULTS: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((Str
 
 /// A model the picker can name: one of MODELS, or one on the model server.
 fn known(model: &str) -> bool {
-    MODELS.iter().any(|(m, _)| *m == model) || (model.starts_with("local:") && model.len() > "local:".len())
+    MODELS.iter().any(|(m, _)| *m == model) || (model.starts_with("local:") && model.len() > "local:".len()) || crate::project::agents::parse(model).is_some()
 }
 
 pub fn set_defaults(model: &str, mode: &str) {
@@ -1717,6 +1733,11 @@ impl AgentPane {
                                 ui.add_space(6.0);
                                 ui.label(RichText::new(short).size(12.5).color(theme::text())).on_hover_text(full);
                             }
+                            // Which agent answered, when it was not Claude Code:
+                            // a thread can move between agents.
+                            if !t.agent.is_empty() {
+                                ui.label(RichText::new(format!("· {}", t.agent)).size(12.5).strong().color(theme::text())).on_hover_text("the agent that answered this turn");
+                            }
                         });
                         // The pictures it was sent with, under it - a click opens one in Files.
                         if let Some(v) = s.shots.get(&t.id) {
@@ -2384,7 +2405,7 @@ impl AgentPane {
             // bubble and only while Claude is the agent - not a line under the
             // composer on every turn (operator, 2026-11-22: "maybe in a help
             // bubble and not when other agents are used").
-            let claude = !["gpt-", "opencode", "local:"].iter().any(|p| self.model.starts_with(p));
+            let claude = !["gpt-", "opencode", "local:", "acp:"].iter().any(|p| self.model.starts_with(p));
             picked.on_hover_text(if claude {
                 "the model the agent runs on. It is Claude, an AI: check its work before you rely on it"
             } else {
@@ -2967,6 +2988,10 @@ pub(crate) fn shown_prompt(p: &str) -> &str {
     // project - from Cove, not typed by the person]" ... "\n---\n") is the
     // agent's, not the bubble's: the Sites wall showed it as every prompt.
     let mut p = p;
+    // A handoff from other agents in the thread (host/localagent.rs) first.
+    if let Some(rest) = p.strip_prefix(crate::project::agents::HANDOFF_HEAD) {
+        p = rest.split_once(crate::project::agents::HANDOFF_END).map_or(p, |(_, typed)| typed);
+    }
     for head in [crate::project::modes::NOTE_HEAD, "[This project - from Cove, not typed by the person]"] {
         if let Some(rest) = p.strip_prefix(head) {
             p = rest.split_once("\n---\n").map_or(p, |(_, typed)| typed);

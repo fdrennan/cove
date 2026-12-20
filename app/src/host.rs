@@ -4031,7 +4031,8 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
         return Err("say what you want done".into());
     }
     // `[1m]`: the CLI's 1M-context variants (opus[1m]); agent.rs MODELS.
-    let model = if model.chars().all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c)) && !model.is_empty() { model } else { "sub-opus" };
+    // `/`: an ACP agent's own model (acp:opencode/<provider>/<model>).
+    let model = if model.chars().all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c) || (c == '/' && model.starts_with("acp:"))) && !model.is_empty() { model } else { "sub-opus" };
     // A file ask's folder: a real folder of this domain's, nothing else (the
     // platform narrows to it only when it lies inside the domain, too).
     let cwd = match cwd.map(str::trim).filter(|c| !c.is_empty()) {
@@ -4092,6 +4093,13 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
         }
         return Ok(id);
     }
+    // What other agents did in the thread since Claude last answered in it
+    // (a turn on Codex, Gemini, a local model): the platform's runner resumes
+    // Claude's own session, which never saw them (localagent.rs handoff).
+    let prompt = match thread_dir_as(owner, &domain).ok().and_then(|td| localagent::handoff(&domain, &td, Path::new(HOST_RUNS), "claude")) {
+        Some(h) => format!("{h}{prompt}"),
+        None => prompt,
+    };
     let pf = platform_file(&format!("prompt-{}-{}.txt", std::process::id(), unique()), prompt.as_bytes())?;
     let v = platform_r_as(owner, "agent.R", AGENT_R, &[&domain, model, &pf.display().to_string(), &cwd, mode], 180);
     let _ = std::fs::remove_file(&pf);
@@ -5274,7 +5282,7 @@ fn platform_turn(owner: &str, td: &Path, id: &str) -> crate::api::AgentTurn {
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs() as i64);
-    crate::api::AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by, at }
+    crate::api::AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by, at, agent: localagent::turn_agent(Path::new(HOST_RUNS), id) }
 }
 
 /// `Query::AgentThreads` for `owner`'s thread for `domain` (host/threads.rs).
