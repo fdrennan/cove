@@ -1914,6 +1914,18 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                 })
             }
         }
+        Query::AgentThreads { domain, op, id } => {
+            let d = domain.trim().to_ascii_lowercase();
+            let theirs = d == "exec.ndexr.io" || is_admin(ctx, owner) || workable_domains(owner, &account).iter().any(|(h, _)| *h == d);
+            if !theirs {
+                Err(not_yours(&d))
+            } else {
+                crate::host::agent_threads_as(owner, &d, op, id).map(|v| {
+                    started_runs().lock().unwrap().extend(v.turns.iter().map(|t| (t.id.clone(), owner.to_owned())));
+                    serde_json::to_value(v).unwrap_or_default()
+                })
+            }
+        }
         Query::AgentPoll { id: run, offset } => {
             if !run_is_theirs(ctx, owner, &account, run) {
                 Err("that run is not one of yours".into())

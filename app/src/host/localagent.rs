@@ -132,7 +132,7 @@ pub fn answer(q: &Query) -> Option<Result<Value, String>> {
 /// person's own sign-in the platform cannot be asked as them anyway, and a
 /// key left by the installer sent every agent turn to a 401.
 pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
-    let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
+    let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentThreads { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
     // Claude or Codex: either one ready here is enough for the agent.
     if !mine || !(usable() || codex::usable() || opencode::usable()) {
         return None;
@@ -144,6 +144,7 @@ pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
         Query::AgentPoll { id, offset } => v(poll(id, *offset).and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string()))),
         Query::AgentStop { id } => v(stop(id).map(Value::from)),
         Query::AgentHistory { domain } => v(history(domain).and_then(|h| serde_json::to_value(h).map_err(|e| e.to_string()))),
+        Query::AgentThreads { domain, op, id } => v(threads(domain, op, id).and_then(|h| serde_json::to_value(h).map_err(|e| e.to_string()))),
         Query::AgentBusy { domains } => v(serde_json::to_value(busy(domains)).map_err(|e| e.to_string())),
         Query::ClaudeStatus => v(serde_json::to_value(status()).map_err(|e| e.to_string())),
         _ => None,
@@ -166,6 +167,7 @@ pub fn answer_own(q: &Query) -> Option<Result<Value, String>> {
         Query::ClaudeConnect { token } => j(connect(token)),
         Query::ClaudeForget => j(forget().map(|_| own_status())),
         Query::AgentHistory { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Array(Vec::new()))),
+        Query::AgentThreads { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(serde_json::to_value(crate::api::ThreadsView::default()).map_err(|e| e.to_string())),
         Query::AgentBusy { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Object(Default::default()))),
         // A GPT model runs on OpenAI's Codex (codex.rs), a model on the
         // deployment's server on OpenCode (opencode.rs), anything else on Claude.
@@ -499,7 +501,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
 
 /// The claude session of the thread's newest finished turn, to carry on.
 fn last_session(td: &Path, runs: &Path, agent: &str) -> Option<String> {
-    let mut ids = prompts(td);
+    let mut ids = crate::host::threads::current(td, prompts(td));
     ids.reverse();
     ids.iter().filter(|id| runs.join(format!("{id}.done")).is_file() && ran(runs, id) == agent).find_map(|id| {
         let text = std::fs::read_to_string(runs.join(format!("{id}.stream"))).ok()?;
@@ -618,17 +620,26 @@ fn history(domain: &str) -> Result<Vec<AgentTurn>, String> {
         return Err(format!("{domain}: not a domain name"));
     }
     let td = thread(&domain);
-    let ids = prompts(&td);
+    let ids = crate::host::threads::current(&td, prompts(&td));
     let from = ids.len().saturating_sub(12);
-    Ok(ids[from..]
-        .iter()
-        .map(|id| {
-            let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
-            let chunk = poll(id, 0).unwrap_or_default();
-            let at = id.split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            AgentTurn { id: id.clone(), prompt, events: chunk.events, done: chunk.done, by: String::new(), at }
-        })
-        .collect())
+    Ok(ids[from..].iter().map(|id| turn_of(&td, id)).collect())
+}
+
+fn turn_of(td: &Path, id: &str) -> AgentTurn {
+    let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
+    let chunk = poll(id, 0).unwrap_or_default();
+    let at = id.split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by: String::new(), at }
+}
+
+/// `Query::AgentThreads` on this machine's own agent threads.
+fn threads(domain: &str, op: &str, id: &str) -> Result<crate::api::ThreadsView, String> {
+    let domain = domain.trim().to_ascii_lowercase();
+    if !crate::host::is_host_name(&domain) {
+        return Err(format!("{domain}: not a domain name"));
+    }
+    let td = thread(&domain);
+    crate::host::threads::view(&td, prompts(&td), op, id, &|i| turn_of(&td, i))
 }
 
 fn busy(domains: &[String]) -> std::collections::BTreeMap<String, u32> {

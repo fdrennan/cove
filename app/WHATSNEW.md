@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-20 00:51Z · On a Meta Quest, pressing the trigger or A on a controller selects what the ray points at: the small swing of the ray during a press no longer turns the press into a drag.
+- 2026-12-20 00:46Z · The agent keeps its threads: New thread (in the bar's ⋯) starts one that knows nothing of the last, and Threads lists the earlier ones to read or carry into a new one.
+- 2026-12-20 00:31Z · On a Meta Quest or touch screen the bottom bar is taller with larger Messages and Jobs targets, tab strips are taller and use less side padding everywhere, and Live reload is an icon so it no longer pushes out the site's name
 - 2026-12-19 22:20Z · Turns on local models (Qwen, Gemma) no longer stall when two run at once, and long ones are summarised before they outgrow the model instead of being refused.
 - 2026-12-19 21:50Z · The editor completes CSS, SCSS and Less properties, values, variables and mixins as you type, and does the same for HTML, JSON, TypeScript, JavaScript, C and C++ from each language's own server.
 - 2026-12-19 02:12Z · Recap sits beside Send in the agent's message box: in Exec it recaps all your sites, in a site's agent only that site; pick 1 to 24 hours. Run now and Queue are now small icons there (a forward arrow and a clock), and Recap has left the top bar.

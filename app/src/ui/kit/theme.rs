@@ -758,7 +758,12 @@ pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut 
     // was more). Every choice is on screen and a tap away. Tab strips keep
     // one row: their tabs are the panes'.
     let w = ui.available_width();
-    if w < 560.0 && h != TAB_H {
+    // A headset's ray or a finger needs a taller row (operator, 2026-12-20:
+    // "on metaquest it should be easier to push buttons"); every strip
+    // grows by the same amount, so panes stay level with each other.
+    let is_tab = h == TAB_H;
+    let h = if crate::ui::kit::device::coarse() { h + 12.0 } else { h };
+    if w < 560.0 && !is_tab {
         let top = ui.cursor().min;
         let bg = ui.painter().add(egui::Shape::Noop);
         // One row's height: further rows wrap below it, and a widget sized to
@@ -779,7 +784,7 @@ pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut 
     }
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
     // A tab strip is a window's top row: rounded with it, and as see-through.
-    let top = if h == TAB_H { WIN_RADIUS } else { 0 };
+    let top = if is_tab { WIN_RADIUS } else { 0 };
     ui.painter().rect_filled(rect, CornerRadius { nw: top, ne: top, sw: 0, se: 0 }, fill);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pane_brd()));
     let inner = rect.with_max_y(rect.bottom() - 1.0);
@@ -826,7 +831,7 @@ pub fn tab(ui: &mut egui::Ui, label: &str, active: bool, dot: Option<Color32>, c
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let lead = if dot.is_some() { 14.0 } else { 0.0 };
     let tail = if closable { 16.0 } else { 0.0 };
-    let size = egui::vec2(galley.size().x + 20.0 + lead + tail, ui.available_height());
+    let size = egui::vec2(galley.size().x + 16.0 + lead + tail, ui.available_height());
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
     if active {
@@ -836,7 +841,7 @@ pub fn tab(ui: &mut egui::Ui, label: &str, active: bool, dot: Option<Color32>, c
         p.rect_filled(rect, 0.0, surface_hi());
     }
     p.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, pane_brd()));
-    let x = rect.left() + 10.0;
+    let x = rect.left() + 8.0;
     if let Some(c) = dot {
         p.circle_filled(egui::pos2(x + 4.0, rect.center().y), 3.5, c);
     }

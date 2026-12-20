@@ -11207,7 +11207,7 @@ impl Ide {
             // reload"): lit, the site reloads when its files change; off, it
             // waits for Reload or a click on its name.
             let live = !self.live_off.contains(h);
-            if bar::toggle(ui, &ctl::LIVE, live, Weight::Secondary).clicked() {
+            if bar::toggle(ui, &ctl::LIVE, live, if m.narrow || crate::ui::kit::device::coarse() { Weight::Icon } else { Weight::Secondary }).clicked() {
                 if live {
                     self.live_off.insert(h.clone());
                 } else {

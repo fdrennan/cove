@@ -43,6 +43,7 @@ pub(crate) mod slurm;
 pub(crate) mod stack;
 pub(crate) mod stacks;
 pub(crate) mod storage;
+pub(crate) mod threads;
 pub(crate) mod tree;
 pub(crate) mod ignore;
 pub(crate) mod import;
@@ -228,6 +229,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::AgentPoll { id, offset } => serde_json::to_value(agent_poll(id, *offset)?),
         Query::AgentStop { id } => serde_json::to_value(agent_stop(id)?),
         Query::AgentHistory { domain } => serde_json::to_value(agent_history(domain)?),
+        Query::AgentThreads { domain, op, id } => serde_json::to_value(agent_threads_as(&session_owner(), domain, op, id)?),
         Query::AgentBusy { domains } => serde_json::to_value(agent_busy(&session_owner(), domains)),
         Query::AppViewer { host, on } => serde_json::to_value(app_viewer(&host.trim().to_ascii_lowercase(), *on)?),
         Query::Term { id, offset, rows, cols } => serde_json::to_value(crate::ui::ide::term::pty::read(*id, *offset, *rows, *cols)?),
@@ -3843,10 +3845,14 @@ if (identical(domain, "exec.ndexr.io") && !admin) {
 }
 # Asked only where the thread is (the Exec tab's history): nothing runs.
 if (identical(model, "@thread")) out(list(dir = td))
-# Resume the thread's newest session, as the in-app chat does.
+# Resume the thread's newest session, as the in-app chat does - of the
+# current thread: "New thread" wrote the id of the last run it put away to
+# .cut (host/threads.rs), and runs up to it are not resumed.
 resume <- NULL
+cut <- tryCatch(trimws(readLines(file.path(td, ".cut"), warn = FALSE)[1]), error = function(e) "")
 # A session belongs to the folder it ran in: a run at another folder starts fresh.
 if (identical(cwd, "~/ndexr")) for (id in sort(sub("\\.prompt$", "", list.files(td, pattern = "\\.prompt$")), decreasing = TRUE)) {
+  if (!is.na(cut) && nzchar(cut) && id <= cut) break
   if (grepl("-opencode_", id, fixed = TRUE)) next
   s <- file.path(Sys.getenv("NDEXR_HOST_RUNS"), paste0(id, ".session"))
   if (file.exists(s)) { v <- trimws(readLines(s, warn = FALSE)[1]); if (!is.na(v) && nzchar(v)) { resume <- v; break } }
@@ -5257,24 +5263,33 @@ pub fn agent_history_as(owner: &str, domain: &str) -> Result<Vec<crate::api::Age
         return Err(format!("{domain}: not a domain name"));
     }
     let td = thread_dir_as(owner, &domain)?;
-    let ids = thread_runs(&td);
+    let ids = threads::current(&td, thread_runs(&td));
     let from = ids.len().saturating_sub(12);
-    Ok(ids[from..]
-        .iter()
-        .map(|id| {
-            let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
-            let chunk = agent_poll(id, 0).unwrap_or_default();
-            // Named only for someone else's turn: the viewer's own stay unmarked.
-            let by = std::fs::read_to_string(td.join(format!("{id}.by"))).map(|b| b.trim().to_owned()).unwrap_or_default();
-            let by = if by.is_empty() || by == owner { String::new() } else { by };
-            let at = std::fs::metadata(td.join(format!("{id}.prompt")))
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs() as i64);
-            crate::api::AgentTurn { id: id.clone(), prompt, events: chunk.events, done: chunk.done, by, at }
-        })
-        .collect())
+    Ok(ids[from..].iter().map(|id| platform_turn(owner, &td, id)).collect())
+}
+
+fn platform_turn(owner: &str, td: &Path, id: &str) -> crate::api::AgentTurn {
+    let prompt = std::fs::read_to_string(td.join(format!("{id}.prompt"))).unwrap_or_default();
+    let chunk = agent_poll(id, 0).unwrap_or_default();
+    // Named only for someone else's turn: the viewer's own stay unmarked.
+    let by = std::fs::read_to_string(td.join(format!("{id}.by"))).map(|b| b.trim().to_owned()).unwrap_or_default();
+    let by = if by.is_empty() || by == owner { String::new() } else { by };
+    let at = std::fs::metadata(td.join(format!("{id}.prompt")))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    crate::api::AgentTurn { id: id.to_owned(), prompt, events: chunk.events, done: chunk.done, by, at }
+}
+
+/// `Query::AgentThreads` for `owner`'s thread for `domain` (host/threads.rs).
+pub fn agent_threads_as(owner: &str, domain: &str, op: &str, id: &str) -> Result<crate::api::ThreadsView, String> {
+    let domain = domain.trim().to_ascii_lowercase();
+    if !is_host_name(&domain) {
+        return Err(format!("{domain}: not a domain name"));
+    }
+    let td = thread_dir_as(owner, &domain)?;
+    threads::view(&td, thread_runs(&td), op, id, &|i| platform_turn(owner, &td, i))
 }
 
 /// Where the platform keeps every domain's working tree - the only place

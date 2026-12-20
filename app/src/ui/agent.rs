@@ -133,6 +133,16 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
 /// Seconds a thread's history may go unanswered before it is asked again.
 const LOAD_AGAIN: f64 = 15.0;
 
+/// Past threads of one domain (host/threads.rs): the list, and one opened.
+#[derive(Default)]
+struct Past {
+    open: bool,
+    loading: bool,
+    list: Vec<crate::api::ThreadInfo>,
+    reading: Option<(crate::api::ThreadInfo, Vec<AgentTurn>)>,
+    error: String,
+}
+
 #[derive(Default)]
 struct State {
     /// The domain whose thread is loaded.
@@ -469,6 +479,12 @@ pub struct AgentPane {
     /// 2026-11-17: "collapse the output of the agents section so we only see
     /// the panel for submissions").
     pub thread_folded: bool,
+    /// New thread / Threads clicked in the bar; `show` acts on them, where the
+    /// backend and the domain are at hand.
+    want_new_thread: bool,
+    want_threads: bool,
+    /// Past threads of the domain shown: the list, one opened to read.
+    past: Arc<Mutex<Past>>,
     /// The pane was too short for a thread last frame (it folds by itself).
     short_pane: bool,
     /// The scope a click beside the mic chose: true = Exec (ide.rs takes it).
@@ -701,6 +717,9 @@ impl Default for AgentPane {
             scope_pick: None,
             exec_folded: false,
             thread_folded: false,
+            want_new_thread: false,
+            want_threads: false,
+            past: Arc::default(),
             short_pane: false,
             thread_rect: egui::Rect::NOTHING,
             thread_off: 0.0,
@@ -1060,6 +1079,117 @@ impl AgentPane {
         dispatch(st, backend, ctx, key, Query::AgentRun { domain: domain.to_owned(), prompt, model, cwd, mode: Some(mode), fresh });
     }
 
+    /// Start a thread that knows nothing of the last: the old one is kept
+    /// (Threads lists it) and this pane starts empty. A run going blocks it.
+    fn new_thread(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        if self.busy() {
+            return;
+        }
+        let st = self.st.clone();
+        let (past, d) = (self.past.clone(), domain.to_owned());
+        backend.query(Query::AgentThreads { domain: d.clone(), op: "new".into(), id: String::new() }, ctx, move |r: Result<crate::api::ThreadsView, String>| match r {
+            Ok(v) => {
+                let mut s = st.lock().unwrap();
+                if s.loaded_for == d {
+                    s.turns.clear();
+                }
+                past.lock().unwrap().list = v.threads;
+            }
+            Err(e) => past.lock().unwrap().error = e,
+        });
+        self.carry = None;
+    }
+
+    fn thread_actions(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        if std::mem::take(&mut self.want_new_thread) {
+            self.new_thread(backend, ctx, domain);
+        }
+        if std::mem::take(&mut self.want_threads) {
+            let mut p = self.past.lock().unwrap();
+            p.open = !p.open;
+            p.reading = None;
+            p.error.clear();
+            if p.open {
+                p.loading = true;
+                drop(p);
+                let past = self.past.clone();
+                backend.query(Query::AgentThreads { domain: domain.to_owned(), op: "list".into(), id: String::new() }, ctx, move |r: Result<crate::api::ThreadsView, String>| {
+                    let mut p = past.lock().unwrap();
+                    p.loading = false;
+                    match r {
+                        Ok(v) => p.list = v.threads,
+                        Err(e) => p.error = e,
+                    }
+                });
+            }
+        }
+        if !self.past.lock().unwrap().open {
+            return;
+        }
+        let (mut close, mut read, mut carry_on) = (false, None::<crate::api::ThreadInfo>, false);
+        egui::Window::new("Threads").collapsible(false).default_size([460.0, 420.0]).show(ctx, |ui| {
+            let p = self.past.lock().unwrap();
+            if !p.error.is_empty() {
+                ui.label(RichText::new(&p.error).color(theme::text_strong()));
+            }
+            if let Some((info, turns)) = &p.reading {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&info.title).strong().color(theme::text_strong()));
+                    if ui.button("Continue this one").on_hover_text("start a new thread that carries this one as it was").clicked() {
+                        carry_on = true;
+                    }
+                });
+                let md = crate::project::agent_keep::markdown(&crate::project::agent_keep::compact(domain, turns, 0));
+                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    crate::ui::kit::md::show(ui, &md, 13.0, &mut Vec::new());
+                });
+            } else if p.loading {
+                ui.label("loading the threads…");
+            } else if p.list.is_empty() {
+                ui.label("No threads yet.");
+            } else {
+                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    for t in &p.list {
+                        let when = if t.at > 0 { sent_at(t.at, crate::ui::software::now_secs()).0 } else { String::new() };
+                        let word = if t.current { "this one" } else { "" };
+                        let line = format!("{}  ·  {} turns  ·  {}  {}", t.title, t.turns, when, word);
+                        if ui.selectable_label(t.current, line).clicked() {
+                            read = Some(t.clone());
+                        }
+                    }
+                });
+            }
+            drop(p);
+            ui.separator();
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+        if let Some(t) = read {
+            let past = self.past.clone();
+            let info = t.clone();
+            backend.query(Query::AgentThreads { domain: domain.to_owned(), op: "open".into(), id: t.id }, ctx, move |r: Result<crate::api::ThreadsView, String>| {
+                let mut p = past.lock().unwrap();
+                match r {
+                    Ok(v) => p.reading = Some((info, v.turns)),
+                    Err(e) => p.error = e,
+                }
+            });
+        }
+        if carry_on {
+            let reading = self.past.lock().unwrap().reading.take();
+            if let Some((info, turns)) = reading {
+                let text = crate::project::agent_keep::markdown(&crate::project::agent_keep::compact(domain, &turns, 0));
+                self.new_thread(backend, ctx, domain);
+                self.carry = Some(Carry { text, from: format!("the thread \"{}\"", info.title), as_it_was: true });
+                close = true;
+            }
+        }
+        if close {
+            self.past.lock().unwrap().open = false;
+        }
+    }
+
     /// The thread being brought back, over the box: where it is from, how it
     /// is given (as the agent was then, or on top of now), and ✕ to drop it.
     fn carry_chip(&mut self, ui: &mut egui::Ui) {
@@ -1304,6 +1434,7 @@ impl AgentPane {
             crate::ui::agent::drafts::save(&d.host, &self.input);
             self.draft_saved = self.input.clone();
         }
+        self.thread_actions(backend, ctx, &d.host);
         let mut run: Vec<(Lang, String)> = std::mem::take(&mut self.st.lock().unwrap().outbox);
         let auto_n = run.len();
         if self.st.lock().unwrap().loaded_for != d.host {
@@ -2306,9 +2437,10 @@ impl AgentPane {
             if narrow {
                 let (file, folder) = (self.focus_file.clone(), self.focus_folder.clone());
                 let listening = self.listen.is_some();
+                let busy = self.busy();
                 let short_pane = self.short_pane;
                 let (focus, secs) = (&mut self.focus, &mut self.listen_secs);
-                let (mut fold, mut thread) = (false, false);
+                let (mut fold, mut thread, mut new_t, mut all_t) = (false, false, false, false);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
                     bar::more(ui, "more: what it is about, sending while busy, Listen, fold, the thread", |ui| {
@@ -2330,8 +2462,12 @@ impl AgentPane {
                         if !short_pane {
                             thread |= bar::menu_item(ui, &thread_ctl, true);
                         }
+                        new_t |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::NEW_THREAD, !busy);
+                        all_t |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::THREADS, true);
                     });
                 });
+                self.want_new_thread |= new_t;
+                self.want_threads |= all_t;
                 if fold {
                     self.exec_folded = true;
                 }
@@ -2344,17 +2480,22 @@ impl AgentPane {
             // bare icons (˄ and a box) nobody could tell what they did
             // (operator, 2026-12-16: "idk what that means").
             let short_pane = self.short_pane;
-            let (mut fold, mut thread) = (false, false);
+            let (mut fold, mut thread, mut new_t, mut all_t) = (false, false, false, false);
+            let busy = self.busy();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
-                bar::more(ui, "more: fold this panel, show or hide the thread", |ui| {
+                bar::more(ui, "more: fold this panel, new thread, past threads, show or hide the thread", |ui| {
                     fold |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::FOLD_MESSAGE, true);
+                    new_t |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::NEW_THREAD, !busy);
+                    all_t |= bar::menu_item(ui, &crate::ui::kit::icons::ctl::THREADS, true);
                     // A short pane has no room for the thread: no switch to offer.
                     if !short_pane {
                         thread |= bar::menu_item(ui, &thread_ctl, true);
                     }
                 });
             });
+            self.want_new_thread |= new_t;
+            self.want_threads |= all_t;
             if fold {
                 self.exec_folded = true;
             }

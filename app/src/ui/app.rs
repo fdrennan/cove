@@ -1910,8 +1910,12 @@ impl App {
         if compact(ctx) {
             return;
         }
-        let frame = egui::Frame::new().fill(theme::ground()).inner_margin(egui::Margin::symmetric(8, 2));
-        egui::Panel::bottom("rs-status").resizable(false).show_separator_line(true).exact_size(30.0).frame(frame).show(root, |ui| {
+        // Taller on a headset or touch screen: the chips are read at a
+        // distance and pointed at with a ray (operator, 2026-12-20: Messages
+        // was cut off at the bottom left on a Quest).
+        let coarse = crate::ui::kit::device::coarse();
+        let frame = egui::Frame::new().fill(theme::ground()).inner_margin(egui::Margin::symmetric(8, if coarse { 4 } else { 2 }));
+        egui::Panel::bottom("rs-status").resizable(false).show_separator_line(true).exact_size(if coarse { 46.0 } else { 30.0 }).frame(frame).show(root, |ui| {
             crate::ui::tour::mark(ui, "status-bar", ui.max_rect());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -2007,7 +2011,13 @@ impl App {
             _ => (theme::State::Idle, t.name().to_owned()),
         };
         let open = if t == Tab::Messages { self.messages_open } else { self.bar_open.contains(&t) };
-        let r = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner.interact(egui::Sense::click_and_drag());
+        let shown = ui.scope(|ui| theme::state_mark(ui, st, &word)).inner;
+        // A target a ray can hit: the chip's own box, grown to the bar's height.
+        let r = if crate::ui::kit::device::coarse() {
+            ui.interact(shown.rect.expand2(egui::vec2(6.0, 12.0)), shown.id.with("hit"), egui::Sense::click_and_drag())
+        } else {
+            shown.interact(egui::Sense::click_and_drag())
+        };
         crate::ui::tour::mark(ui, &format!("bar:{t:?}"), r.rect);
         if open {
             ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 1.0, egui::Stroke::new(2.0, theme::text_strong()));
@@ -5548,6 +5558,9 @@ impl eframe::App for App {
             }
             if crate::ui::kit::device::headset() && (ctx.zoom_factor() - 1.0).abs() < 0.01 {
                 ctx.set_zoom_factor(1.3);
+            }
+            if crate::ui::kit::device::headset() {
+                ctx.options_mut(|o| crate::ui::kit::device::ray_clicks(&mut o.input_options));
             }
             if crate::ui::kit::device::coarse() {
                 ctx.all_styles_mut(|s| {

@@ -264,6 +264,15 @@ pub enum Query {
     AgentStop { id: String },
     /// The domain thread's recent turns, as the in-app chat shows them.
     AgentHistory { domain: String },
+    /// An agent's threads (host/threads.rs): `op` "list" its threads, "new"
+    /// puts the current one away and starts another, "open" reads the past
+    /// thread `id` (the last run id it holds).
+    AgentThreads {
+        domain: String,
+        op: String,
+        #[serde(default)]
+        id: String,
+    },
     /// The Terminal tab (term.rs): a real terminal - bash on a pty, as the
     /// person, so vim, ranger, top and claude run in it. `id` 0 attaches to
     /// the session's terminal, starting one if there is none. Answers what it
@@ -721,6 +730,7 @@ impl Query {
                 | Query::AgentPoll { .. }
                 | Query::AgentStop { .. }
                 | Query::AgentHistory { .. }
+                | Query::AgentThreads { .. }
                 | Query::AgentBusy { .. }
                 | Query::ClaudeStatus
                 | Query::ClaudeConnect { .. }
@@ -1360,6 +1370,26 @@ pub struct TermChunk {
     /// shell waits at the prompt: a line typed then reaches the shell.
     #[serde(default)]
     pub running: String,
+}
+
+/// One thread of an agent: what it began with, when, how many turns. `id` is
+/// the last run it holds, which is how `Query::AgentThreads` names it.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub title: String,
+    pub at: i64,
+    pub turns: usize,
+    pub current: bool,
+}
+
+/// The answer to `Query::AgentThreads`: the threads, newest first, and for
+/// "open" the turns of the one asked for.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct ThreadsView {
+    pub threads: Vec<ThreadInfo>,
+    #[serde(default)]
+    pub turns: Vec<AgentTurn>,
 }
 
 /// One turn of a domain thread: what was asked, and what came back.

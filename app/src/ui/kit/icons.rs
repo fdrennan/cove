@@ -622,6 +622,8 @@ pub mod ctl {
     pub const RECAP: Ctl = Ctl::new(Glyph::Logs, "Recap", "a summary of what happened, for this site or, in Exec, all your sites - pick how far back");
     pub const RUN_NOW: Ctl = Ctl::new(Glyph::Forward, "Run now", "start it now as its own run, beside the one going · Ctrl+Enter");
     pub const QUEUE: Ctl = Ctl::new(Glyph::Clock, "Queue", "wait for the run going to end, then send · Ctrl+Enter");
+    pub const NEW_THREAD: Ctl = Ctl::new(Glyph::Plus, "New thread", "start a thread that knows nothing of this one; this one is kept under Threads · off while a run is going");
+    pub const THREADS: Ctl = Ctl::new(Glyph::Clock, "Threads", "the threads kept for this site: read an old one or carry it into a new one");
     pub const FOLD_MESSAGE: Ctl = Ctl::new(Glyph::ChevronUp, "Fold to one line", "fold the message panel to one line");
     pub const HIDE_THREAD: Ctl = Ctl::new(Glyph::ThreadHide, "Hide thread", "only this panel: who it goes to and your message - the replies put away");
     pub const SHOW_THREAD: Ctl = Ctl::new(Glyph::ThreadShow, "Show thread", "the replies and what it works from, back above");
