@@ -418,16 +418,6 @@ impl Catalog {
         (self.counts, self.st_i.len(), self.total_secs, self.boxes.len())
     }
 
-    /// When the spec wrote this catalog, UTC seconds (when it was read).
-    pub fn generated(&self) -> i64 {
-        self.generated
-    }
-
-    /// The build machines: (name, architecture, lane).
-    pub fn machines(&self) -> Vec<(&str, &str, &str)> {
-        self.boxes.iter().map(|b| (b.name.as_str(), b.arch.as_str(), b.lane.as_str())).collect()
-    }
-
     /// Known to the stack but never yet built anywhere: tried (failed or
     /// queued) and not succeeded - a star that does not exist yet (atlas.rs).
     /// Packages the pkgs lane installs carry no build record at all, so

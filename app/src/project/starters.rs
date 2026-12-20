@@ -421,6 +421,7 @@ pub const CATEGORIES: &[Category] = &[
     },
 ];
 
+#[cfg(test)]
 /// What a project needs from the ndexr stack, from its app.env's APP_NEEDS:
 /// `(kind, name)` for each `python:<PyPI name>`, `r:<package>`,
 /// `julia:<package>` or `module:<EasyBuild name>` (operator, 2026-11-07: "if

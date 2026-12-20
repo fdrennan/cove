@@ -12,6 +12,9 @@
 //! A turn resumes the claude session of the thread's last finished turn, so a
 //! thread is one conversation, as on the platform.
 
+/// Any agent that speaks the Agent Client Protocol (acp.rs,
+/// project/agents.rs): Codex, Gemini CLI, OpenCode, Qwen Code, Copilot, ...
+pub mod acp;
 /// The agent on OpenAI's Codex, for the gpt-* models (codex.rs).
 pub mod codex;
 /// Models on the deployment's own model server (models.rs), run on OpenCode
@@ -134,7 +137,7 @@ pub fn answer(q: &Query) -> Option<Result<Value, String>> {
 pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
     let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentThreads { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
     // Claude or Codex: either one ready here is enough for the agent.
-    if !mine || !(usable() || codex::usable() || opencode::usable()) {
+    if !mine || !(usable() || codex::usable() || opencode::usable() || acp::usable()) {
         return None;
     }
     let v = |r: Result<Value, String>| Some(r);
@@ -166,9 +169,9 @@ pub fn answer_own(q: &Query) -> Option<Result<Value, String>> {
         Query::ClaudeStatus => j(Ok(own_status())),
         Query::ClaudeConnect { token } => j(connect(token)),
         Query::ClaudeForget => j(forget().map(|_| own_status())),
-        Query::AgentHistory { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Array(Vec::new()))),
-        Query::AgentThreads { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(serde_json::to_value(crate::api::ThreadsView::default()).map_err(|e| e.to_string())),
-        Query::AgentBusy { .. } if !usable() && !codex::usable() && !opencode::usable() => Some(Ok(Value::Object(Default::default()))),
+        Query::AgentHistory { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(Ok(Value::Array(Vec::new()))),
+        Query::AgentThreads { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(serde_json::to_value(crate::api::ThreadsView::default()).map_err(|e| e.to_string())),
+        Query::AgentBusy { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(Ok(Value::Object(Default::default()))),
         // A GPT model runs on OpenAI's Codex (codex.rs), a model on the
         // deployment's server on OpenCode (opencode.rs), anything else on Claude.
         Query::AgentRun { model, .. } if !agent_usable(model) => Some(Err(agent_why_not(model))),
@@ -388,21 +391,35 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         Some(_) => crate::host::secrets::bedrock_env()?,
         None => Vec::new(),
     };
+    let key = agent_key(model);
     // `fresh`: a saved thread brought back "as it was" starts a new session.
-    let resume = if fresh { None } else { last_session(&td, &runs, agent) };
+    let resume = if fresh { None } else { last_session(&td, &runs, &key) };
     let resuming = resume.is_some();
+    // The thread is Cove's, not the agent's: what other agents were asked and
+    // answered since this one last spoke in it goes in front of the request,
+    // so a thread moved from Claude to Codex (or back) carries on.
+    let handed = if fresh { None } else { handoff(&domain, &td, &runs, &key) };
     let id = new_id();
     let f = |ext: &str| runs.join(format!("{id}.{ext}"));
-    std::fs::write(f("prompt"), prompt).map_err(|e| e.to_string())?;
+    let sent = match &handed {
+        Some(h) => format!("{h}{prompt}"),
+        None => prompt.to_owned(),
+    };
+    std::fs::write(f("prompt"), &sent).map_err(|e| e.to_string())?;
     std::fs::write(td.join(format!("{id}.prompt")), prompt).map_err(|e| e.to_string())?;
     let q = |p: PathBuf| crate::api::shell_quote(&p.display().to_string());
     // Which agent ran it, so its thread carries on in that agent's session.
-    if agent != "claude" {
-        std::fs::write(f("agent"), agent).map_err(|e| e.to_string())?;
+    if key != "claude" {
+        std::fs::write(f("agent"), &key).map_err(|e| e.to_string())?;
     }
     let (p, st, e, d) = (f("prompt"), f("stream"), f("err"), f("done"));
     let look = if agent == "opencode" { opencode::write_look(&f("look")) } else { None };
-    let script = if agent == "codex" {
+    let script = if agent == "acp" {
+        let spec = acp::Spec { model: model.to_owned(), dir: dir.clone(), mode: mode.map(str::to_owned), resume: resume.clone(), prompt: p.clone(), stream: st.clone() };
+        let file = f("acp.json");
+        std::fs::write(&file, serde_json::to_string(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        acp::script(&file, &spec, &e, &d)?
+    } else if agent == "codex" {
         let bin = codex::bin().ok_or_else(codex::why_not)?;
         codex::script(&bin, &codex::Turn { dir: &dir, model, mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d })
     } else if agent == "opencode" {
@@ -436,7 +453,7 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     if let Some((name, value)) = saved_token() {
         cmd.env(name, value);
     }
-    if let Some(k) = codex::saved_key().filter(|_| agent == "codex") {
+    if let Some(k) = codex::saved_key().filter(|_| agent == "codex" || key == "acp:codex") {
         cmd.env("CODEX_API_KEY", k);
     }
     // OpenCode's whole configuration for the turn: the model server as its
@@ -508,6 +525,7 @@ fn last_session(td: &Path, runs: &Path, agent: &str) -> Option<String> {
         match agent {
             "codex" => codex::session_of(&text),
             "opencode" => opencode::session_of(&text),
+            a if a.starts_with("acp:") => acp::session_of(&text),
             _ => text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok()?["session_id"].as_str().map(str::to_owned)),
         }
     })
@@ -516,7 +534,9 @@ fn last_session(td: &Path, runs: &Path, agent: &str) -> Option<String> {
 /// Which agent runs a model: OpenAI's Codex for gpt-*, OpenCode for a model
 /// on the deployment's model server, Claude Code for the rest.
 pub fn agent_of(model: &str) -> &'static str {
-    if codex::is_codex(model) {
+    if model.starts_with("acp:") {
+        "acp"
+    } else if codex::is_codex(model) {
         "codex"
     } else if models::is_local(model) {
         "opencode"
@@ -525,9 +545,61 @@ pub fn agent_of(model: &str) -> &'static str {
     }
 }
 
+/// Which agent a turn ran on, as its thread remembers it: the runner, and
+/// for ACP which agent ("acp:gemini"), whatever model it was given.
+pub fn agent_key(model: &str) -> String {
+    match crate::project::agents::parse(model) {
+        Some((a, _)) => format!("acp:{}", a.id),
+        None => agent_of(model).to_owned(),
+    }
+}
+
+/// What a thread said since agent `key` last spoke in it (all of it, when it
+/// never has), as words in front of its next request; None when it missed
+/// nothing. Agents cannot read each other's sessions, so this is how one
+/// picks up where another left off (operator, 2026-12-20: switching agents
+/// within a thread).
+fn handoff(domain: &str, td: &Path, runs: &Path, key: &str) -> Option<String> {
+    let ids = crate::host::threads::current(td, prompts(td));
+    let done = |id: &String| runs.join(format!("{id}.done")).is_file();
+    let from = ids.iter().rposition(|id| done(id) && ran(runs, id) == key).map_or(0, |i| i + 1);
+    let missed: Vec<&String> = ids[from..].iter().filter(|id| done(id) && ran(runs, id) != key).collect();
+    if missed.is_empty() {
+        return None;
+    }
+    let turns: Vec<AgentTurn> = missed
+        .iter()
+        .map(|id| {
+            let mut t = turn_of(td, id);
+            t.by = agent_name(&ran(runs, id));
+            t
+        })
+        .collect();
+    let md = crate::project::agent_keep::markdown(&crate::project::agent_keep::compact(domain, &turns, 0));
+    // The newest of it when long: a handoff is context, not the request.
+    const MAX: usize = 16_000;
+    let md = match md.char_indices().nth_back(MAX) {
+        Some((cut, _)) => format!("(earlier turns left out)\n{}", &md[cut..]),
+        None => md,
+    };
+    let joined = if from == 0 { "You are joining this thread: other agents worked in it before you." } else { "Other agents worked in this thread since your last turn in it." };
+    Some(format!("[Thread handoff - from Cove, not typed by the person]\n{joined} What they were asked, what they answered and the tools they used, oldest first. The files in the project are as they left them.\n\n{md}\n---\nThe request now:\n"))
+}
+
+/// An agent as people call it: "Claude Code", "Codex", "Gemini CLI".
+pub fn agent_name(key: &str) -> String {
+    match key {
+        "claude" => "Claude Code".into(),
+        "codex" => "Codex".into(),
+        "opencode" => "OpenCode".into(),
+        k => crate::project::agents::name_of(k).map_or_else(|| k.to_owned(), str::to_owned),
+    }
+}
+
 /// The agent for `model` can run here.
 fn agent_usable(model: &str) -> bool {
     match agent_of(model) {
+        "acp" => acp::usable(),
         "codex" => codex::usable(),
         "opencode" => opencode::usable(),
         _ => usable(),
@@ -537,6 +609,7 @@ fn agent_usable(model: &str) -> bool {
 /// Why the agent for `model` cannot run here, in words for the person.
 fn agent_why_not(model: &str) -> String {
     match agent_of(model) {
+        "acp" => "Cove installs agents with the stack's Node.js, and this computer has no ndexr stack: install the agent yourself so it is on PATH".into(),
         "codex" => codex::why_not(),
         "opencode" => opencode::why_not(),
         _ => why_not(),
@@ -593,12 +666,13 @@ fn poll(id: &str, offset: u64) -> Result<AgentChunk, String> {
         let said = match agent.as_str() {
             "codex" => codex::answered(&stream),
             "opencode" => opencode::answered(&stream),
+            a if a.starts_with("acp:") => acp::answered(&stream),
             _ => stream.contains("\"type\":\"result\""),
         };
         if gone || (rc != "0" && !said) {
             let err = std::fs::read_to_string(runs.join(format!("{id}.err"))).unwrap_or_default();
             let tail: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).rev().take(4).collect();
-            let why = if tail.is_empty() { format!("{agent} ended without an answer (exit {})", if rc.is_empty() { "?" } else { rc }) } else { tail.into_iter().rev().collect::<Vec<_>>().join("\n") };
+            let why = if tail.is_empty() { format!("{} ended without an answer (exit {})", agent_name(&agent), if rc.is_empty() { "?" } else { rc }) } else { tail.into_iter().rev().collect::<Vec<_>>().join("\n") };
             chunk.events.push(AgentEvent { kind: "error".into(), text: why });
         }
     }

@@ -247,7 +247,7 @@ fn surface(text: &str) -> Surface {
     let mut prose = Prose { text: String::new(), starts: Vec::new() };
     let mut fence: Option<Fence> = None;
     let mut body: Vec<&str> = Vec::new();
-    let mut done = |f: &Fence, body: &[&str], s: &mut Surface| {
+    let done = |f: &Fence, body: &[&str], s: &mut Surface| {
         let src = format!("{}\n{}", f.info, body.join("\n").trim_end_matches('\n'));
         if executable(&f.info) {
             s.cells.push(Item { text: src.clone(), line: f.line });
@@ -406,6 +406,15 @@ pub fn refusal(file: &str, breaches: &[Breach]) -> String {
     let mut s = format!("{file}: this share changes the writing only, and this edit changes what the document runs");
     for b in breaches {
         s.push_str(&format!("\nline {} · {}: {}", b.line, what(b.rule), b.detail));
+    }
+    // Why each rule broken holds, once: a refusal that only says "no" leaves
+    // the writer guessing what they may change instead.
+    let mut seen = Vec::new();
+    for r in breaches.iter().filter_map(|b| RULES.iter().find(|r| r.id == b.rule)) {
+        if !seen.contains(&r.id) {
+            seen.push(r.id);
+            s.push_str(&format!("\n{}: {}", r.what, r.why));
+        }
     }
     s
 }

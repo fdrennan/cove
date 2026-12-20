@@ -37,9 +37,6 @@ pub fn bubble() -> Color32 {
 pub fn text() -> Color32 {
     rgb(pal().text)
 }
-pub fn strong_text() -> Color32 {
-    rgb(pal().text_strong)
-}
 pub fn muted() -> Color32 {
     rgb(pal().muted)
 }

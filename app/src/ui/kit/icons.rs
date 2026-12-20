@@ -601,16 +601,11 @@ pub mod ctl {
     pub const SITES_GRID: Ctl = Ctl::new(Glyph::Grid, "Grid", "every open tab the same size");
     pub const SITES_PREV: Ctl = Ctl::new(Glyph::Back, "Previous", "the open tab before this one");
     pub const SITES_NEXT: Ctl = Ctl::new(Glyph::Forward, "Next", "the open tab after this one");
-    pub const SITES_VIEW: Ctl = Ctl::new(Glyph::More, "View", "tiles across, page zoom and tile height");
-    pub const OPEN_SITE: Ctl = Ctl::new(Glyph::Open, "Open", "open the site in a new browser tab");
     pub const PLAY_TABS: Ctl = Ctl::new(Glyph::Play, "Play", "step to the next open tab on a timer, as → does - right-click to choose how often");
     pub const PAUSE_TABS: Ctl = Ctl::new(Glyph::Pause, "Pause", "stop stepping through the tabs - right-click to choose how often");
     // The editor's bar (operator, 2026-12-04: "wrap run source etc those
     // should be icons and if you hover over they give you info, this should
     // be the same everywhere").
-    pub const SAVE: Ctl = Ctl::new(Glyph::Save, "Save", "save the file · Ctrl+S");
-    pub const FIND: Ctl = Ctl::new(Glyph::Search, "Find", "find in this file · Ctrl+F");
-    pub const FIND_FILES: Ctl = Ctl::new(Glyph::FindFiles, "Find in files", "find in every file of the project · Ctrl+Shift+F");
     pub const OUTLINE: Ctl = Ctl::new(Glyph::Outline, "Outline", "the file's functions, classes and sections · Ctrl+. · F12 goes to a definition");
     pub const VIM: Ctl = Ctl::new(Glyph::Vim, "Vim keys", "edit with vim's keys: Esc for normal mode, i to type · Alt+V");
     pub const WRAP: Ctl = Ctl::new(Glyph::Wrap, "Wrap lines", "wrap long lines to the pane's width, or stop · Alt+Z");

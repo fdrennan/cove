@@ -17,8 +17,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::api::AgentTurn;
-
-pub const DIR: &str = ".cove/agent";
 pub const MD: &str = ".cove/agent/thread.md";
 pub const JSON: &str = ".cove/agent/thread.json";
 

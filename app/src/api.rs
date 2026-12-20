@@ -3283,6 +3283,7 @@ pub struct ShareView {
 }
 
 impl InboxView {
+    #[cfg(test)]
     /// What the toolbar's Messages badge counts.
     pub fn unread(&self) -> i64 {
         self.requests_new() + self.chat_new()

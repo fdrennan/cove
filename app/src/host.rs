@@ -1161,12 +1161,6 @@ fn find_stack_root(picked: &str, mount: &Path, home: &Path, env_dir: Option<Path
     picked.unwrap_or_else(|| mount.to_path_buf())
 }
 
-/// Some ndexr stack is here - mounted, built locally, or picked - so modules
-/// load; else R, Python and the shell are this computer's own, from PATH.
-pub fn stack_present() -> bool {
-    use_sh().is_some()
-}
-
 /// The easyconfig for EasyBuild module `name`/`version` (Packages, operator
 /// 2026-10-19: "if we have an easybuild configuration for something we need
 /// to be able to see it"): the installed module's own copy under
@@ -4086,7 +4080,8 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
     // A model on the deployment's own model server (localagent/models.rs)
     // the same way: OpenCode runs it here, as this account, against the
     // server this Cove was given - the platform's runner knows nothing of it.
-    if model.starts_with("bedrock:") || localagent::models::is_local(model) {
+    // An ACP agent (Codex, Gemini, Qwen, ...) the same: Cove is its client.
+    if model.starts_with("bedrock:") || localagent::models::is_local(model) || model.starts_with("acp:") {
         #[cfg(unix)]
         if is_root() {
             return Err("this model runs in your own session: open Cove from your own sign-in".into());
@@ -5023,7 +5018,7 @@ pub(crate) fn agent_events(line: &str, chunk: &mut crate::api::AgentChunk) {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return };
     // A turn on OpenAI's Codex (localagent/codex.rs) or OpenCode
     // (localagent/opencode.rs): their own event names.
-    if localagent::codex::events(&v, out) || localagent::opencode::events(&v, out) {
+    if localagent::codex::events(&v, out) || localagent::opencode::events(&v, out) || localagent::acp::events(&v, out) {
         return;
     }
     match v["type"].as_str() {

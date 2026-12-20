@@ -50,11 +50,13 @@ fn read() -> Kept {
     }
 }
 
+#[cfg(test)]
 /// The list as kept: None when there is no limit (no file, or `allowed` absent).
 pub fn allowed() -> Option<Vec<String>> {
     read().allowed
 }
 
+#[cfg(test)]
 /// The people the limit does not apply to.
 pub fn unrestricted() -> Vec<String> {
     read().unrestricted

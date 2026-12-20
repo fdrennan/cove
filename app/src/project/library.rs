@@ -186,6 +186,7 @@ impl Library {
         });
     }
 
+    #[cfg(test)]
     pub fn set_from(&mut self, host: &str, from: &str) {
         self.edit(host, |m| m.from = from.to_owned());
     }
@@ -207,6 +208,7 @@ impl Library {
         self.meta.retain(|h, _| listed.contains(h));
     }
 
+    #[cfg(test)]
     /// Projects made from `host`, and what `host` was made from.
     pub fn family(&self, host: &str) -> (Option<String>, Vec<String>) {
         let parent = self.meta.get(host).map(|m| m.from.clone()).filter(|f| !f.is_empty());

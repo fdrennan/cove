@@ -6,6 +6,9 @@
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod dotcove;
 pub(crate) mod agent_keep;
+// The picker reads names; the host starts them.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) mod agents;
 pub(crate) mod appfile;
 pub(crate) mod diff;
 pub(crate) mod find;

@@ -66,6 +66,7 @@ impl Layout {
         self.cols.get_mut(c)?.get_mut(r)
     }
 
+    #[cfg(test)]
     fn count(&self) -> usize {
         self.cols.iter().map(Vec::len).sum()
     }
@@ -294,11 +295,6 @@ impl Layout {
         g
     }
 
-    /// Every window, left to right, top to bottom.
-    pub fn windows(&self) -> Vec<At> {
-        self.cols.iter().enumerate().flat_map(|(c, col)| (0..col.len()).map(move |r| (c, r))).collect()
-    }
-
     /// Where each window sits in `area`, `gap` apart, and each splitter:
     /// (gap, between columns, column, the boundary's index).
     pub fn rects(&self, area: Rect, gap: f32) -> (Vec<(At, Rect)>, Vec<(Rect, bool, usize, usize)>) {
@@ -384,6 +380,7 @@ impl Layout {
         })
     }
 
+    #[cfg(test)]
     /// How many windows there are: for the bar's words.
     pub fn n_windows(&self) -> usize {
         self.count()

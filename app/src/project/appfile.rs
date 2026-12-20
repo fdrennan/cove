@@ -35,17 +35,6 @@ pub enum AppFile {
 }
 
 impl AppFile {
-    /// The words the editor's bar shows for it.
-    pub fn label(self) -> &'static str {
-        match self {
-            AppFile::ShinyR { .. } => "Shiny app",
-            AppFile::ShinyDoc => "Shiny document",
-            AppFile::ShinyPython => "Shiny for Python app",
-            AppFile::Streamlit => "Streamlit app",
-            AppFile::Dash => "Dash app",
-        }
-    }
-
     /// How Run App starts it: R code for the R console, or a line for the
     /// Terminal. None: a document, which Render runs.
     pub fn run(self, path: &str) -> Option<Run> {

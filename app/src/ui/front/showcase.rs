@@ -277,12 +277,11 @@ impl Showcase {
         if self.canopy_at == 0.0 || now - self.canopy_at > 60.0 {
             self.canopy_at = now.max(0.001);
             let (slot, ctx) = (self.canopy.clone(), ctx.clone());
-            let mut req = ehttp::Request::get(url);
             // The session's cookie must go: it is what says who is looking.
             #[cfg(target_arch = "wasm32")]
-            {
-                req.credentials = ehttp::Credentials::SameOrigin;
-            }
+            let req = ehttp::Request { credentials: ehttp::Credentials::SameOrigin, ..ehttp::Request::get(url) };
+            #[cfg(not(target_arch = "wasm32"))]
+            let req = ehttp::Request::get(url);
             ehttp::fetch(crate::backend::with_token(req), move |r| {
                 if let Some(v) = r.ok().filter(|r| r.ok).and_then(|r| serde_json::from_slice(&r.bytes).ok()) {
                     *slot.lock().unwrap() = Some(v);

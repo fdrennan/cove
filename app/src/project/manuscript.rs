@@ -64,6 +64,7 @@ static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?:^|[^A-Za
 static OPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*(?:#|//)\|\s*([A-Za-z0-9_-]+)\s*:\s*["']?(.*?)["']?\s*$"#).unwrap());
 static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").unwrap());
 static ATTRS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\{[#.][^}]*\}\s*$").unwrap());
+static WHOLE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{IDS}$")).unwrap());
 static IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*!\[([^\]]*)\]\(([^)\s]*)[^)]*\)\s*(\{[^}]*\})?\s*$").unwrap());
 
 /// One line of the document, as the scan sees it.
@@ -139,7 +140,7 @@ pub fn labels(text: &str) -> Vec<Label> {
             Where::Fence(true) if !l.edge => {
                 if let Some(c) = OPT.captures(l.text).filter(|c| &c[1] == "label") {
                     let id = c[2].trim().to_owned();
-                    if Regex::new(&format!("^{IDS}$")).unwrap().is_match(&id) {
+                    if WHOLE_ID.is_match(&id) {
                         push(&id, i + 1, String::new(), &mut out);
                     }
                 }

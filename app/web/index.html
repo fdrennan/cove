@@ -462,6 +462,12 @@
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       var k = (e.key || "").toLowerCase();
       if (k === "d" || k === "h" || k === "g" || (e.shiftKey && (k === "l" || k === "k"))) e.preventDefault();
+      // Ctrl+- writes R's <- while an R editor has the keys (ide.rs
+      // claim_ctrl_minus); anywhere else it stays the browser's zoom out.
+      if (k === "-" && !e.shiftKey && window.coveRMinus) e.preventDefault();
+      // Ctrl+Shift+C comments lines while the editor has the keys; elsewhere
+      // it stays the browser's element inspector.
+      if (k === "c" && e.shiftKey && window.coveEditor) e.preventDefault();
     }, true);
     document.addEventListener("paste", function (e) {
       var items = (e.clipboardData && e.clipboardData.items) || [];

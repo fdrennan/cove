@@ -377,16 +377,8 @@ fn text(ui: &mut egui::Ui, s: &str, size: f32, color: Color32, bold: bool) {
     text_at(ui, s, size, color, bold, w, false);
 }
 
-/// Plain text with only the person's domains made links (no markdown read):
-/// what they typed in the Agents panel (agent.rs user_bubble), so a domain
-/// named there opens in Cove just as one in a reply does (operator,
-/// 2026-10-18: "when i reference a domain in cove.ndexr.io agents panel ...
-/// they should be able to click over into it if they have access").
-pub fn typed(ui: &mut egui::Ui, s: &str, size: f32, color: Color32, wrap: f32) {
-    typed_parts(ui, &[(s, color)], size, wrap);
-}
-
-/// `typed`, in parts of their own colour: a message of typed and dictated words
+/// Plain text with only the person's domains made links (no markdown read),
+/// in parts of their own colour: a message of typed and dictated words
 /// (agent.rs heard_parts). Domains are links in every part.
 pub fn typed_parts(ui: &mut egui::Ui, parts: &[(&str, Color32)], size: f32, wrap: f32) {
     let mut links = Vec::new();

@@ -5,6 +5,12 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-20 17:06Z · Ctrl+/ (or Ctrl+Shift+C) comments and uncomments in every file Cove edits: HTML, XML, CSS and Markdown lines get <!-- --> or /* */, and inside a Quarto chunk the chunk's own language decides. Alt+Shift+A puts the selection in one block comment.
+- 2026-12-20 17:06Z · In R, Ctrl+- writes <- as Alt+- does (in a Quarto document, inside R chunks); elsewhere Ctrl+- still zooms out.
+- 2026-12-20 16:57Z · Ctrl+/ and Ctrl+Shift+C comment lines in every kind of file Cove edits: <!-- --> in HTML and Markdown, /* */ in CSS, and inside a Quarto chunk the chunk's own language. Alt+Shift+A puts one block comment round a selection. In a browser Ctrl+Shift+C no longer opens the page inspector while you edit.
+- 2026-12-20 16:57Z · Ctrl+- writes R's <- in R files and R chunks, as Alt+- does; everywhere else it still zooms out.
+- 2026-12-20 16:57Z · Side by side and typing in long files do less work: the page beside a document is read again only when its text changes, and the editor's keys no longer reread the whole file on frames where nothing was pressed.
+- 2026-12-20 16:29Z · When a writing-only share refuses a save, it now says why each broken rule exists (front matter, code cells, includes...), not only which lines broke it.
 - 2026-12-20 00:51Z · On a Meta Quest, pressing the trigger or A on a controller selects what the ray points at: the small swing of the ray during a press no longer turns the press into a drag.
 - 2026-12-20 00:46Z · The agent keeps its threads: New thread (in the bar's ⋯) starts one that knows nothing of the last, and Threads lists the earlier ones to read or carry into a new one.
 - 2026-12-20 00:31Z · On a Meta Quest or touch screen the bottom bar is taller with larger Messages and Jobs targets, tab strips are taller and use less side padding everywhere, and Live reload is an icon so it no longer pushes out the site's name

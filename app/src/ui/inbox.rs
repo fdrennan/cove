@@ -206,29 +206,6 @@ fn status_word(s: &str) -> &str {
 }
 
 impl Inbox {
-    /// Open on a tab: from the toolbar, or after a request is sent.
-    pub fn show_requests(&mut self) {
-        self.open = true;
-        self.tab = Tab::Requests;
-        self.asked = f64::NEG_INFINITY;
-        self.read_here.clear();
-        // Open where the new things are: the badge said "10 new" and the
-        // window opened on Open requests, which held none of them (operator,
-        // 2026-11-30).
-        let (reqs, chat) = match self.view.lock().unwrap().as_ref() {
-            Some(Ok(v)) => (v.requests_new(), v.chat_new()),
-            _ => (0, 0),
-        };
-        if reqs > 0 {
-            self.show = Show::New;
-            self.picked = None;
-        } else if chat > 0 {
-            self.tab = Tab::Chat;
-        } else if self.show == Show::New {
-            self.show = Show::Active;
-        }
-    }
-
     /// Exec's turn for request `id` started, as `key`.
     pub fn handed(&mut self, id: i64, key: String) {
         self.exec.insert(id, ExecRun { key, reply: String::new(), done: false, drafted: false, verdict: None });
@@ -244,14 +221,6 @@ impl Inbox {
         if let Some(r) = self.exec.get_mut(&id) {
             r.reply = reply;
             r.done = done;
-        }
-    }
-
-    /// The badge's count: new answers, and new messages from people.
-    pub fn unread(&self) -> i64 {
-        match self.view.lock().unwrap().as_ref() {
-            Some(Ok(v)) => v.unread(),
-            _ => 0,
         }
     }
 

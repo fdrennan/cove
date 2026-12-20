@@ -79,10 +79,9 @@ pub enum Kind {
     Makefile,
 }
 
-/// (kind, name shown, completion name, family, extensions, exact file names)
+/// (kind, completion name, family, extensions, exact file names)
 struct Row {
     kind: Kind,
-    label: &'static str,
     word: &'static str,
     family: Family,
     exts: &'static [&'static str],
@@ -90,39 +89,36 @@ struct Row {
 }
 
 const KINDS: &[Row] = &[
-    Row { kind: Kind::JavaScript, label: "JavaScript", word: "javascript", family: Family::CLike, exts: &["js", "mjs", "cjs"], names: &[] },
-    Row { kind: Kind::TypeScript, label: "TypeScript", word: "typescript", family: Family::CLike, exts: &["ts", "mts", "cts"], names: &[] },
-    Row { kind: Kind::Jsx, label: "JSX", word: "javascript", family: Family::CLike, exts: &["jsx"], names: &[] },
-    Row { kind: Kind::Tsx, label: "TSX", word: "typescript", family: Family::CLike, exts: &["tsx"], names: &[] },
-    Row { kind: Kind::Json, label: "JSON", word: "json", family: Family::CLike, exts: &["json", "jsonc", "webmanifest", "geojson"], names: &[".prettierrc", ".eslintrc"] },
-    Row { kind: Kind::Html, label: "HTML", word: "html", family: Family::Markup, exts: &["html", "htm", "xhtml", "vue", "svelte"], names: &[] },
-    Row { kind: Kind::Xml, label: "XML", word: "xml", family: Family::Markup, exts: &["xml", "svg", "xsd", "xsl", "plist", "rss", "atom"], names: &[] },
-    Row { kind: Kind::Css, label: "CSS", word: "css", family: Family::Style, exts: &["css"], names: &[] },
-    Row { kind: Kind::Scss, label: "SCSS", word: "scss", family: Family::Style, exts: &["scss"], names: &[] },
-    Row { kind: Kind::Sass, label: "Sass", word: "scss", family: Family::Style, exts: &["sass"], names: &[] },
-    Row { kind: Kind::Less, label: "Less", word: "css", family: Family::Style, exts: &["less"], names: &[] },
-    Row { kind: Kind::Markdown, label: "Markdown", word: "markdown", family: Family::Markdown, exts: &["md", "markdown", "mdx"], names: &[] },
-    Row { kind: Kind::Sql, label: "SQL", word: "sql", family: Family::Sql, exts: &["sql", "psql", "pgsql"], names: &[] },
-    Row { kind: Kind::Yaml, label: "YAML", word: "yaml", family: Family::Yaml, exts: &["yml", "yaml"], names: &[] },
-    Row { kind: Kind::Toml, label: "TOML", word: "toml", family: Family::KeyValue, exts: &["toml", "ini", "cfg", "conf", "env", "properties", "editorconfig"], names: &[".env", ".editorconfig", ".gitconfig"] },
-    Row { kind: Kind::Php, label: "PHP", word: "php", family: Family::Markup, exts: &["php", "phtml"], names: &[] },
-    Row { kind: Kind::C, label: "C", word: "c", family: Family::CLike, exts: &["c", "h"], names: &[] },
-    Row { kind: Kind::Cpp, label: "C++", word: "cpp", family: Family::CLike, exts: &["cpp", "cc", "cxx", "hpp", "hh", "hxx", "ino"], names: &[] },
-    Row { kind: Kind::CSharp, label: "C#", word: "csharp", family: Family::CLike, exts: &["cs", "csx"], names: &[] },
-    Row { kind: Kind::Java, label: "Java", word: "java", family: Family::CLike, exts: &["java", "kt", "kts", "gradle", "scala"], names: &[] },
-    Row { kind: Kind::Go, label: "Go", word: "go", family: Family::CLike, exts: &["go"], names: &[] },
-    Row { kind: Kind::Rust, label: "Rust", word: "rust", family: Family::CLike, exts: &["rs"], names: &[] },
-    Row { kind: Kind::Dockerfile, label: "Dockerfile", word: "dockerfile", family: Family::Directive, exts: &["dockerfile", "containerfile"], names: &["Dockerfile", "Containerfile"] },
-    Row { kind: Kind::Nginx, label: "nginx", word: "nginx", family: Family::Directive, exts: &[], names: &["nginx.conf"] },
-    Row { kind: Kind::Makefile, label: "Makefile", word: "makefile", family: Family::Directive, exts: &["mk", "mak"], names: &["Makefile", "makefile", "GNUmakefile"] },
+    Row { kind: Kind::JavaScript, word: "javascript", family: Family::CLike, exts: &["js", "mjs", "cjs"], names: &[] },
+    Row { kind: Kind::TypeScript, word: "typescript", family: Family::CLike, exts: &["ts", "mts", "cts"], names: &[] },
+    Row { kind: Kind::Jsx, word: "javascript", family: Family::CLike, exts: &["jsx"], names: &[] },
+    Row { kind: Kind::Tsx, word: "typescript", family: Family::CLike, exts: &["tsx"], names: &[] },
+    Row { kind: Kind::Json, word: "json", family: Family::CLike, exts: &["json", "jsonc", "webmanifest", "geojson"], names: &[".prettierrc", ".eslintrc"] },
+    Row { kind: Kind::Html, word: "html", family: Family::Markup, exts: &["html", "htm", "xhtml", "vue", "svelte"], names: &[] },
+    Row { kind: Kind::Xml, word: "xml", family: Family::Markup, exts: &["xml", "svg", "xsd", "xsl", "plist", "rss", "atom"], names: &[] },
+    Row { kind: Kind::Css, word: "css", family: Family::Style, exts: &["css"], names: &[] },
+    Row { kind: Kind::Scss, word: "scss", family: Family::Style, exts: &["scss"], names: &[] },
+    Row { kind: Kind::Sass, word: "scss", family: Family::Style, exts: &["sass"], names: &[] },
+    Row { kind: Kind::Less, word: "css", family: Family::Style, exts: &["less"], names: &[] },
+    Row { kind: Kind::Markdown, word: "markdown", family: Family::Markdown, exts: &["md", "markdown", "mdx"], names: &[] },
+    Row { kind: Kind::Sql, word: "sql", family: Family::Sql, exts: &["sql", "psql", "pgsql"], names: &[] },
+    Row { kind: Kind::Yaml, word: "yaml", family: Family::Yaml, exts: &["yml", "yaml"], names: &[] },
+    Row { kind: Kind::Toml, word: "toml", family: Family::KeyValue, exts: &["toml", "ini", "cfg", "conf", "env", "properties", "editorconfig"], names: &[".env", ".editorconfig", ".gitconfig"] },
+    Row { kind: Kind::Php, word: "php", family: Family::Markup, exts: &["php", "phtml"], names: &[] },
+    Row { kind: Kind::C, word: "c", family: Family::CLike, exts: &["c", "h"], names: &[] },
+    Row { kind: Kind::Cpp, word: "cpp", family: Family::CLike, exts: &["cpp", "cc", "cxx", "hpp", "hh", "hxx", "ino"], names: &[] },
+    Row { kind: Kind::CSharp, word: "csharp", family: Family::CLike, exts: &["cs", "csx"], names: &[] },
+    Row { kind: Kind::Java, word: "java", family: Family::CLike, exts: &["java", "kt", "kts", "gradle", "scala"], names: &[] },
+    Row { kind: Kind::Go, word: "go", family: Family::CLike, exts: &["go"], names: &[] },
+    Row { kind: Kind::Rust, word: "rust", family: Family::CLike, exts: &["rs"], names: &[] },
+    Row { kind: Kind::Dockerfile, word: "dockerfile", family: Family::Directive, exts: &["dockerfile", "containerfile"], names: &["Dockerfile", "Containerfile"] },
+    Row { kind: Kind::Nginx, word: "nginx", family: Family::Directive, exts: &[], names: &["nginx.conf"] },
+    Row { kind: Kind::Makefile, word: "makefile", family: Family::Directive, exts: &["mk", "mak"], names: &["Makefile", "makefile", "GNUmakefile"] },
 ];
 
 impl Kind {
     fn row(self) -> &'static Row {
         KINDS.iter().find(|r| r.kind == self).expect("every kind has a row")
-    }
-    pub fn label(self) -> &'static str {
-        self.row().label
     }
     /// The name completion keys on ("javascript" for JS and JSX alike).
     pub fn word(self) -> &'static str {

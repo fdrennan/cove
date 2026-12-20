@@ -969,12 +969,8 @@ impl AgentPane {
     }
 
     /// Send `text` as a message of its own, leaving what is typed and attached
-    /// in the box for later (Go's Listen, ide.rs go_agent).
-    pub fn say(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str, text: &str, console_tail: &str) {
-        self.say_on(backend, ctx, domain, text, console_tail, None);
-    }
-
-    /// `say`, on `model` for this one turn when given (Listen's Presenting
+    /// in the box for later (Go's Listen, ide.rs go_agent); on `model` for
+    /// this one turn when given (Listen's Presenting
     /// pace runs on Sonnet); the picker keeps the person's own choice.
     pub fn say_on(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str, text: &str, console_tail: &str, model: Option<&str>) {
         let typed = std::mem::replace(&mut self.input, text.to_owned());

@@ -514,23 +514,136 @@ pub fn pipe_for(text: &str) -> &'static str {
     }
 }
 
-pub fn comment_mark(lang: Option<crate::api::Lang>, kind: Option<Kind>) -> Option<&'static str> {
+/// How a kind of file writes a comment: the mark that comments one line,
+/// and the pair that wraps a stretch. Data, so a new kind is one row and
+/// every key below follows it (operator, 2026-12-19: "need single and multi
+/// line comment management for all files we support").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Comments {
+    pub line: Option<&'static str>,
+    pub block: Option<(&'static str, &'static str)>,
+}
+
+const HASH: Comments = Comments { line: Some("#"), block: None };
+const SLASHES: Comments = Comments { line: Some("//"), block: Some(("/*", "*/")) };
+const MARKUP: Comments = Comments { line: None, block: Some(("<!--", "-->")) };
+
+/// A file's comments: a console language's (R, Python, Julia, the shell all
+/// write `#`), else its kind's. JSON has none.
+pub fn comments_for(lang: Option<crate::api::Lang>, kind: Option<Kind>) -> Comments {
     if lang.is_some() {
-        return Some("#");
+        return HASH;
     }
-    match kind? {
-        Kind::JavaScript | Kind::TypeScript | Kind::Jsx | Kind::Tsx | Kind::Scss | Kind::Sass | Kind::Less | Kind::Php | Kind::C | Kind::Cpp | Kind::CSharp | Kind::Java | Kind::Go | Kind::Rust => Some("//"),
-        Kind::Sql => Some("--"),
-        Kind::Yaml | Kind::Toml | Kind::Dockerfile | Kind::Nginx | Kind::Makefile => Some("#"),
-        Kind::Json | Kind::Html | Kind::Xml | Kind::Css | Kind::Markdown => None,
+    match kind {
+        Some(Kind::JavaScript | Kind::TypeScript | Kind::Jsx | Kind::Tsx | Kind::Scss | Kind::Less | Kind::Php | Kind::C | Kind::Cpp | Kind::CSharp | Kind::Java | Kind::Go | Kind::Rust) => SLASHES,
+        Some(Kind::Sass) => Comments { line: Some("//"), block: None },
+        Some(Kind::Css) => Comments { line: None, block: Some(("/*", "*/")) },
+        Some(Kind::Sql) => Comments { line: Some("--"), block: Some(("/*", "*/")) },
+        Some(Kind::Yaml | Kind::Toml | Kind::Dockerfile | Kind::Nginx | Kind::Makefile) => HASH,
+        Some(Kind::Html | Kind::Xml | Kind::Markdown) => MARKUP,
+        Some(Kind::Json) | None => Comments { line: None, block: None },
     }
+}
+
+/// A document chunk's comments, by its engine (```{r}, ```{sql}, ```{ojs}):
+/// the chunk is code in that language, whatever the document around it.
+pub fn chunk_comments(engine: &str) -> Comments {
+    match engine.to_ascii_lowercase().as_str() {
+        "sql" => Comments { line: Some("--"), block: Some(("/*", "*/")) },
+        "ojs" | "js" | "javascript" | "typescript" | "c" | "cpp" | "rcpp" | "rust" | "go" | "java" | "stan" | "dot" => SLASHES,
+        "mermaid" => Comments { line: Some("%%"), block: None },
+        "julia" => Comments { line: Some("#"), block: Some(("#=", "=#")) },
+        _ => HASH,
+    }
+}
+
+/// Ctrl+/ (Ctrl+Shift+C): the lines commented with the file's line mark, or,
+/// where the file has none (HTML, CSS, Markdown), each line wrapped in its
+/// block pair. None when the file has no comments (JSON).
+pub fn toggle_comment(text: &str, anchor: usize, cursor: usize, c: Comments) -> Option<Edit> {
+    match (c.line, c.block) {
+        (Some(mark), _) => Some(toggle_line(text, anchor, cursor, mark)),
+        (None, Some((open, close))) => Some(toggle_wrapped_lines(text, anchor, cursor, open, close)),
+        (None, None) => None,
+    }
+}
+
+/// Each line of the selection wrapped `<!-- line -->`, or, when every
+/// non-blank one already is, unwrapped: Ctrl+/ in a file with no line mark.
+fn toggle_wrapped_lines(text: &str, anchor: usize, cursor: usize, open: &str, close: &str) -> Edit {
+    let c = chars(text);
+    let (first, last) = line_block(&c, anchor, cursor);
+    let block: String = c[first..last].iter().collect();
+    let wrapped = |l: &str| l.trim_start().starts_with(open) && l.trim_end().ends_with(close) && l.trim().chars().count() >= open.chars().count() + close.chars().count();
+    let filled: Vec<&str> = block.split('\n').filter(|l| !l.trim().is_empty()).collect();
+    let off = !filled.is_empty() && filled.iter().all(|l| wrapped(l));
+    let new: Vec<String> = block
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                return l.to_owned();
+            }
+            let lead: String = l.chars().take_while(|ch| *ch == ' ' || *ch == '\t').collect();
+            let body = l.trim();
+            if off {
+                let inner = &body[open.len()..body.len() - close.len()];
+                let inner = inner.strip_prefix(' ').unwrap_or(inner);
+                format!("{lead}{}", inner.strip_suffix(' ').unwrap_or(inner))
+            } else {
+                format!("{lead}{open} {body} {close}")
+            }
+        })
+        .collect();
+    let joined = new.join("\n");
+    let grew = joined.chars().count() as isize - block.chars().count() as isize;
+    let mut out: Vec<char> = c[..first].to_vec();
+    out.extend(joined.chars());
+    out.extend_from_slice(&c[last..]);
+    if anchor == cursor {
+        let at = (cursor as isize + if off { -(open.chars().count() as isize + 1) } else { open.chars().count() as isize + 1 }).clamp(first as isize, (last as isize + grew).max(first as isize)) as usize;
+        edit(out, at, at)
+    } else {
+        edit(out, first, (last as isize + grew) as usize)
+    }
+}
+
+/// Alt+Shift+A: the selection (or the cursor's line) inside one block
+/// comment, `/* … */`, or taken out of the one it is in. Many lines become
+/// one comment, unlike Ctrl+/, which marks each line. A file with no block
+/// pair (Python, R, YAML) gets Ctrl+/'s line marks instead.
+pub fn toggle_block(text: &str, anchor: usize, cursor: usize, c: Comments) -> Option<Edit> {
+    let Some((open, close)) = c.block else { return toggle_comment(text, anchor, cursor, c) };
+    let ch = chars(text);
+    let (mut a, mut b) = (anchor.min(cursor).min(ch.len()), anchor.max(cursor).min(ch.len()));
+    if a == b {
+        // The line's text, its indent left outside.
+        a = line_start(&ch, a);
+        b = line_end(&ch, b);
+        while a < b && (ch[a] == ' ' || ch[a] == '\t') {
+            a += 1;
+        }
+    }
+    let inside: String = ch[a..b].iter().collect();
+    let t = inside.trim();
+    let (oc, cc) = (open.chars().count(), close.chars().count());
+    let new = if t.starts_with(open) && t.ends_with(close) && t.chars().count() >= oc + cc {
+        let mid: String = t.chars().skip(oc).take(t.chars().count() - oc - cc).collect();
+        let mid = mid.strip_prefix(' ').unwrap_or(&mid);
+        mid.strip_suffix(' ').unwrap_or(mid).to_owned()
+    } else {
+        format!("{open} {inside} {close}")
+    };
+    let mut out: Vec<char> = ch[..a].to_vec();
+    out.extend(new.chars());
+    out.extend_from_slice(&ch[b..]);
+    Some(edit(out, a, a + new.chars().count()))
 }
 
 /// Ctrl+/ (Ctrl+Shift+C): the lines of the selection, or the cursor's line,
 /// commented with `mark` - or, when every non-blank one already is,
 /// uncommented. The mark goes at the lines' shared indent, so a commented
 /// block stays aligned; one space after it, taken back off with it.
-pub fn toggle_comment(text: &str, anchor: usize, cursor: usize, mark: &str) -> Edit {
+fn toggle_line(text: &str, anchor: usize, cursor: usize, mark: &str) -> Edit {
     let c = chars(text);
     let (a, b) = (anchor.min(cursor), anchor.max(cursor));
     let first = line_start(&c, a);
@@ -698,21 +811,49 @@ mod tests {
     fn comments_toggle_on_lines_at_their_indent() {
         let t = "f <- function(x) {\n  y <- x + 1\n\n  y * 2\n}";
         // The cursor's line alone.
-        let e = super::toggle_comment(t, 20, 20, "#");
+        let e = super::toggle_line(t, 20, 20, "#");
         assert_eq!(e.text, "f <- function(x) {\n  # y <- x + 1\n\n  y * 2\n}");
         assert_eq!(e.cursor, 22, "the cursor stays on its character");
         // And back.
-        assert_eq!(super::toggle_comment(&e.text, 22, 22, "#").text, t);
+        assert_eq!(super::toggle_line(&e.text, 22, 22, "#").text, t);
         // A selection over three lines: one indent for all, blanks untouched.
-        let e = super::toggle_comment(t, 19, 39, "#");
+        let e = super::toggle_line(t, 19, 39, "#");
         assert_eq!(e.text, "f <- function(x) {\n  # y <- x + 1\n\n  # y * 2\n}");
-        assert_eq!(super::toggle_comment(&e.text, e.anchor, e.cursor, "#").text, t, "selected again, uncommented");
+        assert_eq!(super::toggle_line(&e.text, e.anchor, e.cursor, "#").text, t, "selected again, uncommented");
         // A mixed block is commented, not half-flipped.
-        assert_eq!(super::toggle_comment("# a\nb", 0, 5, "//").text, "// # a\n// b");
-        assert_eq!(super::toggle_comment("let x = 1;", 3, 3, "//").text, "// let x = 1;");
-        assert_eq!(super::comment_mark(None, Some(super::Kind::Sql)), Some("--"));
-        assert_eq!(super::comment_mark(Some(crate::api::Lang::R), None), Some("#"));
-        assert_eq!(super::comment_mark(None, Some(super::Kind::Markdown)), None);
+        assert_eq!(super::toggle_line("# a\nb", 0, 5, "//").text, "// # a\n// b");
+        assert_eq!(super::toggle_line("let x = 1;", 3, 3, "//").text, "// let x = 1;");
+        use super::{comments_for, Kind};
+        assert_eq!(comments_for(None, Some(Kind::Sql)).line, Some("--"));
+        assert_eq!(comments_for(Some(crate::api::Lang::R), None).line, Some("#"));
+        assert_eq!(comments_for(None, Some(Kind::Markdown)).block, Some(("<!--", "-->")));
+        assert!(super::toggle_comment("{}", 0, 0, comments_for(None, Some(Kind::Json))).is_none(), "JSON has no comments");
+    }
+
+    #[test]
+    fn files_with_no_line_mark_wrap_each_line() {
+        use super::{comments_for, toggle_comment, Kind};
+        let html = comments_for(None, Some(Kind::Html));
+        let t = "<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>";
+        let e = toggle_comment(t, 5, 31, html).unwrap();
+        assert_eq!(e.text, "<ul>\n  <!-- <li>a</li> -->\n  <!-- <li>b</li> -->\n</ul>");
+        assert_eq!(toggle_comment(&e.text, e.anchor, e.cursor, html).unwrap().text, t, "toggled back");
+        let css = comments_for(None, Some(Kind::Css));
+        assert_eq!(toggle_comment("a { color: red; }", 2, 2, css).unwrap().text, "/* a { color: red; } */");
+    }
+
+    #[test]
+    fn a_block_comment_wraps_the_selection_once() {
+        use super::{chunk_comments, comments_for, toggle_block, Kind};
+        let js = comments_for(None, Some(Kind::JavaScript));
+        let t = "let a = 1;\nlet b = 2;";
+        let e = toggle_block(t, 0, t.chars().count(), js).unwrap();
+        assert_eq!(e.text, "/* let a = 1;\nlet b = 2; */");
+        assert_eq!(toggle_block(&e.text, e.anchor, e.cursor, js).unwrap().text, t, "taken out again");
+        assert_eq!(toggle_block("  x = 1", 3, 3, js).unwrap().text, "  /* x = 1 */", "a lone cursor wraps its line, indent outside");
+        assert_eq!(toggle_block("x <- 1", 0, 0, comments_for(Some(crate::api::Lang::R), None)).unwrap().text, "# x <- 1", "R has no block pair: line marks");
+        assert_eq!(chunk_comments("sql").line, Some("--"));
+        assert_eq!(chunk_comments("r").line, Some("#"));
     }
 
     use super::*;

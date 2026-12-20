@@ -343,7 +343,7 @@ impl Mic {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if let Some((clip, keep)) = self.retry.clone() {
-                    let mut again = |via: &str, own: bool, this: &mut Self| {
+                    let again = |via: &str, own: bool, this: &mut Self| {
                         this.error = None;
                         this.phase = Phase::Transcribing;
                         this.kept = keep.clone();

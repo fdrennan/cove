@@ -4408,7 +4408,11 @@ impl Ide {
             }
         }
         let mut vim_save = false;
-        if ui.memory(|m| m.has_focus(id)) {
+        let focused = ui.memory(|m| m.has_focus(id));
+        if !focused {
+            claim_editor_keys(false, false);
+        }
+        if focused {
             // The completion list's keys first: Enter takes a choice there,
             // and Esc closes it before it leaves vim's insert mode.
             ask_complete = self.edc.keys(ui, id);
@@ -5141,6 +5145,16 @@ impl Ide {
         if self.docs[self.cur].table.is_some() || self.docs[self.cur].preview {
             return;
         }
+        // The page leaves Ctrl+Shift+C, and in R Ctrl+-, to the editor
+        // (web/index.html), not the browser's inspector and zoom.
+        claim_editor_keys(true, doc_is_r(&self.docs[self.cur]) || self.docs[self.cur].document);
+        // Nothing pressed or typed: nothing to do. Everything below reads the
+        // whole document (its indent, two copies of its text), and this runs
+        // every frame the editor has focus - a cursor's blink, a reply
+        // streaming in.
+        if !ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_)))) {
+            return;
+        }
         let Some(range) = egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()) else { return };
         let (anchor, cursor): (usize, usize) = (range.secondary.index.into(), range.primary.index.into());
         let unit = ek::indent_unit(&self.docs[self.cur].text, file_kind(&self.docs[self.cur]));
@@ -5158,16 +5172,29 @@ impl Ide {
                 self.snippet = None;
             }
         }
-        let mark = ek::comment_mark(doc.lang, kind);
         // RStudio's Alt+- and Ctrl+Shift+M, in R files and documents' chunks.
         let r_like = doc_is_r(doc) || doc.document;
+        let (lang, document, path) = (doc.lang, doc.document, doc.path.clone());
         let mut dash_eaten = false;
         let text = doc.text.clone();
         let snippet = &mut self.snippet;
         let mut out: Option<ek::Edit> = None;
         let mut jump: Option<usize> = None;
-        // Insert chunk (Ctrl+Alt+I) writes one in the document's main language.
-        let engine = doc.document.then(|| crate::project::qmd::main_engine(&chunks_as(&text, &doc.path)));
+        // A document's chunks, read once and only when a key needs them: a
+        // full parse every frame cost each keystroke's frame a whole read of
+        // the document.
+        let parsed: std::cell::OnceCell<Vec<crate::project::qmd::Chunk>> = std::cell::OnceCell::new();
+        let chunks = || parsed.get_or_init(|| if document { chunks_as(&text, &path) } else { Vec::new() });
+        // The chunk the cursor is in (its body, not its fences).
+        let line = text.chars().take(cursor).filter(|c| *c == '\n').count();
+        let chunk_here = || chunks().iter().find(|c| line >= c.body && line < c.end).cloned();
+        // Comments are the file's, or, inside a document's chunk, that
+        // chunk's language's; between chunks a document is Markdown.
+        let comments = || match chunk_here() {
+            Some(c) => ek::chunk_comments(&c.engine),
+            None if document => ek::comments_for(None, Some(crate::ui::editor::syntax::Kind::Markdown)),
+            None => ek::comments_for(lang, kind),
+        };
         ui.input_mut(|i| {
             i.events.retain(|e| {
                 if out.is_some() || jump.is_some() {
@@ -5199,15 +5226,29 @@ impl Ide {
                     egui::Event::Key { key: Key::Slash, pressed: true, modifiers, .. } | egui::Event::Key { key: Key::C, pressed: true, modifiers, .. }
                         if modifiers.command && (matches!(e, egui::Event::Key { key: Key::Slash, .. }) || modifiers.shift) =>
                     {
-                        match mark {
-                            Some(m) => {
-                                out = Some(ek::toggle_comment(&text, anchor, cursor, m));
+                        match ek::toggle_comment(&text, anchor, cursor, comments()) {
+                            Some(e) => {
+                                out = Some(e);
                                 false
                             }
                             None => true,
                         }
                     }
-                    egui::Event::Key { key: Key::Minus, pressed: true, modifiers, .. } if r_like && modifiers.alt && !modifiers.command && !modifiers.shift => {
+                    // One block comment round the selection (VS Code's Alt+Shift+A).
+                    egui::Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.alt && modifiers.shift && !modifiers.command => match ek::toggle_block(&text, anchor, cursor, comments()) {
+                        Some(e) => {
+                            out = Some(e);
+                            false
+                        }
+                        None => true,
+                    },
+                    // `<-`: Alt+- (RStudio), and Ctrl+- in R where it is not zoom
+                    // (operator, 2026-12-19: "ctrl - should create left arrow
+                    // assignment if in R"). In a document, only inside an R chunk;
+                    // elsewhere Ctrl+- zooms as before.
+                    egui::Event::Key { key: Key::Minus, pressed: true, modifiers, .. }
+                        if r_like && !modifiers.shift && (modifiers.alt != modifiers.command) && (!document || chunk_here().is_some_and(|c| c.lang == Some(crate::api::Lang::R))) =>
+                    {
                         out = Some(ek::operator(&text, anchor, cursor, "<-"));
                         dash_eaten = true;
                         false
@@ -5216,8 +5257,10 @@ impl Ide {
                         out = Some(ek::operator(&text, anchor, cursor, ek::pipe_for(&text)));
                         false
                     }
-                    egui::Event::Key { key: Key::I, pressed: true, modifiers, .. } if modifiers.command && modifiers.alt && engine.is_some() => {
-                        let (t, at) = crate::project::qmd::insert_chunk(&text, anchor, cursor, engine.as_deref().unwrap_or("r"));
+                    // Insert chunk (Ctrl+Alt+I) writes one in the document's main language.
+                    egui::Event::Key { key: Key::I, pressed: true, modifiers, .. } if modifiers.command && modifiers.alt && document => {
+                        let engine = crate::project::qmd::main_engine(chunks());
+                        let (t, at) = crate::project::qmd::insert_chunk(&text, anchor, cursor, &engine);
                         out = Some(ek::Edit { text: t, anchor: at, cursor: at, marks: Vec::new() });
                         false
                     }
@@ -5278,8 +5321,26 @@ impl Ide {
         if !editor_page(ctx) || !crate::project::manuscript::manuscript(&path) || ui.available_width() < 520.0 {
             return;
         }
+        // Read again only when the text changed: both walk the whole document
+        // with regexes, and this runs every frame the page is open.
         let text = &self.docs[self.cur].text;
-        let (problems, page) = (crate::project::manuscript::problems(text), crate::project::manuscript::page(text));
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            h.finish()
+        };
+        let cache = egui::Id::new("doc-page-read");
+        let kept: Option<(u64, std::sync::Arc<(Vec<crate::project::manuscript::Problem>, String)>)> = ctx.data(|d| d.get_temp(cache));
+        let read = match kept.filter(|(k, _)| *k == key) {
+            Some((_, r)) => r,
+            None => {
+                let r = std::sync::Arc::new((crate::project::manuscript::problems(text), crate::project::manuscript::page(text)));
+                ctx.data_mut(|d| d.insert_temp(cache, (key, r.clone())));
+                r
+            }
+        };
+        let (problems, page) = (&read.0, &read.1);
         let (mut go, mut run, mut forget) = (None, Vec::new(), false);
         let imported = self.import_notes.get(&path).cloned();
         let half = ui.available_width() * 0.5;
@@ -5303,7 +5364,7 @@ impl Ide {
                     if !problems.is_empty() {
                         let n = problems.len();
                         ui.label(RichText::new(format!("✕ {n} {} will not come out right", if n == 1 { "thing" } else { "things" })).size(13.0).strong().color(theme::text_strong()));
-                        for p in &problems {
+                        for p in problems.iter() {
                             let r = ui.add(egui::Label::new(RichText::new(format!("line {} · {}", p.line, p.text)).size(12.5).color(theme::text())).sense(egui::Sense::click()));
                             if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("go to the line").clicked() {
                                 go = Some(p.line);
@@ -6391,12 +6452,8 @@ impl Ide {
         }
     }
 
-    /// A message to Go's agent of the moment, leaving the box as it is.
-    fn go_say(&mut self, ctx: &egui::Context, text: &str) {
-        self.go_say_on(ctx, text, None);
-    }
-
-    /// `go_say`, on `model` for this one turn when given.
+    /// A message to Go's agent of the moment, leaving the box as it is; on
+    /// `model` for this one turn when given.
     fn go_say_on(&mut self, ctx: &egui::Context, text: &str, model: Option<&str>) {
         let tail = self.console_tail(Lang::R, 60);
         let (host, _) = self.go_target();
@@ -14273,4 +14330,19 @@ fn library_hits_plain(q: &str, ring: &[DomainInfo]) -> Vec<DomainInfo> {
 fn capitalised(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// Tell the page which keys the editor in front holds: Ctrl+Shift+C (comment,
+/// not the browser's element inspector) while it has focus, and Ctrl+- (`<-`,
+/// not zoom) when it is R. web/index.html reads `window.coveEditor` and
+/// `window.coveRMinus` before the browser acts; the desktop app has no
+/// browser to stop.
+fn claim_editor_keys(editor: bool, r: bool) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(w) = web_sys::window() {
+        let _ = js_sys::Reflect::set(&w, &"coveEditor".into(), &editor.into());
+        let _ = js_sys::Reflect::set(&w, &"coveRMinus".into(), &(editor && r).into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (editor, r);
 }

@@ -198,7 +198,7 @@ impl Manage {
             return None;
         }
         let hosts: Vec<String> = self.selected.iter().cloned().collect();
-        let mut act = None;
+        let act = None;
         egui::Frame::new().fill(theme::primary().gamma_multiply(0.12)).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {

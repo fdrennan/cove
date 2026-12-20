@@ -131,6 +131,10 @@ fn main() -> eframe::Result<()> {
         // watched by GPT-6.3 Astra (host/media.rs) - any agent runs it.
         #[cfg(unix)]
         Some("media") => std::process::exit(host::media::cli(&args[2..])),
+        // One agent turn over the Agent Client Protocol (host/localagent/acp.rs),
+        // started detached by the agent's runner.
+        #[cfg(not(target_arch = "wasm32"))]
+        Some("acp-turn") => std::process::exit(host::localagent::acp::cli(&args[2..])),
         // Move projects made before .cove/ into it (dotcove.rs adopt):
         // `cove dotcove <project folder>...`, run once over every project.
         #[cfg(not(target_arch = "wasm32"))]
