@@ -122,11 +122,55 @@ mod imp {
     /// a webview has started GTK: before that, every frame panicked with "GTK
     /// has not been initialized" (the laptop, 2026-11-02, once WebKitGTK was
     /// installed and the binary could load).
+    ///
+    /// At most `PUMP_BUDGET` a frame: a live page (Shiny's websocket, an
+    /// animation, a Cove inside the panel) can keep GTK's queue from ever
+    /// emptying, and draining it to the end never let the frame finish -
+    /// "Cove is not responding" on the laptop, opening svbt.ndexr.io
+    /// (operator's screenshot, 2026-12-21). What is left goes next frame,
+    /// 16 ms later (end_frame's repaint).
     pub fn pump() {
         #[cfg(target_os = "linux")]
-        while gtk::is_initialized_main_thread() && gtk::events_pending() {
-            gtk::main_iteration_do(false);
+        if gtk::is_initialized_main_thread() {
+            super::drain(gtk::events_pending, || {
+                gtk::main_iteration_do(false);
+            }, super::PUMP_BUDGET);
         }
+    }
+}
+
+/// How long one frame may spend turning GTK's loop.
+#[cfg_attr(not(all(feature = "webview", target_os = "linux")), allow(dead_code))]
+const PUMP_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
+
+/// Run `step` while `pending` says there is more, for no longer than `budget`.
+#[cfg_attr(not(all(feature = "webview", target_os = "linux")), allow(dead_code))]
+fn drain(mut pending: impl FnMut() -> bool, mut step: impl FnMut(), budget: std::time::Duration) -> usize {
+    let until = std::time::Instant::now() + budget;
+    let mut n = 0;
+    while pending() && std::time::Instant::now() < until {
+        step();
+        n += 1;
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_queue_that_never_empties_still_lets_the_frame_end() {
+        let t = std::time::Instant::now();
+        let n = drain(|| true, || std::thread::sleep(std::time::Duration::from_millis(1)), PUMP_BUDGET);
+        assert!(n > 0 && t.elapsed() < std::time::Duration::from_millis(50), "{n} steps in {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_queue_that_empties_is_drained_to_the_end() {
+        let mut left = 5;
+        let n = drain(|| left > 0, || left -= 1, PUMP_BUDGET);
+        assert_eq!((n, left), (5, 0));
     }
 }
 

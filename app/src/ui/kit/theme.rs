@@ -898,6 +898,8 @@ fn tool_glyph(text: &str) -> Option<(crate::ui::kit::icons::Glyph, &'static str)
         "Copy JSON" => (Glyph::Copy, "Copy JSON"),
         "Clear" => (Glyph::Clear, "Clear"),
         "Terminal" => (Glyph::Terminal, "Terminal"),
+        "Format" => (Glyph::Format, "Format"),
+        "Check" => (Glyph::Lint, "Check"),
         _ => return None,
     })
 }

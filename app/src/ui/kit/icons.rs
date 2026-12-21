@@ -218,6 +218,10 @@ pub enum Glyph {
     Key,
     /// Vim keys in the editor: a V over a bar, as a key cap.
     Vim,
+    /// Format the file: a wand, a spark at its tip.
+    Format,
+    /// Check the file: lines of text and a tick.
+    Lint,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -356,6 +360,19 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]);
             line(&[(-3.5, -2.0), (3.5, -2.0)]);
             line(&[(-3.5, 0.5), (1.5, 0.5)]);
+        }
+        Glyph::Format => {
+            line(&[(-6.5, 6.5), (2.0, -2.0)]);
+            line(&[(4.5, -7.5), (4.5, -1.5)]);
+            line(&[(1.5, -4.5), (7.5, -4.5)]);
+            line(&[(-4.5, -6.5), (-4.5, -3.5)]);
+            line(&[(-6.0, -5.0), (-3.0, -5.0)]);
+        }
+        Glyph::Lint => {
+            line(&[(-7.0, -5.5), (6.5, -5.5)]);
+            line(&[(-7.0, -1.5), (2.0, -1.5)]);
+            line(&[(-7.0, 2.5), (-2.5, 2.5)]);
+            line(&[(-0.5, 3.0), (2.0, 6.0), (7.0, -0.5)]);
         }
         Glyph::Vim => {
             line(&[(-5.5, -6.0), (0.0, 4.0), (5.5, -6.0)]);
