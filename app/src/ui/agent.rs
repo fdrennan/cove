@@ -571,7 +571,14 @@ struct Attached {
     /// An image's thumbnail (a screenshot, a paste): shown in its chip and,
     /// once sent, under the person's bubble.
     thumb: Option<egui::TextureHandle>,
+    /// Text content for text attachments (large pastes): shown in its chip as "text/...".
+    text: Option<String>,
 }
+
+/// How big a text paste must be to become a file attachment instead of being
+/// typed into the composer: 10KB, to keep the UI responsive for large pastes
+/// (a recipe, a log, a file's contents).
+const PASTE_TEXT_LIMIT: usize = 10 * 1024;
 
 /// What the agent is told about the files attached to a message, after what
 /// the person wrote (and before the console's tail, which shown_prompt cuts).
@@ -1025,14 +1032,15 @@ impl AgentPane {
         let files: Vec<Attached> = std::mem::take(&mut *self.attached.lock().unwrap());
         let paths: Vec<String> = files.iter().filter_map(|f| f.path.clone()).collect();
         let shots: Vec<(String, egui::TextureHandle)> = files.iter().filter_map(|f| Some((f.path.clone()?, f.thumb.clone()?))).collect();
-        if typed.is_empty() && paths.is_empty() {
+        let texts: Vec<&str> = files.iter().filter_map(|f| f.text.as_deref()).collect();
+        if typed.is_empty() && paths.is_empty() && texts.is_empty() {
             return;
         }
         let typed = if typed.is_empty() { "Here are some files for this domain.".to_owned() } else { typed };
         // The same words again, with nothing attached, within DUP_SECS of the
         // first: already on its way, so it is not run twice.
         let now = crate::ui::software::now_secs() as f64;
-        if paths.is_empty() && is_repeat(&self.last_sent, &typed, now) {
+        if (paths.is_empty() && texts.is_empty()) && is_repeat(&self.last_sent, &typed, now) {
             self.dup_note = Some("Sent a moment ago and already running - not sent twice. Change a word to send it again.".into());
             return;
         }
@@ -1044,6 +1052,14 @@ impl AgentPane {
         let typed = crate::ui::agent::spoken::mark(&typed, &std::mem::take(&mut self.spoken));
         let names: Vec<&str> = paths.iter().map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
         let prompt = with_attachments(&crate::ui::agent::spoken::for_agent(&typed), &paths);
+        // Add text attachments as inline content: large pastes that became
+        // file attachments are included directly in the prompt.
+        if !texts.is_empty() {
+            let text_list: String = texts.iter().enumerate().map(|(i, t)| {
+                format!("\n\n--- Text Attachment {i+1} ---\n\n{}", t)
+            }).collect();
+            prompt = format!("{prompt}{text_list}");
+        }
         let prompt = if self.share_console && !console_tail.trim().is_empty() { with_console(&prompt, console_tail) } else { prompt };
         // The bubble shows what was typed and the files' names.
         let shown = if names.is_empty() { typed } else { format!("{typed}\n\nAttached: {}", names.join(", ")) };
@@ -2020,11 +2036,25 @@ impl AgentPane {
         if let Some(r) = crate::ui::kit::paste::take(&format!("agent-{}", self.ns())) {
             match r {
                 Ok(t) if !t.is_empty() => {
-                    if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
-                        self.input.push(' ');
+                    // Large pastes (over 10KB) become file attachments to keep the
+                    // UI responsive: a recipe, a log, a file's contents pasted in.
+                    if t.len() > PASTE_TEXT_LIMIT {
+                        let name = format!("pasted-{}.txt", std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs())
+                            .rem_euclid(86400));
+                        let mut v = self.attached.lock().unwrap();
+                        v.push(Attached { name: name.clone(), text: Some(t.clone()), ..Default::default() });
+                        self.paste_err = None;
+                        ctx.request_repaint();
+                    } else {
+                        // Small pastes go into the input as typed.
+                        if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+                            self.input.push(' ');
+                        }
+                        self.input.push_str(&t);
+                        self.paste_err = None;
                     }
-                    self.input.push_str(&t);
-                    self.paste_err = None;
                 }
                 Ok(_) => {
                     self.paste_err = Some("Paste: the clipboard has no text".into());
@@ -2586,9 +2616,12 @@ impl AgentPane {
         let mut drop = None;
         ui.horizontal_wrapped(|ui| {
             for (i, a) in list.iter().enumerate() {
+                // Text attachments show differently: no thumbnail, just the name.
+                let has_thumb = a.thumb.is_some();
                 egui::Frame::new().fill(theme::surface_hi()).corner_radius(99).inner_margin(egui::Margin { left: 10, right: 4, top: 3, bottom: 3 }).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if let Some(tex) = &a.thumb {
+                        // Images show a thumbnail, text attachments don't.
+                        if has_thumb {
                             ui.add(egui::Image::new((tex.id(), thumb_size(tex, 72.0, 48.0))).corner_radius(4));
                         }
                         if a.path.is_none() && a.error.is_none() {
@@ -2603,6 +2636,10 @@ impl AgentPane {
                             r.on_hover_text(format!("not uploaded: {e}"));
                         } else if let Some(p) = &a.path {
                             r.on_hover_text(p);
+                        } else if let Some(t) = &a.text {
+                            // Text attachment: show a preview of the first few lines.
+                            let preview = t.lines().take(3).collect::<Vec<_>>().join("\n");
+                            r.on_hover_text(format!("text attachment ({} bytes): {}", t.len(), preview));
                         }
                         if ui.add(egui::Button::new(RichText::new("×").size(12.0).color(theme::muted())).frame(false)).on_hover_text("take it off this message (the uploaded copy stays in supporting_docs/)").clicked() {
                             drop = Some(i);
