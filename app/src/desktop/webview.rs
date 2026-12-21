@@ -168,9 +168,9 @@ mod tests {
 
     #[test]
     fn a_queue_that_empties_is_drained_to_the_end() {
-        let mut left = 5;
-        let n = drain(|| left > 0, || left -= 1, PUMP_BUDGET);
-        assert_eq!((n, left), (5, 0));
+        let left = std::cell::Cell::new(5);
+        let n = drain(|| left.get() > 0, || left.set(left.get() - 1), PUMP_BUDGET);
+        assert_eq!((n, left.get()), (5, 0));
     }
 }
 
