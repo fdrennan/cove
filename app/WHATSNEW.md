@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-22 14:55Z · When an agent turn cannot start, Cove shows the reason the platform gave (the end of it, if it is long) in place of a bare "did not start (status 1)".
 - 2026-12-22 00:01Z · Tree opens source files further: the ▸ beside an R, Python, Rust, JavaScript/TypeScript, Go, Julia or shell file lists the functions it defines, each function lists the calls it makes, and a call to a function in the same file opens into that function's calls. Click any of them to open the file at that line.
 - 2026-12-21 01:11Z · The desktop app on Linux no longer stops responding when a project's site opens in App: a busy page (a Shiny site's live connection, an animation) used to hold Cove's window until the system offered to force quit it.
 - 2026-12-21 00:43Z · Format and Check in the editor's bar have icons like the buttons beside them: a wand for Format, lines with a tick for Check.
