@@ -4108,8 +4108,19 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
         // The platform says why in words meant for the person ("You're on
         // ndexr's Claude, which is for subscribers ..."): show those, not a
         // status number (agent.rs offers Connect your Claude beside them).
-        let why = v["spawn_output"].as_str().map(str::trim).filter(|w| !w.is_empty() && w.len() < 600);
-        return Err(why.map(str::to_owned).unwrap_or_else(|| format!("ndexr-claude-run did not start (status {})", v["spawn_status"])));
+        // Long output is cut to its end, where a shell puts the error: dropping
+        // it whole left "did not start (status 1)" with no cause anywhere
+        // (2026-12-22; agent.R's stderr is a temp file, gone afterwards).
+        let why = v["spawn_output"].as_str().map(str::trim).filter(|w| !w.is_empty());
+        let status = &v["spawn_status"];
+        return Err(match why {
+            Some(w) if w.chars().count() < 600 => w.to_owned(),
+            Some(w) => {
+                let tail: String = w.chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect();
+                format!("ndexr-claude-run did not start (status {status}): …{tail}")
+            }
+            None => format!("ndexr-claude-run did not start (status {status}, no output)"),
+        });
     }
     let id = v["id"].as_str().map(str::to_owned).ok_or_else(|| "no run id".to_owned())?;
     // Who sent it, beside its prompt, so the thread can say so to anyone
