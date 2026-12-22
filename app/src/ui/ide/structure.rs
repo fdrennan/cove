@@ -10,6 +10,13 @@
 //! them as a tree. A file's click opens it in Editor; a folder's opens or
 //! closes it; the right-click menu is Files' own (explorer.rs). The walk is
 //! host/tree.rs, one answer for the whole project.
+//!
+//! A source file opens further (2026-12-21: "tree should expand down into
+//! function calls in the files for supported languages"): into the
+//! functions it defines, each function into the calls it makes, and a call
+//! to a function in the same file into that function's calls. Any of those
+//! rows opens Editor at its line. The reading is project/outline.rs, over
+//! the file's text from ReadFile, so no host change and no language server.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -17,7 +24,8 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{self, RichText};
 
 use super::{explorer, human_bytes, Ide, Tab};
-use crate::api::{Query, TreeEntry, TreeView};
+use crate::api::{FileText, Query, TreeEntry, TreeView};
+use crate::project::outline::{self, Kind, Outline};
 use crate::ui::kit::theme;
 
 /// Asked again this often while the tab is drawn: a project's folders
@@ -51,6 +59,11 @@ pub struct TreePane {
     reveal: Option<String>,
     /// The folder Files was showing when Tree last followed it.
     followed: String,
+    /// Each opened source file's functions and calls, by path from the
+    /// root, with the file's modified time they were read at.
+    outlines: Arc<Mutex<HashMap<String, (i64, Arc<Result<Outline, String>>)>>>,
+    /// Files being read for that.
+    outlining: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Reads of unread folders in flight at once: Open all on a huge project
@@ -108,6 +121,124 @@ enum Do {
     Ask(Vec<String>),
     Copy(String, String),
     Explore(explorer::Act),
+    /// A file at a line: a function or a call in it.
+    OpenAt(String, usize),
+}
+
+/// A row under a source file: a function it defines, a call one makes, or
+/// a note (reading, nothing found) with no line.
+pub(crate) struct Sym {
+    /// Its key in `open`: the file's path, then each step down.
+    key: String,
+    file: String,
+    depth: u16,
+    name: String,
+    what: String,
+    line: usize,
+    /// A shape that says what it is, never a colour: ƒ a function, ◆ a
+    /// class or impl, ↳ a call.
+    mark: &'static str,
+    /// It has rows under it.
+    opens: bool,
+    /// A call's function, when this file defines it: its line.
+    def_line: Option<usize>,
+}
+
+pub(crate) enum Row<'a> {
+    Entry(&'a TreeEntry),
+    Sym(Sym),
+}
+
+fn note(file: &TreeEntry, text: impl Into<String>) -> Row<'static> {
+    Row::Sym(Sym { key: String::new(), file: file.path.clone(), depth: file.depth + 1, name: text.into(), what: String::new(), line: 0, mark: "·", opens: false, def_line: None })
+}
+
+/// The rows under `scope` (None: the file itself): its definitions, then
+/// its calls, each open one followed by its own. `seen` holds the
+/// definitions already open above, so a call back up the chain (a
+/// recursion) does not open again.
+pub(crate) fn sym_rows(o: &Outline, file: &str, scope: Option<usize>, key: &str, depth: u16, seen: &mut Vec<usize>, open: &HashSet<String>, out: &mut Vec<Row>) {
+    for (i, d) in o.children(scope) {
+        let k = format!("{key}\u{1f}d{i}");
+        let opens = o.has_children(Some(i));
+        let span = if d.end > d.line { format!("lines {}-{}", d.line, d.end) } else { format!("line {}", d.line) };
+        let mark = if d.kind == Kind::Holder { "◆" } else { "ƒ" };
+        out.push(Row::Sym(Sym { key: k.clone(), file: file.to_owned(), depth, name: d.name.clone(), what: span, line: d.line, mark, opens, def_line: None }));
+        if opens && open.contains(&k) && !seen.contains(&i) {
+            seen.push(i);
+            sym_rows(o, file, Some(i), &k, depth + 1, seen, open, out);
+            seen.pop();
+        }
+    }
+    for c in o.calls_of(scope) {
+        let k = format!("{key}\u{1f}c{}", c.name);
+        let callee = o.callee(&c.name);
+        let opens = callee.filter(|j| Some(*j) != scope && !seen.contains(j) && o.has_children(Some(*j)));
+        let times = if c.count > 1 { format!("called {}× · first", c.count) } else { "called".to_owned() };
+        let what = format!("{times} line {}", c.line);
+        out.push(Row::Sym(Sym { key: k.clone(), file: file.to_owned(), depth, name: format!("{}()", c.name), what, line: c.line, mark: "↳", opens: opens.is_some(), def_line: callee.map(|j| o.defs[j].line) }));
+        if let Some(j) = opens.filter(|_| open.contains(&k)) {
+            seen.push(j);
+            sym_rows(o, file, Some(j), &k, depth + 1, seen, open, out);
+            seen.pop();
+        }
+    }
+}
+
+/// Draw one row under a file.
+fn sym_row(ui: &mut egui::Ui, i: usize, s: &Sym, base: &str, open: &HashSet<String>, todo: &mut Vec<Do>) {
+    let (r, resp) = super::table_row(ui, i, ROW_H);
+    for d in 0..s.depth {
+        let x = r.left() + 6.0 + f32::from(d) * INDENT + 7.0;
+        ui.painter().vline(x, r.y_range(), egui::Stroke::new(1.0, theme::moss().gamma_multiply(0.6)));
+    }
+    let mut x = r.left() + 6.0 + f32::from(s.depth) * INDENT + 20.0;
+    if s.opens {
+        let shut = !open.contains(&s.key);
+        let ar = egui::Rect::from_center_size(egui::pos2(x + 5.0, r.center().y), egui::vec2(16.0, ROW_H));
+        let a = ui.interact(ar, resp.id.with("open"), egui::Sense::click());
+        ui.painter().text(ar.center(), egui::Align2::CENTER_CENTER, if shut { "▸" } else { "▾" }, egui::FontId::proportional(12.0), theme::text_strong());
+        if a.on_hover_text(if shut { "show what it calls" } else { "hide what it calls" }).clicked() {
+            todo.push(Do::Toggle(s.key.clone()));
+        }
+    }
+    x += 14.0;
+    ui.painter().text(egui::pos2(x + 7.0, r.center().y), egui::Align2::CENTER_CENTER, s.mark, egui::FontId::proportional(13.0), theme::text_strong());
+    x += 20.0;
+    let wg = ui.painter().layout_no_wrap(s.what.clone(), egui::FontId::monospace(11.0), theme::text());
+    let right = r.right() - 8.0;
+    let name_w = (right - wg.size().x - 12.0 - x).max(40.0);
+    let mut text = RichText::new(&s.name).monospace().size(12.0).color(theme::text());
+    if s.mark != "↳" && s.line > 0 {
+        text = text.strong().color(theme::text_strong());
+    }
+    super::cell(ui, r, x - r.left(), name_w, text, false);
+    if right - wg.size().x > x + 40.0 {
+        ui.painter().galley(egui::pos2(right - wg.size().x, r.center().y - wg.size().y / 2.0), wg, theme::text());
+    }
+    if s.line == 0 {
+        return;
+    }
+    let full = format!("{base}/{}", s.file);
+    resp.context_menu(|ui| {
+        if ui.button(format!("Open at line {}", s.line)).clicked() {
+            todo.push(Do::OpenAt(full.clone(), s.line));
+        }
+        if let Some(l) = s.def_line {
+            if ui.button(format!("Go to its definition, line {l}")).clicked() {
+                todo.push(Do::OpenAt(full.clone(), l));
+            }
+        }
+        if s.opens && ui.button(if open.contains(&s.key) { "Hide what it calls" } else { "Show what it calls" }).clicked() {
+            todo.push(Do::Toggle(s.key.clone()));
+        }
+        if ui.button("Copy name").clicked() {
+            todo.push(Do::Copy(s.name.trim_end_matches("()").to_owned(), format!("Copied {}", s.name)));
+        }
+    });
+    if resp.on_hover_text(format!("{}:{}", s.file, s.line)).clicked() {
+        todo.push(Do::OpenAt(full, s.line));
+    }
 }
 
 /// `path` is under `dir` (or is it).
@@ -368,17 +499,67 @@ impl Ide {
             }
         }
 
-        let rows = visible(&v.entries, &t.open, &t.filter);
+        // The tree's rows, and under each opened source file its functions.
+        let mut rows: Vec<Row> = Vec::new();
+        let mut want: Vec<(String, i64)> = Vec::new();
+        {
+            let outlines = t.outlines.lock().unwrap();
+            for e in visible(&v.entries, &t.open, &t.filter) {
+                rows.push(Row::Entry(e));
+                if e.dir || !t.open.contains(&e.path) || outline::lang_of(&e.path).is_none() {
+                    continue;
+                }
+                match outlines.get(&e.path) {
+                    Some((stamp, o)) => {
+                        if *stamp != e.modified {
+                            want.push((e.path.clone(), e.modified));
+                        }
+                        match &**o {
+                            Ok(o) => {
+                                let n = rows.len();
+                                sym_rows(o, &e.path, None, &e.path, e.depth + 1, &mut Vec::new(), &t.open, &mut rows);
+                                if rows.len() == n {
+                                    rows.push(note(e, "no functions or calls found"));
+                                }
+                            }
+                            Err(err) => rows.push(note(e, err.clone())),
+                        }
+                    }
+                    None => {
+                        want.push((e.path.clone(), e.modified));
+                        rows.push(note(e, "reading its functions…"));
+                    }
+                }
+            }
+        }
+        for (rel, stamp) in want {
+            if !t.outlining.lock().unwrap().insert(rel.clone()) {
+                continue;
+            }
+            let Some(lang) = outline::lang_of(&rel) else { continue };
+            let (slot, busy, key) = (t.outlines.clone(), t.outlining.clone(), rel.clone());
+            self.backend.query(Query::ReadFile { path: format!("{base}/{rel}") }, ctx, move |r: Result<FileText, String>| {
+                let o = r.map(|f| outline::outline(&f.text, lang));
+                slot.lock().unwrap().insert(key.clone(), (stamp, Arc::new(o)));
+                busy.lock().unwrap().remove(&key);
+            });
+        }
         let filtering = !t.filter.trim().is_empty();
         let open_paths: HashSet<&str> = self.docs.iter().map(|d| d.path.as_str()).collect();
         let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-        if let Some(i) = scroll_to.and_then(|rel| rows.iter().position(|e| e.path == rel)) {
+        if let Some(i) = scroll_to.and_then(|rel| rows.iter().position(|r| matches!(r, Row::Entry(e) if e.path == rel))) {
             area = area.vertical_scroll_offset((i as f32 - 3.0).max(0.0) * ROW_H);
         }
         let reading = t.reading.lock().unwrap().clone();
         area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
             for i in range {
-                let e = rows[i];
+                let e = match &rows[i] {
+                    Row::Entry(e) => *e,
+                    Row::Sym(s) => {
+                        sym_row(ui, i, s, &base, &t.open, &mut todo);
+                        continue;
+                    }
+                };
                 let full = format!("{base}/{}", e.path);
                 let (r, resp) = super::table_row(ui, i, ROW_H);
                 let x0 = r.left() + 6.0 + f32::from(e.depth) * INDENT;
@@ -403,6 +584,15 @@ impl Ide {
                     let shut = !filtering && !t.open.contains(&e.path);
                     let arrow = if e.link { "↪" } else if shut { "▸" } else { "▾" };
                     ui.painter().text(egui::pos2(x + 5.0, r.center().y), egui::Align2::CENTER_CENTER, arrow, egui::FontId::proportional(12.0), theme::text_strong());
+                } else if outline::lang_of(&e.path).is_some() {
+                    // A source file opens into its functions; its row still opens it.
+                    let shut = !t.open.contains(&e.path);
+                    let ar = egui::Rect::from_center_size(egui::pos2(x + 5.0, r.center().y), egui::vec2(16.0, ROW_H));
+                    let a = ui.interact(ar, resp.id.with("open"), egui::Sense::click());
+                    ui.painter().text(ar.center(), egui::Align2::CENTER_CENTER, if shut { "▸" } else { "▾" }, egui::FontId::proportional(12.0), theme::text_strong());
+                    if a.on_hover_text(if shut { "show its functions and what they call" } else { "hide its functions" }).clicked() {
+                        todo.push(Do::Toggle(e.path.clone()));
+                    }
                 }
                 x += 14.0;
                 let (g, c) = super::file_glyph(&e.path, e.dir);
@@ -443,8 +633,13 @@ impl Ide {
                         if ui.button(if t.open.contains(&e.path) { "Close" } else { "Open" }).clicked() {
                             todo.push(Do::Toggle(e.path.clone()));
                         }
-                    } else if ui.button("Open").clicked() {
-                        todo.push(Do::Open(full.clone()));
+                    } else {
+                        if ui.button("Open").clicked() {
+                            todo.push(Do::Open(full.clone()));
+                        }
+                        if outline::lang_of(&e.path).is_some() && ui.button(if t.open.contains(&e.path) { "Hide its functions" } else { "Show its functions" }).clicked() {
+                            todo.push(Do::Toggle(e.path.clone()));
+                        }
                     }
                     if ui.button(if picked { "Unpick" } else { "Pick" }).clicked() {
                         todo.push(Do::Pick(e.path.clone(), !picked));
@@ -503,6 +698,11 @@ impl Ide {
                 }
                 Do::Open(full) => {
                     self.open(full, ctx);
+                    self.bring(Tab::Editor);
+                }
+                Do::OpenAt(full, line) => {
+                    self.open(full.clone(), ctx);
+                    self.goto = Some((full, line));
                     self.bring(Tab::Editor);
                 }
                 Do::Explore(a) => {

@@ -15,6 +15,7 @@ pub(crate) mod find;
 pub(crate) mod library;
 pub(crate) mod manuscript;
 pub(crate) mod modes;
+pub(crate) mod outline;
 pub(crate) mod prose;
 pub(crate) mod qmd;
 pub(crate) mod rcall;

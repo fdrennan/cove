@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-22 00:01Z · Tree opens source files further: the ▸ beside an R, Python, Rust, JavaScript/TypeScript, Go, Julia or shell file lists the functions it defines, each function lists the calls it makes, and a call to a function in the same file opens into that function's calls. Click any of them to open the file at that line.
 - 2026-12-21 01:11Z · The desktop app on Linux no longer stops responding when a project's site opens in App: a busy page (a Shiny site's live connection, an animation) used to hold Cove's window until the system offered to force quit it.
 - 2026-12-21 00:43Z · Format and Check in the editor's bar have icons like the buttons beside them: a wand for Format, lines with a tick for Check.
 - 2026-12-20 19:30Z · The agent menu lists other coding agents under "Other coding agents · your sign-in": Codex, Gemini CLI, OpenCode, Qwen Code, GitHub Copilot, Cline, Goose and Claude Code, installed on first use. One thread can move between them, and the agent that picks it up is told what the others did.

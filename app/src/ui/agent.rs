@@ -1051,12 +1051,12 @@ impl AgentPane {
         // are spent: the next message starts typed.
         let typed = crate::ui::agent::spoken::mark(&typed, &std::mem::take(&mut self.spoken));
         let names: Vec<&str> = paths.iter().map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
-        let prompt = with_attachments(&crate::ui::agent::spoken::for_agent(&typed), &paths);
+        let mut prompt = with_attachments(&crate::ui::agent::spoken::for_agent(&typed), &paths);
         // Add text attachments as inline content: large pastes that became
         // file attachments are included directly in the prompt.
         if !texts.is_empty() {
             let text_list: String = texts.iter().enumerate().map(|(i, t)| {
-                format!("\n\n--- Text Attachment {i+1} ---\n\n{}", t)
+                format!("\n\n--- Text Attachment {} ---\n\n{t}", i + 1)
             }).collect();
             prompt = format!("{prompt}{text_list}");
         }
@@ -2616,12 +2616,10 @@ impl AgentPane {
         let mut drop = None;
         ui.horizontal_wrapped(|ui| {
             for (i, a) in list.iter().enumerate() {
-                // Text attachments show differently: no thumbnail, just the name.
-                let has_thumb = a.thumb.is_some();
                 egui::Frame::new().fill(theme::surface_hi()).corner_radius(99).inner_margin(egui::Margin { left: 10, right: 4, top: 3, bottom: 3 }).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // Images show a thumbnail, text attachments don't.
-                        if has_thumb {
+                        // Images show a thumbnail; text attachments have none.
+                        if let Some(tex) = &a.thumb {
                             ui.add(egui::Image::new((tex.id(), thumb_size(tex, 72.0, 48.0))).corner_radius(4));
                         }
                         if a.path.is_none() && a.error.is_none() {
