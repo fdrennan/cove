@@ -349,7 +349,7 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     // should feel a bit like chrome, no more feeling like rstudio").
     v.menu_corner_radius = egui::CornerRadius::same(10);
     v.window_shadow = egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(shade) };
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(shade * 3 / 4) };
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(shade / 4 * 3) };
     v.extreme_bg_color = ground();
     v.faint_bg_color = surface();
     v.code_bg_color = surface();
@@ -932,21 +932,13 @@ pub fn tool_sep(ui: &mut egui::Ui) {
     ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pane_brd()));
 }
 
-/// The maximize / restore control at a pane's top right, drawn rather than
-/// borrowed from a font: one box when it would zoom, two when it would restore.
+/// The maximize / restore control at a pane's top right: one window when it
+/// would zoom, two when it would restore. The bar's own size, like the
+/// open-in-a-page button beside it (they differed; operator, 2026-12-20).
 pub fn zoom_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(20.0, 18.0), Sense::click());
-    let c = if resp.hovered() { text_strong() } else { hush() };
-    let s = Stroke::new(1.0, c);
-    let p = ui.painter();
-    if zoomed {
-        p.rect_stroke(Rect::from_center_size(r.center() + egui::vec2(-1.5, 1.5), egui::vec2(8.0, 7.0)), 0.0, s, egui::StrokeKind::Inside);
-        p.rect_stroke(Rect::from_center_size(r.center() + egui::vec2(1.5, -1.5), egui::vec2(8.0, 7.0)), 0.0, s, egui::StrokeKind::Inside);
-    } else {
-        p.rect_stroke(Rect::from_center_size(r.center(), egui::vec2(10.0, 9.0)), 0.0, s, egui::StrokeKind::Inside);
-        p.hline((r.center().x - 5.0)..=(r.center().x + 5.0), r.center().y - 2.5, s);
-    }
-    resp.on_hover_text(if zoomed { "restore all panes (Ctrl+Shift+0)" } else { "zoom this pane" }).clicked()
+    use crate::ui::kit::icons::Glyph;
+    let (g, tip) = if zoomed { (Glyph::Unzoom, "restore all panes (Ctrl+Shift+0)") } else { (Glyph::Zoom, "zoom this pane") };
+    crate::ui::kit::bar::glyph(ui, g, tip, true).clicked()
 }
 
 #[cfg(test)]

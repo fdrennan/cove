@@ -75,15 +75,31 @@ if [ -f "$log" ] && [ "$(wc -c <"$log")" -gt 2097152 ]; then
   tail -c 1048576 "$log" >"$log.tmp" && mv -f "$log.tmp" "$log"
 fi
 mark INFO "up · ${APP_LANGUAGE:-app} · port $APP_PORT"
-# The app's own exit is said too: a crash leaves "exited 1" as the log's last
-# line. down.sh stops the whole group, this shell with it, so a stop is not.
-setsid nohup bash -c '.cove/run.sh; rc=$?; printf "%s %-7s [cove] exited %s\n" "$(date -u "+%Y-%m-%d %H:%M:%S")" "$([ "$rc" = 0 ] && echo INFO || echo ERROR)" "$rc"' >>"$log" 2>&1 </dev/null 9>&- &
+# The app's own exit is said too. An app that had answered is started again,
+# after 2 s and then longer each time it dies young, up to 60 s: a crash took a
+# public site down until somebody noticed (2026-12-19). One that never answered
+# stays down, and Up says why. down.sh stops the whole group, this shell with
+# it, so a stop is not an exit.
+rm -f .cove/run/answered
+setsid nohup bash -c '
+say() { printf "%s %-7s [cove] %s\n" "$(date -u "+%Y-%m-%d %H:%M:%S")" "$1" "$2"; }
+wait_s=2
+while :; do
+  t0=$(date +%s)
+  .cove/run.sh; rc=$?
+  [ -e .cove/run/answered ] || { say "$([ "$rc" = 0 ] && echo INFO || echo ERROR)" "exited $rc"; exit "$rc"; }
+  [ $(( $(date +%s) - t0 )) -lt 60 ] || wait_s=2
+  say ERROR "exited $rc - restarting in $wait_s s"
+  sleep "$wait_s"
+  wait_s=$(( wait_s < 30 ? wait_s * 2 : 60 ))
+done' >>"$log" 2>&1 </dev/null 9>&- &
 echo $! >.cove/run/app.pid
 echo "up: started pid $(cat .cove/run/app.pid), log .cove/run/app.log"
 
 wait_s="${WAIT:-600}"
 for ((i = 0; i < wait_s; i++)); do
   if healthy; then
+    : >.cove/run/answered
     mark SUCCESS "answering on 127.0.0.1:$APP_PORT after $i s"
     echo "up: serving on 127.0.0.1:$APP_PORT after $i s"
     exit 0

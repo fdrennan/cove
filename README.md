@@ -9,6 +9,8 @@
 <a href="https://cove.ndexr.io">Sign in and build</a> ·
 <a href="#run-your-own">Run your own</a> ·
 <a href="#the-long-read">The long read</a> ·
+<a href="https://ndexr.io/compare/">Compare</a> ·
+<a href="https://ndexr.io/self-host-shiny/">Host a Shiny app</a> ·
 MIT licence
 </p>
 
@@ -459,5 +461,11 @@ affiliated with or endorsed by Posit.
 
 ## Licence
 
-MIT, see `LICENSE`. Third-party fonts, libraries and marks keep their own
-licences, listed there.
+MIT, see `LICENSE`.
+
+Third-party files keep their own licences: the fonts in app/assets/fonts
+(SIL OFL 1.1 and the Bitstream Vera licence, texts beside them), the browser
+libraries in app/templates/starters/_node/static/vendor (MIT, see its
+README.md) and the framework marks in app/assets/frameworks (see SOURCES.md). The Rust crates
+Cove is built from, and the fonts' full licence texts, are in
+`app/THIRD-PARTY-NOTICES.txt`.

@@ -8,15 +8,26 @@ cd "$(dirname "$0")"
 # Started again whenever server.jl changes.
 stamp() { stat -c %Y server.jl 2>/dev/null || true; }
 child=
+backoff=2
 trap '[ -n "$child" ] && kill "$child" 2>/dev/null; exit 0' TERM INT
 while :; do
   seen="$(stamp)"
+  started=$(date +%s)
   julia --startup-file=no server.jl &
   child=$!
   while [ "$(stamp)" = "$seen" ] && kill -0 "$child" 2>/dev/null; do sleep 1; done
   kill "$child" 2>/dev/null || true
-  wait "$child" 2>/dev/null || true
-  # Stopped by itself, with nothing changed: wait for the save that fixes it.
-  while [ "$(stamp)" = "$seen" ]; do sleep 1; done
+  rc=0; wait "$child" 2>/dev/null || rc=$?
+  # Stopped by itself, with nothing changed: start it again, waiting longer each
+  # time it dies young (2 s to 60 s), and at once when a save changes it. It used
+  # to wait for a save, which left repo.ndexr.io down for ten hours (2026-12-19).
+  if [ "$(stamp)" = "$seen" ]; then
+    [ $(( $(date +%s) - started )) -lt 60 ] || backoff=2
+    printf '%s ERROR   [run] the server exited (status %s) - restarting in %s s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$rc" "$backoff"
+    for _ in $(seq "$backoff"); do [ "$(stamp)" = "$seen" ] || break; sleep 1; done
+    backoff=$(( backoff < 30 ? backoff * 2 : 60 ))
+    [ "$(stamp)" != "$seen" ] || continue
+  fi
+  backoff=2
   printf '%s INFO    [run] server.jl changed - restarting\n' "$(date -u '+%Y-%m-%d %H:%M:%S')"
 done

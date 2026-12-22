@@ -911,6 +911,30 @@ fn current_release(ctx: &Ctx) -> (String, PathBuf, PathBuf) {
     (String::new(), ctx.exe.clone(), ctx.web.clone())
 }
 
+/// Why no newer build is coming, for an admin: what onprem/run.sh wrote when
+/// the source stopped building, once it has lasted 15 minutes (a half-typed
+/// edit is over sooner). "" for everyone else and whenever builds go through.
+fn paused_releases(ctx: &Ctx, user: &str) -> String {
+    let root = std::env::var_os("COVE_RELEASES_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/local/lib/cove"));
+    let Ok(text) = std::fs::read_to_string(root.join("build-status.json")) else { return String::new() };
+    if !(is_admin(ctx, user) || ndexr_admin_cached(user)) {
+        return String::new();
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    paused_words(&text, now)
+}
+
+fn paused_words(status: &str, now: i64) -> String {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(status) else { return String::new() };
+    let mins = (now - v["since"].as_i64().unwrap_or(now)) / 60;
+    if mins < 15 {
+        return String::new();
+    }
+    let long = if mins < 120 { format!("{mins} minutes") } else { format!("{} hours", mins / 60) };
+    let s = |k: &str| v[k].as_str().unwrap_or_default().trim().to_owned();
+    format!("No new Cove for {long}. {} ({}): {}", s("why"), s("commit"), s("error"))
+}
+
 /// The account a person's sessions run as: their own, unless run-as says.
 fn account_for(ctx: &Ctx, user: &str) -> Result<Account, String> {
     let as_ = ctx.conf.run_as.get(user).map(String::as_str).unwrap_or(user);
@@ -3731,7 +3755,7 @@ fn handle(ctx: &Ctx, req: Request) {
                         let since = q.trim_start_matches('?').split('&').find_map(|kv| kv.strip_prefix("since=")).unwrap_or("").to_owned();
                         let notes = crate::ui::release::notes(&news, &running, &current);
                         let since_notes = if since.is_empty() { Vec::new() } else { crate::ui::release::notes(&news, &since, &running) };
-                        let body = serde_json::json!({ "running": running, "current": current, "newer": !current.is_empty() && running != current, "notes": notes, "since_notes": since_notes });
+                        let body = serde_json::json!({ "running": running, "current": current, "newer": !current.is_empty() && running != current, "notes": notes, "since_notes": since_notes, "paused": paused_releases(ctx, &user) });
                         Response::from_data(body.to_string().into_bytes()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()).with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
                     }
                     // Cove's Recent menu (recents.rs): the person's Cove
@@ -4035,6 +4059,15 @@ mod harness;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_paused_build_is_said_after_fifteen_minutes() {
+        let st = r#"{"since":1000,"why":"The source does not compile","commit":"abc+dirty","error":"error[E0425]: x"}"#;
+        assert_eq!(super::paused_words(st, 1000 + 14 * 60), "");
+        assert_eq!(super::paused_words(st, 1000 + 20 * 60), "No new Cove for 20 minutes. The source does not compile (abc+dirty): error[E0425]: x");
+        assert!(super::paused_words(st, 1000 + 8 * 3600).starts_with("No new Cove for 8 hours."));
+        assert_eq!(super::paused_words("half a fi", 9999), "");
+    }
+
 
     #[test]
     fn one_spelling_per_folder() {

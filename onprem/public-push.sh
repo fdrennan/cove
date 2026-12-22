@@ -31,6 +31,13 @@ remote="${COVE_PUBLIC_REMOTE:-git@github.com:fdrennan/cove.git}"
 mkdir -p "$state"
 say() { echo "$(date -u +%FT%TZ) $*" >>"$log"; }
 
+# The export is the working tree: while it does not build (run.sh writes this
+# file), GitHub keeps the last source that did. The next release pushes.
+if [[ -e "$state/build-status.json" ]]; then
+  say "skipped $id: the source does not build at the moment"
+  exit 0
+fi
+
 version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$here/app/Cargo.toml" | head -1)"
 branch="v$version"
 exec 9>"$state/public.lock"

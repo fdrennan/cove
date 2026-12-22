@@ -83,6 +83,37 @@ build_linux() {
 # day after the guided setup had replaced it). Every Linux arch, published
 # when Cargo.toml's version is not on the feed yet: bumping the version is
 # the whole of shipping to the installer.
+# A version nobody moves is an update nobody gets: a desktop compares versions
+# only, and 0.1.47 stood from 2026-11-30 to 2026-12-22 while 130 commits went
+# to the browser alone. So when WHATSNEW.md has lines from after the feed's
+# last release, and that release is a day old, this release is the next patch
+# version. The save it makes is an ordinary one: run.sh builds it, and the
+# feed lane it fires publishes it.
+next_version_if_stale() {
+  local v on at newest next
+  v="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$app/Cargo.toml" | head -1)"
+  read -r on at < <(curl -fsS --max-time 15 "https://repo.ndexr.io/ndexr/cove/linux-x86_64/latest/release.json" 2>/dev/null |
+    python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(r["version"], r["published_at"][:16].replace("T"," "))' 2>/dev/null) || return 1
+  [[ "$on" == "$v" && -n "$at" ]] || return 1
+  (( $(date -u +%s) - $(date -u -d "$at" +%s) >= 86400 )) || return 1
+  newest="$(sed -n 's/^- \(20[0-9-]*\)[ T]\([0-9:]*\)Z .*/\1 \2/p' "$app/WHATSNEW.md" | sort | tail -1)"
+  [[ "$newest" > "$at" ]] || return 1
+  next="${v%.*}.$(( ${v##*.} + 1 ))"
+  python3 -I - "$app" "$v" "$next" <<'PY' || return 1
+import os, re, sys
+app, v, new = sys.argv[1:]
+for name, pat in (("Cargo.lock", r'(name = "cove"\nversion = ")%s"'), ("Cargo.toml", r'(?m)^(version *= *")%s"')):
+    p = os.path.join(app, name)
+    text, n = re.subn(pat % re.escape(v), r'\g<1>%s"' % new, open(p).read(), count=1)
+    if n != 1:
+        sys.exit("no version %s in %s" % (v, name))
+    with open(p + ".part", "w") as f:
+        f.write(text)
+    os.replace(p + ".part", p)
+PY
+  echo "$next"
+}
+
 feed() {
   # Every platform built here, each published when it is behind Cargo.toml's
   # version (operator, 2026-11-26: "github repo branch must always equal
@@ -94,7 +125,11 @@ feed() {
     on="$(curl -fsS "https://repo.ndexr.io/ndexr/cove/$p/latest/release.json" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
     [[ "$on" == "$v" ]] || behind+=("$p")
   done
-  [[ ${#behind[@]} -eq 0 ]] && { echo "the feed has $v on every platform built here"; return 0; }
+  if [[ ${#behind[@]} -eq 0 ]]; then
+    if on="$(next_version_if_stale)"; then echo "the feed has $v; moved to $on for what is new since, published by the release that makes"
+    else echo "the feed has $v on every platform built here"; fi
+    return 0
+  fi
   for p in "${behind[@]}"; do
     case $p in
       linux-x86_64) build_linux || { echo "the x86_64 build of $v failed"; return 1; } ;;

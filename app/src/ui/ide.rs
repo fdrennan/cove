@@ -11544,6 +11544,12 @@ impl Ide {
 
     /// Step into a domain: its folder in Files, its module.r in Source, the
     /// consoles working there, and the site itself, live, in the Viewer.
+    /// The file in front in the editor.
+    #[cfg(target_os = "linux")]
+    pub fn front_path(&self) -> Option<&str> {
+        self.docs.get(self.cur).map(|d| d.path.as_str())
+    }
+
     pub fn open_domain(&mut self, d: DomainInfo, ctx: &egui::Context) {
         self.ndexr_open = false;
         self.recent_hosts.retain(|h| *h != d.host);

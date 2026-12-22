@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Third-party files keep their own licences: the fonts in app/assets/fonts
-(SIL OFL 1.1 and the Bitstream Vera licence, texts beside them), the browser
-libraries in app/templates/starters/_node/static/vendor (MIT, see its
-README.md) and the framework marks in app/assets/frameworks (see SOURCES.md).

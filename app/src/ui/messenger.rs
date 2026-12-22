@@ -307,7 +307,9 @@ impl Messenger {
         let ctx = &root.ctx().clone();
         self.poll(ctx);
         let inbox = self.shared.inbox();
-        if look::narrow(root) {
+        // The strip in a short pane too: docked in a low window, the rail's
+        // last tabs fell below its edge (operator, 2026-12-20).
+        if look::narrow(root) || root.available_height() < 400.0 {
             egui::Panel::top("rail-strip")
                 .resizable(false)
                 .frame(egui::Frame::new().fill(look::rail()).inner_margin(egui::Margin::symmetric(4, 4)).stroke(egui::Stroke::new(1.0, look::line())))

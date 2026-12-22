@@ -11,7 +11,11 @@
 # signed everyone out (operator, 2026-10-18).
 [Unit]
 Description=cove.ndexr.io for every ndexr user (cove multiuser, live from source)
-After=network-online.target
+# The binary links the stack's libraries, so at boot it waits for the stack's
+# mount: without this it started 9 s before it and failed 4 times
+# (2026-12-22). Wants, not Requires: remounting the stack must not stop Cove.
+Wants=opt-ndexr-stack.mount
+After=network-online.target opt-ndexr-stack.mount
 
 [Service]
 Type=simple

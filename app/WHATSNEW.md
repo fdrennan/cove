@@ -5,6 +5,10 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-22 23:31Z · A site that crashes starts again by itself: a new project's server is restarted after 2 seconds, then at growing gaps up to a minute, in place of staying down until its next save.
+- 2026-12-22 23:31Z · Messages fits its window when you drag it smaller, and shows its tabs across the top when it is docked in a low pane; its right side and last tabs were cut off.
+- 2026-12-22 23:31Z · The two buttons at a pane's top right, zoom and open in a page of its own, are the same size.
+- 2026-12-22 23:31Z · Admins see a line across the top when Cove's own updates have stopped, with since when and why.
 - 2026-12-22 14:55Z · When an agent turn cannot start, Cove shows the reason the platform gave (the end of it, if it is long) in place of a bare "did not start (status 1)".
 - 2026-12-22 00:01Z · Tree opens source files further: the ▸ beside an R, Python, Rust, JavaScript/TypeScript, Go, Julia or shell file lists the functions it defines, each function lists the calls it makes, and a call to a function in the same file opens into that function's calls. Click any of them to open the file at that line.
 - 2026-12-21 01:11Z · The desktop app on Linux no longer stops responding when a project's site opens in App: a busy page (a Shiny site's live connection, an animation) used to hold Cove's window until the system offered to force quit it.

@@ -1,33 +1,36 @@
-//! Recording the Cove window (docs/broadcast.md, phase 1; operator,
-//! 2026-12-17: "what about being able to use the desktop app to record the
-//! screen or screencast").
+//! Recording the Cove window, and streaming it live to YouTube, Twitch or any
+//! RTMP server (docs/broadcast.md; operator, 2026-12-17: "what about being able
+//! to use the desktop app to record the screen or screencast"; 2026-12-22:
+//! "focus on building into cove streaming and recording for youtube/twitch").
 //!
 //! The stack's FFmpeg grabs Cove's own X11 window - the panels and the App
-//! panel's webview together, as the person sees them - and writes an H.264
-//! MP4 into ~/Videos/Cove. Only this window: no other app, no desktop, no
-//! portal dialog. Cove forces X11 on Linux (main.rs, the webview needs it), so
-//! this works on an X11 session and on Wayland through XWayland alike.
+//! panel's webview together, as the person sees them. Only this window: no
+//! other app, no desktop, no portal dialog. Cove forces X11 on Linux (main.rs,
+//! the webview needs it), so this works on an X11 session and on Wayland
+//! through XWayland alike.
 //!
-//! The MP4 is fragmented: if Cove or FFmpeg dies mid-recording, what was
-//! written up to then still plays.
+//! A `Cast` is one encoder (encode.rs) and the sinks it feeds (fan.rs): a
+//! recording is a cast with a file, a stream is one with places to send to,
+//! and a stream that is also kept is both. Everything is held `DELAY` before it
+//! leaves, so hiding the screen takes back what had just been on it.
 
-use std::io::Write;
+pub mod encode;
+pub mod fan;
+pub mod keys;
+
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The FFmpeg the recording runs on: 8.0.3 carries x11grab and libx264
-/// (verified on CVMFS revision 126).
-const FFMPEG: &str = "FFmpeg/8.0.3-GCCcore-13.3.0";
+use encode::Now;
+use fan::{Make, Sink, State};
 
-pub struct Recording {
-    child: Child,
-    pub path: PathBuf,
-    log: PathBuf,
-    pub started: Instant,
-    /// What the script said it records (its first line), once it has said.
-    sound: Option<String>,
-}
+/// How long everything waits before it is sent or saved.
+pub const DELAY: Duration = Duration::from_secs(4);
+/// After a hide, how long the encoder may still hold frames from before it.
+const SETTLE: Duration = Duration::from_millis(1500);
 
 /// Where recordings go: ~/Videos/Cove.
 pub fn dir() -> Option<PathBuf> {
@@ -54,130 +57,160 @@ impl Default for Sound {
     }
 }
 
-/// Start recording X11 window `window` (Cove's own), with the sound asked for.
-///
-/// The script finds the sound sources itself and says on its first line what
-/// it found (`sound: mic + computer`, `sound: none (...)`), which `sound()`
-/// reads: asked-for is not got, and the bar shows what is being recorded. A
-/// source that is not there is left out rather than failing the recording -
-/// no microphone, or an FFmpeg built before the stack's had sound input
-/// (FFmpeg 8.0.3 gained --enable-libpulse 2026-12-18). Where the default
-/// "microphone" is itself the output's monitor (a desktop with no microphone),
-/// it is the computer's sound, not a second source. `COVE_RECORD_SINK` names
-/// another output to record (a virtual sink); `COVE_FFMPEG` another ffmpeg.
-pub fn start(window: u64, sound: Sound) -> Result<Recording, String> {
-    let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or("Recording needs an X display (DISPLAY is not set).")?;
-    let use_sh = crate::host::use_sh().ok_or("Recording uses the ndexr stack's FFmpeg, and the stack is not on this machine (/opt/ndexr/stack).")?;
-    let dir = dir().ok_or("HOME is not set.")?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(format!("cove-{}.mp4", local_stamp()));
-    let log = std::env::temp_dir().join(format!("cove-record-{}.log", std::process::id()));
-    let err = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-    let child = Command::new("bash")
-        .arg("-c")
-        .arg(SCRIPT)
-        .arg("cove-record")
-        .arg(&display)
-        .arg(&path)
-        .arg(format!("{window:#x}"))
-        .env("COVE_REC_USE", &use_sh)
-        .env("COVE_REC_FFMPEG_MODULE", FFMPEG)
-        .env("COVE_REC_MIC", if sound.mic { "1" } else { "0" })
-        .env("COVE_REC_COMPUTER", if sound.computer { "1" } else { "0" })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(err)
-        .spawn()
-        .map_err(|e| format!("bash: {e}"))?;
-    Ok(Recording { child, path, log, started: Instant::now(), sound: None })
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Rate {
+    /// Whatever the picture needs: a file on this computer.
+    Quality,
+    /// This many kbit/s, always: what a live service asks for.
+    Constant(u32),
 }
 
-/// The recording, as one bash script: $1 the display, $2 the file, $3 the
-/// window. Video alone, or with one sound source, or two mixed (amix with
-/// normalize=0, so neither is halved). Every input timestamps by the wall
-/// clock, so sound and picture line up. No `set -u`: Lmod's `ml` under it
-/// returned 0 and put nothing on PATH (2026-12-18). Even dimensions for yuv420p: a window
-/// 1281 px wide is cropped by one.
-const SCRIPT: &str = r#"set +u
-. "$COVE_REC_USE" >/dev/null 2>&1
-ml "$COVE_REC_FFMPEG_MODULE" >/dev/null 2>&1
-ff="${COVE_FFMPEG:-ffmpeg}"
-command -v "$ff" >/dev/null || { echo "the stack has no $COVE_REC_FFMPEG_MODULE" >&2; exit 127; }
-src=(); said=()
-if [ "$COVE_REC_MIC$COVE_REC_COMPUTER" = 00 ]; then
-  why="sound off"
-elif ! "$ff" -hide_banner -devices 2>/dev/null | grep -q ' pulse '; then
-  why="this FFmpeg has no sound input; the stack's gets it with its next build"
-elif ! command -v pactl >/dev/null || ! pactl info >/dev/null 2>&1; then
-  why="no sound server (PulseAudio or PipeWire) answered"
-else
-  sink="${COVE_RECORD_SINK:-$(pactl get-default-sink 2>/dev/null)}"
-  mic="$(pactl get-default-source 2>/dev/null)"
-  case "$mic" in *.monitor) mic="";; esac
-  if [ "$COVE_REC_MIC" = 1 ] && [ -n "$mic" ]; then src+=("$mic"); said+=(mic); fi
-  if [ "$COVE_REC_COMPUTER" = 1 ] && [ -n "$sink" ]; then src+=("$sink.monitor"); said+=(computer); fi
-  why="no microphone found"
-  [ "$COVE_REC_MIC" = 1 ] || why="nothing to play from"
-fi
-args=(-f x11grab -thread_queue_size 512 -window_id "$3" -framerate 30 -draw_mouse 1 -i "$1")
-for s in "${src[@]}"; do args+=(-f pulse -thread_queue_size 1024 -i "$s"); done
-case ${#src[@]} in
-  0) out=(-map 0:v); echo "sound: none ($why)" >&2 ;;
-  1) out=(-map 0:v -map 1:a -c:a aac -b:a 160k); echo "sound: ${said[0]}" >&2 ;;
-  *) out=(-filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]" -map 0:v -map "[a]" -c:a aac -b:a 160k)
-     echo "sound: ${said[0]} + ${said[1]}" >&2 ;;
-esac
-exec "$ff" -hide_banner -nostats -loglevel error -y "${args[@]}" "${out[@]}"   -vf 'crop=trunc(iw/2)*2:trunc(ih/2)*2' -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -g 60   -movflags +frag_keyframe+empty_moov+default_base_moof "$2"
-"#;
+/// What to cast.
+#[derive(Clone)]
+pub struct Plan {
+    /// Cove's own X11 window.
+    pub window: u64,
+    /// The picture's size, fixed from start to end; the window is fitted in.
+    pub canvas: (u32, u32),
+    pub rate: Rate,
+    pub sound: Sound,
+    /// Into ~/Videos/Cove.
+    pub file: bool,
+    pub to: Vec<Target>,
+}
 
-impl Recording {
-    /// Err with FFmpeg's own words once it has exited on its own.
-    pub fn check(&mut self) -> Result<(), String> {
-        match self.child.try_wait() {
-            Ok(None) => Ok(()),
-            Ok(Some(st)) => Err(format!("Recording stopped ({st}): {}", self.why())),
-            Err(e) => Err(format!("Recording: {e}")),
+#[derive(Clone)]
+pub struct Target {
+    pub name: String,
+    pub url: String,
+    pub key: String,
+}
+
+/// A size as an encoder takes it: even both ways.
+pub fn even(w: f32, h: f32) -> (u32, u32) {
+    ((w.max(2.0) as u32) & !1, (h.max(2.0) as u32) & !1)
+}
+
+#[derive(Default)]
+struct Shared {
+    /// The running encoder's stdin.
+    stdin: Mutex<Option<ChildStdin>>,
+    now: Mutex<Now>,
+    /// Take back this much of what is held (hide).
+    cut: Mutex<Option<Duration>>,
+    stop: Mutex<bool>,
+    /// The encoder was asked to start again (the window changed size).
+    again: Mutex<bool>,
+    sound: Mutex<Option<String>>,
+    sinks: Mutex<Vec<(String, Arc<Mutex<State>>)>>,
+    error: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn tell(&self, text: &str) {
+        if let Some(i) = self.stdin.lock().unwrap().as_mut() {
+            let _ = i.write_all(text.as_bytes()).and_then(|()| i.flush());
         }
     }
+}
 
-    /// "mic + computer", "computer", "none (no microphone found)" - what
-    /// is going into the file, from the script's own first line.
-    pub fn sound(&mut self) -> Option<&str> {
-        if self.sound.is_none() {
-            let text = std::fs::read_to_string(&self.log).unwrap_or_default();
-            self.sound = text.lines().find_map(|l| l.strip_prefix("sound: ")).map(str::to_owned);
-        }
-        self.sound.as_deref()
-    }
+pub struct Cast {
+    shared: Arc<Shared>,
+    pub path: Option<PathBuf>,
+    pub started: Instant,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
-    fn why(&self) -> String {
-        let text = std::fs::read_to_string(&self.log).unwrap_or_default();
-        let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
-        last
-    }
-
-    /// Ask FFmpeg to finish ('q' on its stdin) and wait for it on another
-    /// thread, so the window never stalls; killed if it has not ended in 10 s.
-    /// The file plays either way (fragmented MP4).
-    pub fn stop(mut self) -> PathBuf {
-        if let Some(mut stdin) = self.child.stdin.take() {
-            let _ = stdin.write_all(b"q");
-        }
-        let path = self.path.clone();
-        std::thread::spawn(move || {
-            let until = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < until {
-                if !matches!(self.child.try_wait(), Ok(None)) {
-                    let _ = std::fs::remove_file(&self.log);
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+impl Cast {
+    /// Everything slow - finding FFmpeg, the encoder, the sound - is on the
+    /// cast's own thread, so the window never waits; what goes wrong there is
+    /// `check`'s answer.
+    pub fn start(plan: Plan) -> Result<Cast, String> {
+        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or("Recording needs an X display (DISPLAY is not set).")?;
+        let path = if plan.file {
+            let dir = dir().ok_or("HOME is not set.")?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            Some(dir.join(format!("cove-{}.mp4", local_stamp())))
+        } else {
+            None
+        };
+        let shared = Arc::new(Shared::default());
+        let started = Instant::now();
+        let (s, p) = (shared.clone(), path.clone());
+        let thread = std::thread::spawn(move || {
+            if let Err(e) = run(&s, &plan, &display, p, started) {
+                *s.error.lock().unwrap() = Some(e);
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-            let _ = std::fs::remove_file(&self.log);
         });
-        path
+        Ok(Cast { shared, path, started, thread: Some(thread) })
+    }
+
+    /// Err with FFmpeg's own words once it has ended on its own.
+    pub fn check(&self) -> Result<(), String> {
+        match self.shared.error.lock().unwrap().clone() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// "mic + computer", "none (no microphone found)": what is going in.
+    pub fn sound(&self) -> Option<String> {
+        self.shared.sound.lock().unwrap().clone()
+    }
+
+    /// Each place it goes and how that is going.
+    pub fn sinks(&self) -> Vec<(String, State)> {
+        self.shared.sinks.lock().unwrap().iter().map(|(n, s)| (n.clone(), s.lock().unwrap().clone())).collect()
+    }
+
+    /// Cover the picture and silence every sound, or show it again. Hiding
+    /// also takes back the last `back` of what has not left yet.
+    pub fn hide(&self, on: bool, back: Duration) {
+        let now = {
+            let mut n = self.shared.now.lock().unwrap();
+            if n.hidden == on {
+                return;
+            }
+            n.hidden = on;
+            *n
+        };
+        self.shared.tell(&now.commands());
+        if on {
+            *self.shared.cut.lock().unwrap() = Some(back);
+        }
+    }
+
+    /// Whether the picture is covered, by hand or by itself.
+    pub fn hidden(&self) -> bool {
+        self.shared.now.lock().unwrap().hidden
+    }
+
+    pub fn mute(&self, on: bool) {
+        let now = {
+            let mut n = self.shared.now.lock().unwrap();
+            n.muted = on;
+            *n
+        };
+        self.shared.tell(&now.commands());
+    }
+
+    /// The window has a new size: grab it again.
+    pub fn refit(&self) {
+        *self.shared.again.lock().unwrap() = true;
+        self.shared.tell("q");
+    }
+
+    fn end(&self) {
+        *self.shared.stop.lock().unwrap() = true;
+        self.shared.tell("q");
+    }
+
+    /// Finish: what is held still goes out, and the file is closed on the
+    /// cast's own thread, so the window never stalls.
+    pub fn stop(mut self) -> Option<PathBuf> {
+        self.end();
+        self.thread.take();
+        self.path.clone()
     }
 
     /// 0:42, 12:05, 1:02:09.
@@ -185,6 +218,123 @@ impl Recording {
         let s = self.started.elapsed().as_secs();
         if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
     }
+}
+
+/// Cove closing on a running cast: the file gets its ending before the
+/// process goes.
+impl Drop for Cast {
+    fn drop(&mut self) {
+        if let Some(t) = self.thread.take() {
+            self.end();
+            let until = Instant::now() + Duration::from_secs(5);
+            while !t.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// The file sink: a fragmented MP4 while it is written, so a crash leaves what
+/// was recorded, made an ordinary one when it is closed.
+fn to_file(path: &Path, ff: &str) -> Make {
+    let (path, ff) = (path.to_owned(), ff.to_owned());
+    Make {
+        name: "Recording".into(),
+        again: false,
+        secret: String::new(),
+        command: Box::new(move || {
+            let mut c = Command::new(&ff);
+            c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-stats_period", "0.5", "-y"])
+                .args(["-f", "mpegts", "-probesize", "2M", "-analyzeduration", "1000000", "-i", "pipe:0", "-map", "0:v", "-map", "0:a", "-c", "copy"])
+                .args(["-movflags", "+hybrid_fragmented+frag_keyframe", "-flush_packets", "1"])
+                .arg(&path);
+            Ok((c, None))
+        }),
+    }
+}
+
+fn run(s: &Arc<Shared>, plan: &Plan, display: &str, path: Option<PathBuf>, started: Instant) -> Result<(), String> {
+    let ff = encode::ffmpeg()?;
+    let encoder = encode::encoder(&ff);
+    let src = encode::sources(&ff, plan.sound);
+    *s.sound.lock().unwrap() = Some(src.words.clone());
+    let mut sinks = Vec::new();
+    if let Some(p) = &path {
+        sinks.push(Sink::start(to_file(p, &ff)));
+    }
+    for t in &plan.to {
+        sinks.push(Sink::start(keys::sink(&t.name, &t.url, &t.key, &ff)?));
+    }
+    *s.sinks.lock().unwrap() = sinks.iter().map(|k| (k.name.clone(), k.state.clone())).collect();
+    let (mut split, mut held) = (fan::Splitter::default(), fan::Held::new(DELAY));
+    let mut short = 0;
+    let ended = loop {
+        if *s.stop.lock().unwrap() {
+            break Ok(());
+        }
+        let begun = Instant::now();
+        let now = *s.now.lock().unwrap();
+        let mut child = match Command::new(&ff)
+            .args(encode::args(plan, display, &src, encoder, now, started.elapsed().as_secs_f64()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => break Err(format!("FFmpeg: {e}")),
+        };
+        *s.stdin.lock().unwrap() = child.stdin.take();
+        // Asked for between the start and now.
+        let late = *s.now.lock().unwrap();
+        if late != now {
+            s.tell(&late.commands());
+        }
+        if *s.stop.lock().unwrap() {
+            s.tell("q");
+        }
+        let said = child.stderr.take().map(|e| std::thread::spawn(move || last_words(e)));
+        split.restart();
+        let mut out = child.stdout.take();
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Some(n) = out.as_mut().and_then(|o| o.read(&mut buf).ok()).filter(|n| *n > 0) {
+            let t = Instant::now();
+            // Before what was just read goes in: it is from the same moment.
+            if let Some(back) = s.cut.lock().unwrap().take() {
+                held.cut(t, back, SETTLE);
+            }
+            for p in split.feed(&buf[..n]) {
+                held.push(p, t);
+            }
+            for p in held.due(t) {
+                sinks.iter_mut().for_each(|k| k.push(&p));
+            }
+        }
+        *s.stdin.lock().unwrap() = None;
+        fan::wait(&mut child, Duration::from_secs(5));
+        let why = said.and_then(|t| t.join().ok()).unwrap_or_default();
+        // A window being dragged to a new size ends the grab over and over;
+        // an FFmpeg that cannot run at all ends the same way, for longer.
+        let asked = std::mem::take(&mut *s.again.lock().unwrap());
+        short = if asked || begun.elapsed() > Duration::from_secs(5) { 0 } else { short + 1 };
+        if short >= 12 {
+            break Err(format!("Stopped: {}", if why.is_empty() { "FFmpeg ended" } else { &why }));
+        }
+        if short > 0 {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    };
+    for p in held.rest() {
+        sinks.iter_mut().for_each(|k| k.push(&p));
+    }
+    sinks.into_iter().for_each(Sink::finish);
+    ended
+}
+
+/// The last thing FFmpeg said that is not its answer to a command.
+fn last_words(e: impl Read) -> String {
+    use std::io::BufRead;
+    std::io::BufReader::new(e).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty() && !l.contains("Enter command:") && !l.contains("Command reply")).last().unwrap_or_default()
 }
 
 /// Now in local time, as a file name: 20261217-201530.
@@ -199,11 +349,4 @@ fn local_stamp() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn a_stamp_is_a_file_name() {
-        let s = super::local_stamp();
-        assert_eq!(s.len(), 15, "{s}");
-        assert!(s.chars().all(|c| c.is_ascii_digit() || c == '-'));
-    }
-}
+mod tests;

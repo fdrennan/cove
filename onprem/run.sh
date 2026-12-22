@@ -101,6 +101,58 @@ licence_gate() {
   return 1
 }
 
+# A BUILD THAT DOES NOT SHIP SAYS SO (2026-12-22). A save that did not compile
+# stopped every release for about 8 hours on Dec 21-22 and only build.log knew.
+# While the newest source has no release, $shared/build-status.json holds
+# since when, which commit and the first error: admins read it across the top
+# of Cove (release.rs), and after 15 minutes - longer than a half-typed edit
+# lasts - one referral is filed. The next good build clears it.
+paused="$state/build-status.json"
+mark_paused() {
+  local why="$1" from="$2" since err
+  since="$(jq -r '.since // empty' "$paused" 2>/dev/null)"
+  err="$(grep -m1 -E "^(error|FAIL|thread '.*panicked)" -A1 "$from" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+  jq -n --argjson since "${since:-$(date +%s)}" --arg why "$why" --arg commit "$(cat "$state/build-commit" 2>/dev/null)" --arg error "${err% }" \
+    '{since: $since, why: $why, commit: $commit, error: $error}' >"$paused.new" && mv -f "$paused.new" "$paused"
+  sudo -n install -m 644 -o root -g root "$paused" "$shared/build-status.json" 2>/dev/null
+}
+clear_paused() {
+  [[ -e "$paused" ]] || return 0
+  rm -f "$paused" "$state/build-status.filed"
+  sudo -n rm -f /usr/local/lib/cove/build-status.json
+  log "releases are moving again"
+}
+report_paused() {
+  [[ -e "$paused" && ! -e "$state/build-status.filed" ]] || return 0
+  (( $(date +%s) - $(jq -r .since "$paused") >= 900 )) || return 0
+  touch "$state/build-status.filed"
+  tell "Fix the source so Cove releases again: onprem/run.sh cannot ship what is in the working tree" \
+    "Nobody gets a newer Cove until this clears, and every later save waits behind it" \
+    "$(jq -r '"\(.why) at \(.commit): \(.error)"' "$paused")"
+}
+# One referral to this domain; the same ask while it is open files nothing.
+tell() {
+  (cd "$here" && POSTGRES_HOST="${POSTGRES_HOST:-127.0.0.1}" /usr/local/bin/ndexr refer --to cove.ndexr.io --severity high \
+    --ask "$1" --why "$2" --evidence "$3") >>"$state/tell.log" 2>&1 && log "filed: $1" || log "could not file: $1 - see $state/tell.log"
+}
+# Every test, after the release rather than before it: 681 tests exist and only
+# the atlas's hold a release. In the background at the lowest priority, one run
+# at a time and at most one in six hours. A failure is filed, nothing is held.
+all_tests() {
+  exec 8>"$state/all-tests.lock"
+  flock -n 8 || return 0
+  [[ -z "$(find "$state/all-tests.log" -mmin -360 2>/dev/null)" ]] || return 0
+  local t0=$SECONDS
+  if CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$state/test-target" cargo_ test --manifest-path "$app/Cargo.toml" --bin cove -- --test-threads=4 >"$state/all-tests.log" 2>&1; then
+    log "all tests passed in $((SECONDS - t0))s: $(grep -m1 '^test result' "$state/all-tests.log")"
+    return 0
+  fi
+  log "tests failed in $((SECONDS - t0))s - see $state/all-tests.log"
+  tell "Fix the failing Cove tests: cargo test --bin cove (log in ~/.local/state/cove-onprem/all-tests.log)" \
+    "The release is out with these failing; a behaviour they protect may have broken" \
+    "$(cat "$state/build-commit" 2>/dev/null): $(grep -E '^(error|test .*FAILED|test result)' "$state/all-tests.log" | head -8 | tr '\n' ';' | cut -c1-700)"
+}
+
 build() {
   notices
   # What this build compiles, named once, at its start: the commit, and
@@ -126,16 +178,24 @@ build() {
   grep -E '^(error|warning: unused)' -A5 "$state/build.log"
   local out="$target/onprem/cove"
   # Held before it replaces anything, so nothing can publish it later.
-  if [[ $rc -eq 0 && -x "$out" ]] && { ! guard || ! licence_gate; }; then
+  if [[ $rc -eq 0 && -x "$out" ]] && ! guard; then
+    mark_paused "The atlas tests fail" "$state/guard.log"
+    log "build held after $((SECONDS - t0))s — keeping the running server"
+    return 1
+  fi
+  if [[ $rc -eq 0 && -x "$out" ]] && ! licence_gate; then
+    mark_paused "The licence check fails" "$state/compliance.log"
     log "build held after $((SECONDS - t0))s — keeping the running server"
     return 1
   fi
   if [[ $rc -eq 0 && -x "$out" ]]; then
     cp "$out" "$bin.new" && mv "$bin.new" "$bin" && touch -r "$state/build-started" "$bin.stamp"
     log "built in $((SECONDS - t0))s"
+    clear_paused
     build_web
     return 0
   fi
+  mark_paused "The source does not compile" "$state/build.log"
   log "build failed after $((SECONDS - t0))s — keeping the running server"
   return 1
 }
@@ -189,6 +249,7 @@ publish() {
   publish_claude
   publish_rust
   publish_seeds </dev/null >/dev/null 2>&1 &
+  ( renice -n 19 "$BASHPID" >/dev/null 2>&1; all_tests ) </dev/null &
 }
 # Releases no process runs and that are not among the newest five go; one a
 # session still runs stays however old it is.
@@ -350,6 +411,7 @@ touch -d '1970-01-01' "$bin.stamp" 2>/dev/null || touch "$bin.stamp"
 build || [[ -x "$bin" ]] || { log "no binary to serve"; exit 1; }
 serve
 while sleep 2; do
+  report_paused
   if ! alive; then
     log "server exited — restarting"
     serve

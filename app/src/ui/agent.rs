@@ -678,7 +678,7 @@ pub fn internal_note(ui: &mut egui::Ui, hide: bool) -> bool {
 /// The model menu for a default (setup and Settings): "Automatic" - the
 /// order above - and every model the picker offers.
 pub fn default_model_menu(ui: &mut egui::Ui, model: &mut String) {
-    ui.selectable_value(model, String::new(), RichText::new("Automatic · internal models first, then yours").strong());
+    ui.selectable_value(model, String::new(), RichText::new("Automatic · internal models first, then yours").strong().color(theme::text_strong()));
     ui.separator();
     model_menu(ui, model);
 }

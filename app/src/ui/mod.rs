@@ -9,6 +9,8 @@ pub(crate) mod connect;
 pub(crate) mod claude_link;
 pub(crate) mod credentials;
 pub(crate) mod openai;
+#[cfg(target_os = "linux")]
+pub(crate) mod golive;
 pub(crate) mod posit;
 pub(crate) mod sites;
 pub(crate) mod ide;

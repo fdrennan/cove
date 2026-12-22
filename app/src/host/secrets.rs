@@ -785,6 +785,24 @@ pub fn holds(kind: &str) -> bool {
     s.login != AwsLogin::None && matches!(get(&s, kind, false), Ok(Some(_)))
 }
 
+/// A value kept beside the keys under `kind`, for a part of Cove that keeps
+/// its own shape (broadcast/keys.rs). None: not signed in to AWS, or not kept.
+#[cfg(target_os = "linux")]
+pub(crate) fn kept(kind: &str) -> Option<Value> {
+    let s = setup();
+    if s.login == AwsLogin::None {
+        return None;
+    }
+    get(&s, kind, false).ok().flatten()
+}
+
+/// Keep one. None: not signed in to AWS, so the caller keeps it itself.
+#[cfg(target_os = "linux")]
+pub(crate) fn keep(kind: &str, v: &Value) -> Option<Result<(), String>> {
+    let s = setup();
+    (s.login != AwsLogin::None && keys(&s).is_ok()).then(|| put(&s, kind, v))
+}
+
 // ── the view ─────────────────────────────────────────────────────────────────
 
 static CLI: Mutex<Option<(String, Vec<String>)>> = Mutex::new(None);

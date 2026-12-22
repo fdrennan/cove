@@ -253,6 +253,10 @@ struct Saved {
     #[cfg(target_os = "linux")]
     #[serde(default)]
     record_sound: crate::host::broadcast::Sound,
+    /// Where Go live sends, and how (golive.rs).
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    live: crate::ui::golive::Prefs,
     #[serde(default)]
     setup_seen: bool,
     /// First start's choices and where it stopped (setup.rs Prefs).
@@ -329,7 +333,12 @@ pub struct App {
     x11_window: Option<u64>,
     /// The recording in progress.
     #[cfg(target_os = "linux")]
-    recording: Option<crate::host::broadcast::Recording>,
+    recording: Option<crate::host::broadcast::Cast>,
+    /// Go live, and what keeps each of the two fitted and private.
+    #[cfg(target_os = "linux")]
+    golive: crate::ui::golive::GoLive,
+    #[cfg(target_os = "linux")]
+    tend: [crate::ui::golive::Tend; 2],
     /// The machine: None until it answers.
     probe: Slot<api::Probe>,
     settings: Slot<SettingsView>,
@@ -744,6 +753,10 @@ impl App {
             x11_window: None,
             #[cfg(target_os = "linux")]
             recording: None,
+            #[cfg(target_os = "linux")]
+            golive: Default::default(),
+            #[cfg(target_os = "linux")]
+            tend: Default::default(),
             source_ready: Default::default(),
             claim_ready: Default::default(),
             storage: Slot::default(),
@@ -1045,7 +1058,7 @@ impl App {
     fn record_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use crate::ui::kit::{bar, icons::ctl};
         let Some(window) = self.x11_window else { return };
-        if let Some(r) = self.recording.as_mut() {
+        if let Some(r) = self.recording.as_ref() {
             if let Err(why) = r.check() {
                 self.recording = None;
                 self.toast(why, ctx);
@@ -1053,18 +1066,17 @@ impl App {
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
             let sound = match r.sound() {
-                Some(s) if s.starts_with("none") => " · no sound".to_owned(),
+                Some(s) if s.starts_with("none") => " · no sound".into(),
                 Some(s) => format!(" · {s}"),
                 None => String::new(),
             };
-            let word = format!("Recording {}{sound}", r.elapsed());
+            let word = format!("Recording {}{}", r.elapsed(), if r.hidden() { " · screen hidden".into() } else { sound });
             let tip = match r.sound() {
                 Some(s) if s.starts_with("none") => format!("stop and save the video - recording without sound: {}", s.trim_start_matches("none").trim_matches(|c| c == ' ' || c == '(' || c == ')')),
                 _ => "stop and save the video".to_owned(),
             };
             if bar::live(ui, crate::ui::kit::icons::Glyph::Halt, &word, &tip, bar::Weight::Primary).clicked() {
-                if let Some(r) = self.recording.take() {
-                    let path = r.stop();
+                if let Some(path) = self.recording.take().and_then(crate::host::broadcast::Cast::stop) {
                     self.toast(format!("Saved {}", path.display()), ctx);
                 }
             }
@@ -1083,10 +1095,32 @@ impl App {
             self.saved.record_sound = sound;
         }
         if start == Some(true) {
-            match crate::host::broadcast::start(window, sound) {
-                Ok(r) => self.recording = Some(r),
+            use crate::host::broadcast::{even, Cast, Plan, Rate};
+            let size = ctx.content_rect().size() * ctx.pixels_per_point();
+            let plan = Plan { window, canvas: even(size.x, size.y), rate: Rate::Quality, sound, file: true, to: Vec::new() };
+            match Cast::start(plan) {
+                Ok(r) => (self.recording, self.tend[0]) = (Some(r), Default::default()),
                 Err(why) => self.toast(why, ctx),
             }
+        }
+    }
+
+    /// Go live's window, and both casts kept fitted to this one and covered
+    /// while a key, the account or a secret file is on it.
+    #[cfg(target_os = "linux")]
+    fn tend_casts(&mut self, ctx: &egui::Context) {
+        if let Some(t) = self.golive.show(ctx, self.x11_window, &mut self.saved.live, &mut self.saved.record_sound) {
+            self.toast(t, ctx);
+        }
+        let private = self.credentials.open || self.openai.open || self.mode == Mode::Account || (self.mode == Mode::Ide && self.ide.front_path().is_some_and(crate::ui::golive::secret_file));
+        let [rec, live] = &mut self.tend;
+        match &self.recording {
+            Some(c) => rec.tend(c, private, false, ctx),
+            None => *rec = Default::default(),
+        }
+        match &self.golive.cast {
+            Some(c) => live.tend(c, private, self.golive.hidden(), ctx),
+            None => *live = Default::default(),
         }
     }
 
@@ -2246,9 +2280,12 @@ impl App {
         let m = self.messenger.as_mut().expect("made above");
         let mut close = false;
         window.frame(egui::Frame::new().fill(theme::bg()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(12)).show(ctx, |ui| {
-            // Its full size whatever is open: sized to its content, it
-            // shrank to the conversation's width when one was opened.
-            ui.set_min_size(egui::vec2(w - 2.0, (h - 8.0).max(300.0)));
+            // The whole window whatever is open: sized to its content, it
+            // shrank to the conversation's width when one was opened. The
+            // size it has now, not the one it opened at: dragged smaller,
+            // the right and the foot were cut off (operator, 2026-12-20).
+            let room = ui.available_size();
+            ui.set_min_size(egui::vec2((w - 2.0).min(room.x), (h - 8.0).max(300.0).min(room.y)));
             if phone {
                 ui.set_max_width(w - 2.0);
             }
@@ -4407,6 +4444,9 @@ impl App {
                 #[cfg(target_os = "linux")]
                 if !small {
                     self.record_control(ui, ctx);
+                    if self.x11_window.is_some() {
+                        self.golive.control(ui);
+                    }
                 }
                 // Credentials and connections, one click from anywhere
                 // (operator, 2026-12-04: "shouldnt be under help for setup
@@ -5770,6 +5810,8 @@ impl eframe::App for App {
             self.credentials.open = true;
         }
         self.credentials.show(ctx, &self.backend);
+        #[cfg(target_os = "linux")]
+        self.tend_casts(ctx);
         if let Some(l) = line {
             self.ide.run_in_terminal(&l);
         }

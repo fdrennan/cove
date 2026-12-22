@@ -144,6 +144,10 @@ pub enum Glyph {
     Logs,
     /// Open somewhere else: an arrow out of its box.
     Open,
+    /// Zoom a pane to the whole workspace: one window with its title bar.
+    Zoom,
+    /// Put the panes back: two windows, one over the other.
+    Unzoom,
     /// More: three dots.
     More,
     Back,
@@ -222,6 +226,12 @@ pub enum Glyph {
     Format,
     /// Check the file: lines of text and a tick.
     Lint,
+    /// Live: a dot sending waves out both ways.
+    Broadcast,
+    /// Hide the screen: an eye struck through.
+    EyeOff,
+    /// Show it again: an eye.
+    Eye,
 }
 
 pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
@@ -312,6 +322,15 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             line(&[(0.0, 0.0), (6.5, -6.5)]);
             line(&[(1.5, -6.5), (6.5, -6.5), (6.5, -1.5)]);
         }
+        // As large as Open, which it stands beside at a pane's top right.
+        Glyph::Zoom => {
+            line(&[(-6.0, -5.5), (6.0, -5.5), (6.0, 6.0), (-6.0, 6.0), (-6.0, -5.5)]);
+            line(&[(-6.0, -2.0), (6.0, -2.0)]);
+        }
+        Glyph::Unzoom => {
+            line(&[(-6.0, -2.0), (2.5, -2.0), (2.5, 6.0), (-6.0, 6.0), (-6.0, -2.0)]);
+            line(&[(-2.5, -4.0), (-2.5, -5.5), (6.0, -5.5), (6.0, 2.5), (4.5, 2.5)]);
+        }
         Glyph::More => {
             for x in [-5.5, 0.0, 5.5] {
                 p.circle_filled(at(x, 0.0), 1.5 * s, c);
@@ -360,6 +379,25 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]);
             line(&[(-3.5, -2.0), (3.5, -2.0)]);
             line(&[(-3.5, 0.5), (1.5, 0.5)]);
+        }
+        Glyph::Broadcast => {
+            p.circle_filled(o, 2.0 * s, c);
+            for r in [4.2f32, 7.2] {
+                for turn in [0.0f32, std::f32::consts::PI] {
+                    let arc: Vec<(f32, f32)> = (0..=10).map(|k| { let a = turn - 0.8 + k as f32 * 0.16; (r * a.cos(), r * a.sin()) }).collect();
+                    line(&arc);
+                }
+            }
+        }
+        Glyph::Eye | Glyph::EyeOff => {
+            for up in [-1.0f32, 1.0] {
+                let lid: Vec<(f32, f32)> = (0..=12).map(|k| { let x = -7.0 + k as f32 * 14.0 / 12.0; (x, up * 4.6 * (1.0 - (x / 7.0).powi(2))) }).collect();
+                line(&lid);
+            }
+            p.circle_filled(o, 2.0 * s, c);
+            if g == Glyph::EyeOff {
+                line(&[(-6.0, 6.5), (6.0, -6.5)]);
+            }
         }
         Glyph::Format => {
             line(&[(-6.5, 6.5), (2.0, -2.0)]);
@@ -598,6 +636,12 @@ pub mod ctl {
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");
     pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window, with its sound, to a video in ~/Videos/Cove (the stack's FFmpeg)");
     pub const START_RECORDING: Ctl = Ctl::new(Glyph::Record, "Start recording", "record this window and the sound chosen below to ~/Videos/Cove; press the bar again to stop");
+    #[cfg(target_os = "linux")]
+    pub const GO_LIVE: Ctl = Ctl::new(Glyph::Broadcast, "Go live", "stream this window to YouTube, Twitch or your own server");
+    #[cfg(target_os = "linux")]
+    pub const HIDE_SCREEN: Ctl = Ctl::new(Glyph::EyeOff, "Hide screen", "viewers get a dark screen and silence, and the last 4 seconds never reach them");
+    #[cfg(target_os = "linux")]
+    pub const SHOW_SCREEN: Ctl = Ctl::new(Glyph::Eye, "Show screen", "viewers see this window and hear you again");
     pub const EXIT_FULLSCREEN: Ctl = Ctl::new(Glyph::Collapse, "Exit full screen", "exit full screen (F11)");
     // The Git window's diff (ui/ide/gitview).
     pub const DIFF_SPLIT: Ctl = Ctl::new(Glyph::Split, "Side by side", "the old file on the left, the new on the right");

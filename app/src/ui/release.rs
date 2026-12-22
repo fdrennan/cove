@@ -34,6 +34,9 @@ struct Answer {
     /// What changed since the build this browser last saw (asked ?since=).
     #[serde(default)]
     since_notes: Vec<String>,
+    /// Admins: why no newer build is coming, in words; empty when they are.
+    #[serde(default)]
+    paused: String,
 }
 
 /// The changelog's lines shipped after release `after` and by `upto`
@@ -127,6 +130,8 @@ pub struct ReleaseBar {
     /// updates by itself) during setup or before a first project exists
     /// (#956). Check for Updates still works.
     pub hold: bool,
+    /// The paused notice was put away, until builds have moved again.
+    paused_read: bool,
 }
 
 const EVERY: f64 = 60.0;
@@ -373,6 +378,22 @@ impl ReleaseBar {
             return;
         }
         let a = self.answer.lock().unwrap().clone().unwrap_or_default();
+        if a.paused.is_empty() {
+            self.paused_read = false;
+        } else if act == 0 && !a.newer && !self.paused_read && !self.hold {
+            strip(root, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Hide").on_hover_text("until builds work again and then stop again").clicked() {
+                        self.paused_read = true;
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("! Updates paused").strong().color(theme::text_strong()));
+                        ui.add(egui::Label::new(RichText::new(&a.paused).color(theme::text())).truncate()).on_hover_text(&a.paused);
+                    });
+                });
+            });
+            return;
+        }
         if act == 0 && (!a.newer || now < self.quiet_until || self.skipped == a.current || self.hold) {
             return;
         }
