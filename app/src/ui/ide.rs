@@ -2097,6 +2097,8 @@ pub struct Ide {
     pub want_folder: Option<String>,
     /// Project › Access was chosen for this domain (app.rs opens access.rs).
     pub want_access: Option<String>,
+    /// An address to open in a window of its own (desktop/play.rs).
+    pub want_window: Option<String>,
     /// The project open is the person's own ndexr (a folder, not a domain).
     pub ndexr_open: bool,
     /// Push all: the job, when it was last asked, and its log dialog.
@@ -2594,6 +2596,7 @@ impl Ide {
             home: String::new(),
             want_folder: None,
             want_access: None,
+            want_window: None,
             ndexr_open: false,
             push: Default::default(),
             push_asked: f64::NEG_INFINITY,
@@ -11243,6 +11246,11 @@ impl Ide {
             crate::ui::tour::mark(ui, "app.open", out.rect);
             if out.clicked() {
                 crate::ui::kit::links::new_tab(ctx, site.clone());
+            }
+            // In a window the graphics card draws (desktop/play.rs).
+            #[cfg(target_os = "linux")]
+            if crate::desktop::play::supported() && bar::button(ui, &ctl::OWN_WINDOW, Weight::Icon).clicked() {
+                self.want_window = Some(site.clone());
             }
             // Live reload, per site, on by default (operator, 2026-11-25:
             // "turn off reload when file change, toggle button, default to

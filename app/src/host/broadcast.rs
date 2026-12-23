@@ -68,10 +68,12 @@ pub enum Rate {
 /// What to cast.
 #[derive(Clone)]
 pub struct Plan {
-    /// Cove's own X11 window.
+    /// The X11 window: Cove's own, or the app's (desktop/play.rs).
     pub window: u64,
     /// The picture's size, fixed from start to end; the window is fitted in.
     pub canvas: (u32, u32),
+    /// Pictures a second: 30 for Cove, 60 for an app that moves.
+    pub fps: u32,
     pub rate: Rate,
     pub sound: Sound,
     /// Into ~/Videos/Cove.
@@ -255,7 +257,7 @@ fn to_file(path: &Path, ff: &str) -> Make {
 
 fn run(s: &Arc<Shared>, plan: &Plan, display: &str, path: Option<PathBuf>, started: Instant) -> Result<(), String> {
     let ff = encode::ffmpeg()?;
-    let encoder = encode::encoder(&ff);
+    let mut encoder = encode::encoder(&ff);
     let src = encode::sources(&ff, plan.sound);
     *s.sound.lock().unwrap() = Some(src.words.clone());
     let mut sinks = Vec::new();
@@ -296,8 +298,10 @@ fn run(s: &Arc<Shared>, plan: &Plan, display: &str, path: Option<PathBuf>, start
         let said = child.stderr.take().map(|e| std::thread::spawn(move || last_words(e)));
         split.restart();
         let mut out = child.stdout.take();
+        let mut nothing = true;
         let mut buf = vec![0u8; 64 * 1024];
         while let Some(n) = out.as_mut().and_then(|o| o.read(&mut buf).ok()).filter(|n| *n > 0) {
+            nothing = false;
             let t = Instant::now();
             // Before what was just read goes in: it is from the same moment.
             if let Some(back) = s.cut.lock().unwrap().take() {
@@ -319,6 +323,13 @@ fn run(s: &Arc<Shared>, plan: &Plan, display: &str, path: Option<PathBuf>, start
         short = if asked || begun.elapsed() > Duration::from_secs(5) { 0 } else { short + 1 };
         if short >= 12 {
             break Err(format!("Stopped: {}", if why.is_empty() { "FFmpeg ended" } else { &why }));
+        }
+        // The card's encoder passed its test and cannot take this picture: its
+        // memory is full, or another program has its last session. The
+        // processor can.
+        if nothing && short > 0 && encoder != encode::PROCESSOR {
+            (encoder, short) = (encode::PROCESSOR, 0);
+            continue;
         }
         if short > 0 {
             std::thread::sleep(Duration::from_millis(400));

@@ -58,11 +58,11 @@ pub struct Tend {
 }
 
 impl Tend {
-    pub fn tend(&mut self, cast: &Cast, private: bool, by_hand: bool, ctx: &egui::Context) {
+    pub fn tend(&mut self, cast: &Cast, private: bool, by_hand: bool, size: egui::Vec2, ctx: &egui::Context) {
         // Pressed: everything not yet sent goes. By itself: the second in
         // which the private thing appeared.
         cast.hide(private || by_hand, if by_hand { broadcast::DELAY } else { Duration::from_secs(1) });
-        let (size, t) = (ctx.content_rect().size() * ctx.pixels_per_point(), ctx.input(|i| i.time));
+        let t = ctx.input(|i| i.time);
         match self.size {
             Some(s) if (s - size).abs().max_elem() < 1.0 => {
                 if self.moved.is_some_and(|m| t - m > 0.6) {
@@ -327,6 +327,7 @@ impl GoLive {
                 let plan = Plan {
                     window: window?,
                     canvas: if prefs.small { (1280, 720) } else { (1920, 1080) },
+                    fps: 30,
                     rate: Rate::Constant(if prefs.small { 3000 } else { 6000 }),
                     sound: *sound,
                     file: prefs.keep,

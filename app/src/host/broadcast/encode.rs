@@ -46,6 +46,9 @@ fn output(cmd: &str, args: &[&str]) -> String {
     Command::new(cmd).args(args).stdin(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default()
 }
 
+/// The processor's encoder, which every FFmpeg here has.
+pub const PROCESSOR: &str = "libx264";
+
 /// The graphics card's encoder where one works, else x264 on the processor.
 /// Tried once by encoding a moment of nothing. `COVE_ENCODER` names one.
 pub fn encoder(ff: &str) -> &'static str {
@@ -130,12 +133,16 @@ impl Now {
 /// The encoder's arguments. `at` is where in the broadcast it starts: a
 /// window that changes size needs a new grab, and its stream carries on from
 /// the last one's time at the same picture size, so nothing downstream notices.
+///
+/// The processor's encoder is held to 30 pictures a second: it shares the
+/// processor with the app it records.
 pub fn args(plan: &Plan, display: &str, src: &Sources, encoder: &str, now: Now, at: f64) -> Vec<String> {
     let (w, h) = plan.canvas;
+    let fps = if encoder == PROCESSOR { plan.fps.min(30) } else { plan.fps };
     let mut a: Vec<String> = Vec::new();
     let mut add = |s: &str| a.extend(s.split(' ').map(str::to_owned));
     add("-hide_banner -nostats -loglevel error");
-    add(&format!("-f x11grab -thread_queue_size 512 -window_id {:#x} -framerate 30 -draw_mouse 1 -i {display}", plan.window));
+    add(&format!("-f x11grab -thread_queue_size 512 -window_id {:#x} -framerate {} -draw_mouse 1 -i {display}", plan.window, fps));
     let vol = |on: bool| u8::from(on);
     let mut graph = format!(
         "[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,drawbox@hide=t=fill:color=0x14161c:enable={},format=yuv420p[v];",
@@ -165,12 +172,15 @@ pub fn args(plan: &Plan, display: &str, src: &Sources, encoder: &str, now: Now, 
     }
     add("-filter_complex");
     add(&graph);
-    add("-map [v] -map [a] -r 30 -g 60");
+    add(&format!("-map [v] -map [a] -r {} -g {}", fps, fps * 2));
     add(&format!("-c:v {encoder}"));
     match (encoder, plan.rate) {
         ("h264_nvenc", Rate::Quality) => add("-preset p4 -rc vbr -cq 23 -b:v 0 -no-scenecut 1 -forced-idr 1"),
         ("h264_nvenc", Rate::Constant(k)) => add(&format!("-preset p4 -rc cbr -b:v {k}k -maxrate {k}k -bufsize {}k -no-scenecut 1 -forced-idr 1", k * 2)),
-        (_, Rate::Quality) => add("-preset veryfast -crf 21 -sc_threshold 0"),
+        // Threads that share one picture, not one each: nothing is held back,
+        // and on a busy computer it is two to three times as fast (2026-12-23,
+        // 1600x900 at load 70: 0.51-0.79x real time against 0.22x).
+        (_, Rate::Quality) => add("-preset veryfast -tune zerolatency -threads 6 -crf 21 -sc_threshold 0"),
         (_, Rate::Constant(k)) => add(&format!("-preset veryfast -b:v {k}k -minrate {k}k -maxrate {k}k -bufsize {}k -sc_threshold 0 -x264-params nal-hrd=cbr", k * 2)),
     }
     add("-c:a aac -b:a 160k -ar 48000 -ac 2 -flush_packets 1 -muxdelay 0");
@@ -193,6 +203,14 @@ mod tests {
     }
 
     #[test]
+    fn a_game_is_recorded_at_sixty_only_by_the_card() {
+        let plan = Plan { window: 1, canvas: (1280, 720), fps: 60, rate: Rate::Quality, sound: Sound { mic: false, computer: false }, file: true, to: vec![] };
+        let rate = |enc: &str| args(&plan, ":9", &found(plan.sound, "", ""), enc, Now::default(), 0.0).join(" ");
+        assert!(rate("h264_nvenc").contains("-framerate 60") && rate("h264_nvenc").contains("-r 60 -g 120"));
+        assert!(rate(PROCESSOR).contains("-framerate 30") && rate(PROCESSOR).contains("-r 30 -g 60"));
+    }
+
+    #[test]
     fn hiding_covers_the_picture_and_every_sound() {
         let c = Now { hidden: true, muted: false }.commands();
         assert_eq!(c, "cdrawbox@hide -1 enable 1\ncvolume@mic -1 volume 0\ncvolume@computer -1 volume 0\n");
@@ -201,7 +219,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_on_the_pictures_clock() {
-        let plan = Plan { window: 1, canvas: (1280, 720), rate: Rate::Quality, sound: Sound { mic: true, computer: true }, file: true, to: vec![] };
+        let plan = Plan { window: 1, canvas: (1280, 720), fps: 30, rate: Rate::Quality, sound: Sound { mic: true, computer: true }, file: true, to: vec![] };
         let a = args(&plan, ":9", &found(plan.sound, "m", "o"), "libx264", Now::default(), 0.0);
         let pulse = a.iter().filter(|x| *x == "pulse").count();
         assert_eq!((pulse, a.windows(2).filter(|w| w[0] == "-isync" && w[1] == "0").count()), (2, 2), "{a:?}");
@@ -209,7 +227,7 @@ mod tests {
 
     #[test]
     fn there_is_always_a_sound_track() {
-        let plan = Plan { window: 1, canvas: (1280, 720), rate: Rate::Constant(3000), sound: Sound::default(), file: false, to: vec![] };
+        let plan = Plan { window: 1, canvas: (1280, 720), fps: 30, rate: Rate::Constant(3000), sound: Sound::default(), file: false, to: vec![] };
         for s in [Sources::default(), found(Sound::default(), "m", "o"), found(Sound::default(), "", "o")] {
             let a = args(&plan, ":9", &s, "libx264", Now::default(), 0.0);
             assert!(a.iter().any(|x| x.ends_with("[a]")), "{a:?}");

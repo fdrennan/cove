@@ -630,6 +630,8 @@ pub mod ctl {
     pub const LIVE: Ctl = Ctl::new(Glyph::Live, "Live reload", "on: the site reloads when its files change; off: only when you ask");
     pub const RELOAD_SITE: Ctl = Ctl::new(Glyph::Refresh, "Reload", "reload the site");
     pub const OPEN_OUT: Ctl = Ctl::new(Glyph::Open, "Open", "open in a new browser tab");
+    pub const OWN_WINDOW: Ctl = Ctl::new(Glyph::Zoom, "Own window", "open the app in a window of its own, drawn by this computer's graphics card: for games and 3D. Record can take that window");
+    pub const RECORD_APP: Ctl = Ctl::new(Glyph::Record, "Record the app's window", "record only the app's own window, at up to 60 frames a second, to ~/Videos/Cove; press the bar again to stop");
     pub const PUBLISH: Ctl = Ctl::new(Glyph::Upload, "Publish", "publish to Posit Connect Cloud, Posit's hosting outside ndexr");
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");

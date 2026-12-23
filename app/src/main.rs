@@ -282,7 +282,12 @@ fn main() -> eframe::Result<()> {
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/cove-app-256.png"))).unwrap_or_default()),
         ..Default::default()
     };
-    eframe::run_native(
+    // With a page of its own inside, the window's loop turns GTK's too.
+    #[cfg(all(feature = "webview", target_os = "linux"))]
+    let run = desktop::turn::run;
+    #[cfg(not(all(feature = "webview", target_os = "linux")))]
+    let run = eframe::run_native;
+    run(
         "Cove",
         options,
         Box::new(move |cc| {

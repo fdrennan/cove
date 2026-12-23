@@ -435,7 +435,31 @@ pub fn set_stack_mode(m: crate::api::StackMode) {
 /// install the stack or have it locally"). Picking "this computer" in the
 /// account menu is the choice to run here, and it is saved.
 pub fn choose() -> RunOn {
-    preferred().unwrap_or_else(|| if cfg!(target_os = "linux") && crate::host::arch_supported() && crate::host::use_sh().is_some() { RunOn::Local } else { RunOn::Cell })
+    preferred().unwrap_or_else(|| if cfg!(target_os = "linux") && crate::host::arch_supported() && stack_here() { RunOn::Local } else { RunOn::Cell })
+}
+
+/// Whether the stack is on this machine, as last seen: the window asks at
+/// every frame, and the stack is a network mount. A stat of it waits out a
+/// lost network, and the window waited with it. So only the first ask looks
+/// here; after that a thread does, at most every 5 s and one at a time.
+pub fn stack_here() -> bool {
+    static SEEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    let look = || {
+        let here = crate::host::use_sh().is_some();
+        *SEEN.lock().unwrap() = Some((Instant::now(), here));
+        here
+    };
+    let seen = *SEEN.lock().unwrap();
+    let Some((at, here)) = seen else { return look() };
+    if at.elapsed() > Duration::from_secs(5) && !LOOKING.swap(true, SeqCst) {
+        std::thread::spawn(move || {
+            look();
+            LOOKING.store(false, SeqCst);
+        });
+    }
+    here
 }
 
 /// A session token for the key: (ndx_token, seconds it lives).

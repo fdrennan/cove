@@ -334,6 +334,9 @@ pub struct App {
     /// The recording in progress.
     #[cfg(target_os = "linux")]
     recording: Option<crate::host::broadcast::Cast>,
+    /// The app's own window (desktop/play.rs) while it is what is recorded.
+    #[cfg(target_os = "linux")]
+    recording_app: Option<u64>,
     /// Go live, and what keeps each of the two fitted and private.
     #[cfg(target_os = "linux")]
     golive: crate::ui::golive::GoLive,
@@ -754,6 +757,8 @@ impl App {
             #[cfg(target_os = "linux")]
             recording: None,
             #[cfg(target_os = "linux")]
+            recording_app: None,
+            #[cfg(target_os = "linux")]
             golive: Default::default(),
             #[cfg(target_os = "linux")]
             tend: Default::default(),
@@ -1058,6 +1063,14 @@ impl App {
     fn record_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use crate::ui::kit::{bar, icons::ctl};
         let Some(window) = self.x11_window else { return };
+        let app = crate::desktop::play::window();
+        // The app's window was closed: that ends its recording, and keeps it.
+        if self.recording.is_some() && self.recording_app.is_some_and(|w| app.is_none_or(|(now, _)| now != w)) {
+            self.recording_app = None;
+            if let Some(path) = self.recording.take().and_then(crate::host::broadcast::Cast::stop) {
+                self.toast(format!("The app's window closed. Saved {}", path.display()), ctx);
+            }
+        }
         if let Some(r) = self.recording.as_ref() {
             if let Err(why) = r.check() {
                 self.recording = None;
@@ -1070,7 +1083,7 @@ impl App {
                 Some(s) => format!(" · {s}"),
                 None => String::new(),
             };
-            let word = format!("Recording {}{}", r.elapsed(), if r.hidden() { " · screen hidden".into() } else { sound });
+            let word = format!("Recording {}{}{}", if self.recording_app.is_some() { "the app " } else { "" }, r.elapsed(), if r.hidden() { " · screen hidden".into() } else { sound });
             let tip = match r.sound() {
                 Some(s) if s.starts_with("none") => format!("stop and save the video - recording without sound: {}", s.trim_start_matches("none").trim_matches(|c| c == ' ' || c == '(' || c == ')')),
                 _ => "stop and save the video".to_owned(),
@@ -1084,7 +1097,12 @@ impl App {
         }
         let mut sound = self.saved.record_sound;
         let start = bar::menu(ui, &ctl::RECORD, bar::Weight::Icon, |ui| {
-            let go = bar::menu_item(ui, &ctl::START_RECORDING, true);
+            let mut go = bar::menu_item(ui, &ctl::START_RECORDING, true).then_some(None);
+            if let Some(app) = app {
+                if bar::menu_item(ui, &ctl::RECORD_APP, true) {
+                    go = Some(Some(app));
+                }
+            }
             ui.separator();
             ui.checkbox(&mut sound.mic, "Microphone").on_hover_text("the default microphone");
             ui.checkbox(&mut sound.computer, "Computer sound")
@@ -1094,10 +1112,12 @@ impl App {
         if sound != self.saved.record_sound {
             self.saved.record_sound = sound;
         }
-        if start == Some(true) {
+        if let Some(Some(what)) = start {
             use crate::host::broadcast::{even, Cast, Plan, Rate};
-            let size = ctx.content_rect().size() * ctx.pixels_per_point();
-            let plan = Plan { window, canvas: even(size.x, size.y), rate: Rate::Quality, sound, file: true, to: Vec::new() };
+            let own = ctx.content_rect().size() * ctx.pixels_per_point();
+            let (window, size, fps) = what.map_or((window, own, 30), |(w, s)| (w, egui::vec2(s.0 as f32, s.1 as f32), 60));
+            self.recording_app = what.map(|(w, _)| w);
+            let plan = Plan { window, canvas: even(size.x, size.y), fps, rate: Rate::Quality, sound, file: true, to: Vec::new() };
             match Cast::start(plan) {
                 Ok(r) => (self.recording, self.tend[0]) = (Some(r), Default::default()),
                 Err(why) => self.toast(why, ctx),
@@ -1113,13 +1133,16 @@ impl App {
             self.toast(t, ctx);
         }
         let private = self.credentials.open || self.openai.open || self.mode == Mode::Account || (self.mode == Mode::Ide && self.ide.front_path().is_some_and(crate::ui::golive::secret_file));
+        let own = ctx.content_rect().size() * ctx.pixels_per_point();
+        // The app's window shows nothing of Cove's, so nothing covers it.
+        let app = self.recording_app.and_then(|_| crate::desktop::play::window()).map(|(_, s)| egui::vec2(s.0 as f32, s.1 as f32));
         let [rec, live] = &mut self.tend;
         match &self.recording {
-            Some(c) => rec.tend(c, private, false, ctx),
+            Some(c) => rec.tend(c, private && self.recording_app.is_none(), false, app.unwrap_or(own), ctx),
             None => *rec = Default::default(),
         }
         match &self.golive.cast {
-            Some(c) => live.tend(c, private, self.golive.hidden(), ctx),
+            Some(c) => live.tend(c, private, self.golive.hidden(), own, ctx),
             None => *live = Default::default(),
         }
     }
@@ -2695,7 +2718,7 @@ impl App {
                     }
                     let here = if !cfg!(target_os = "linux") {
                         "this computer - no stack modules on macOS"
-                    } else if crate::host::use_sh().is_some() {
+                    } else if crate::host::account::stack_here() {
                         "this computer - its own stack"
                     } else {
                         "this computer - its own R and python3 only"
@@ -5842,6 +5865,13 @@ impl eframe::App for App {
         self.inbox.ui(ctx, &self.backend);
         self.messages_window(ctx);
         self.bar_window(ctx);
+        #[cfg(target_os = "linux")]
+        if let Some(url) = self.ide.want_window.take() {
+            match crate::desktop::play::open(&url) {
+                Ok(()) => self.toast("Opening the app in its own window. Record can take that window.", ctx),
+                Err(e) => self.toast(e, ctx),
+            }
+        }
         if let Some(h) = self.ide.want_access.take() {
             self.access.open_for(&h, &self.backend, ctx);
         }

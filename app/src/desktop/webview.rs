@@ -12,8 +12,8 @@
 //! Per frame: the App panel (and the Viewer, `place_in`) asks for a rectangle,
 //! and after the frame `end_frame` creates, moves, reloads or hides each
 //! panel's own webview - so the site and a rendered page can be side by side. Linux needs
-//! GTK running on this thread and its loop advanced - done here every frame
-//! the webview is shown, and only on X11 (wry's child webview).
+//! GTK running on this thread and its loop advanced (`turn`, from the window's
+//! event loop, desktop/turn.rs), and only on X11 (wry's child webview).
 
 use std::cell::RefCell;
 
@@ -51,6 +51,7 @@ mod imp {
         pub url: String,
         pub seq: u64,
         pub visible: bool,
+        pub at: (egui::Rect, f32),
     }
 
     thread_local! {
@@ -157,7 +158,7 @@ mod imp {
     /// emptying, and draining it to the end never let the frame finish -
     /// "Cove is not responding" on the laptop, opening svbt.ndexr.io
     /// (operator's screenshot, 2026-12-21). What is left goes next frame,
-    /// 16 ms later (end_frame's repaint).
+    /// 16 ms later (`turn`).
     pub fn pump() {
         #[cfg(target_os = "linux")]
         if gtk::is_initialized_main_thread() {
@@ -266,12 +267,16 @@ pub fn end_frame(ctx: &egui::Context, frame: &eframe::Frame, hide: bool) {
                 s.visible = false;
             }
         }
-        let shown = !want.is_empty();
         for (slot, w) in want {
             let b = imp::bounds(w.rect, w.zoom);
             match views.iter_mut().find(|(s, _)| *s == slot) {
                 Some((_, s)) => {
-                    let _ = s.view.set_bounds(b);
+                    // Only a new place is told: each telling is a GTK resize
+                    // and a round trip to the X server.
+                    if s.at != (w.rect, w.zoom) || !s.visible {
+                        let _ = s.view.set_bounds(b);
+                        s.at = (w.rect, w.zoom);
+                    }
                     if !s.visible {
                         let _ = s.view.set_visible(true);
                         s.visible = true;
@@ -286,17 +291,33 @@ pub fn end_frame(ctx: &egui::Context, frame: &eframe::Frame, hide: bool) {
                     }
                 }
                 None => match imp::build(frame, &w.url, b) {
-                    Some(view) => views.push((slot, imp::Shown { view, url: w.url, seq: w.seq, visible: true })),
+                    Some(view) => views.push((slot, imp::Shown { view, url: w.url, seq: w.seq, visible: true, at: (w.rect, w.zoom) })),
                     None => imp::BROKEN.with(|x| x.set(true)),
                 },
             }
         }
-        // Keep GTK's loop turning while a page is on screen.
-        if shown && cfg!(target_os = "linux") {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
-        }
-        imp::pump();
     });
+    let _ = ctx;
     #[cfg(not(all(feature = "webview", any(target_os = "macos", target_os = "linux"))))]
-    let _ = (ctx, frame, want);
+    let _ = (frame, want);
+}
+
+/// Turn GTK's loop once and say when to turn it next: 16 ms while a page
+/// shows, four times a second while one is kept hidden, None before the first
+/// page. Called by the window's own event loop (desktop/turn.rs), never by a
+/// frame.
+#[cfg(all(feature = "webview", target_os = "linux"))]
+pub fn turn() -> Option<std::time::Duration> {
+    if !gtk::is_initialized_main_thread() {
+        return None;
+    }
+    imp::pump();
+    let shown = imp::VIEW.with_borrow(|v| v.iter().any(|(_, s)| s.visible));
+    Some(std::time::Duration::from_millis(if shown { 16 } else { 250 }))
+}
+
+/// Whether F11 waits for a frame to answer it.
+#[cfg(all(feature = "webview", target_os = "linux"))]
+pub fn f11_waiting() -> bool {
+    F11.get()
 }

@@ -634,7 +634,16 @@ fn start(lang: Lang) -> Result<(), String> {
     // R's and Julia's requests come on a FIFO of their own; stdin stays the
     // session's, so code that reads input (readline()) does not eat a request.
     let fifo = if matches!(lang, Lang::R | Lang::Julia) {
-        let f = dir.join(format!("req-{}.fifo", std::process::id()));
+        // Its own at each start: R and Julia starting together, or a restart
+        // over a start, met at one name and one of them was told "File exists"
+        // (seen 2026-12-23, "could not make Julia's request pipe").
+        static STARTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = |n: u32| dir.join(format!("req-{}-{n}.fifo", std::process::id()));
+        if let Some(old) = n.checked_sub(8) {
+            let _ = std::fs::remove_file(name(old));
+        }
+        let f = name(n);
         let _ = std::fs::remove_file(&f);
         let made = Command::new("mkfifo").arg("-m").arg("600").arg(&f).status().is_ok_and(|s| s.success());
         if !made {

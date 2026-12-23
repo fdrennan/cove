@@ -88,12 +88,14 @@ wry = { version = "0.53", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.18", optional = true }
+# The window's own event loop (desktop/turn.rs): the one eframe brings.
+winit = { version = "0.30", optional = true, default-features = false }
 # Full screen asked of the window manager (desktop/xwin.rs); already in the
 # tree through winit.
 x11rb = "0.13"
 
 [features]
-webview = ["dep:wry", "dep:gtk"]
+webview = ["dep:wry", "dep:gtk", "dep:winit"]
 
 [profile.release]
 opt-level = 3

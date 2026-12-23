@@ -33,7 +33,7 @@ fn a_cast_end_to_end() {
     };
     let mut first = serve(1);
     let to = |name: &str, port: u32| Target { name: name.into(), url: format!("rtmp://127.0.0.1:{port}/app"), key: "THEKEY".into() };
-    let plan = Plan { window, canvas: (1280, 720), rate: Rate::Constant(3000), sound: Sound { mic: false, computer: std::env::var_os("COVE_RECORD_SINK").is_some() }, file: true, to: vec![to("Up", 19361), to("Gone", 19362)] };
+    let plan = Plan { window, canvas: (1280, 720), fps: 30, rate: Rate::Constant(3000), sound: Sound { mic: false, computer: std::env::var_os("COVE_RECORD_SINK").is_some() }, file: true, to: vec![to("Up", 19361), to("Gone", 19362)] };
     let c = Cast::start(plan).unwrap();
     let nap = |s: u64| std::thread::sleep(Duration::from_secs(s));
     let state = |c: &Cast, n: &str| c.sinks().into_iter().find(|(k, _)| k == n).unwrap().1;

@@ -57,3 +57,30 @@ pub(crate) fn toggle_fullscreen() -> bool {
         x.conn.send_event(false, x.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev).is_ok() && x.conn.flush().is_ok()
     })
 }
+
+/// The newest mapped window whose class is `class`, and its size: what
+/// desktop/play.rs opened. Read through the whole tree, since a window manager
+/// puts each window inside a frame of its own.
+pub(crate) fn by_class(class: &str) -> Option<(u64, (u32, u32))> {
+    use x11rb::protocol::xproto::MapState;
+    X.with_borrow(|x| {
+        let x = x.as_ref()?;
+        let (mut found, mut left) = (None, vec![(x.root, 0)]);
+        while let Some((w, depth)) = left.pop() {
+            let c = x.conn.get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).ok().and_then(|r| r.reply().ok()).map(|r| r.value).unwrap_or_default();
+            if c.split(|b| *b == 0).any(|part| part == class.as_bytes()) {
+                let seen = x.conn.get_window_attributes(w).ok().and_then(|r| r.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
+                let size = x.conn.get_geometry(w).ok().and_then(|r| r.reply().ok()).map(|g| (u32::from(g.width), u32::from(g.height)));
+                // Menus and tips carry the class too; none is this large.
+                if let Some(size) = size.filter(|s| seen && s.0 >= 300 && s.1 >= 200) {
+                    found = found.max(Some((u64::from(w), size)));
+                }
+                continue;
+            }
+            if depth < 4 {
+                left.extend(x.conn.query_tree(w).ok().and_then(|r| r.reply().ok()).map(|r| r.children).unwrap_or_default().into_iter().map(|k| (k, depth + 1)));
+            }
+        }
+        found
+    })
+}
