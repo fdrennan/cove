@@ -1546,11 +1546,20 @@ impl App {
         if self.backend.is_local() && hit(Key::O) {
             self.pick_folder(ctx);
         }
-        // Full screen (operator, 2026-10-14: "cove as an app should be able to
-        // go full screen on desktop or site"): F11 everywhere, and macOS's own
-        // Ctrl+Cmd+F. Taken before the terminal sees F11.
+    }
+
+    /// Full screen (operator, 2026-10-14: "cove as an app should be able to
+    /// go full screen on desktop or site"): F11 everywhere, and macOS's own
+    /// Ctrl+Cmd+F. Taken before the terminal sees F11, and whatever is open: a
+    /// dialog, the setup and the Atlas each held it back, so a person who
+    /// opened one full screen could not get out (operator, 2026-12-23).
+    fn fullscreen_keys(&mut self, ctx: &egui::Context) {
         let mac = Modifiers::CTRL | Modifiers::MAC_CMD;
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11) || i.consume_shortcut(&KeyboardShortcut::new(mac, Key::F))) {
+        let here = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11) || i.consume_shortcut(&KeyboardShortcut::new(mac, Key::F)));
+        // Pressed over a site in App or Viewer: the page's window had it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let here = crate::desktop::webview::take_f11() || here;
+        if here {
             if let Err(why) = toggle_fullscreen(ctx) {
                 self.toast(why, ctx);
             }
@@ -5595,6 +5604,9 @@ impl eframe::App for App {
                     Ok(RawWindowHandle::Xcb(h)) => Some(u64::from(h.window.get())),
                     _ => None,
                 };
+                if let Some(w) = self.x11_window {
+                    crate::desktop::xwin::set_window(w);
+                }
             }
             if crate::ui::kit::device::headset() && (ctx.zoom_factor() - 1.0).abs() < 0.01 {
                 ctx.set_zoom_factor(1.3);
@@ -5737,6 +5749,7 @@ impl eframe::App for App {
                 self.setup.start();
             }
         }
+        self.fullscreen_keys(ctx);
         if self.options.is_none() && !self.about && !self.setup.open && self.mode != Mode::Atlas {
             self.shortcuts(ctx);
         }
@@ -6017,6 +6030,10 @@ fn is_fullscreen(ctx: &egui::Context) -> bool {
             None => web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.fullscreen_element().is_some()),
         }
     }
+    #[cfg(target_os = "linux")]
+    if let Some(full) = crate::desktop::xwin::fullscreen() {
+        return full;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
 }
@@ -6047,6 +6064,10 @@ fn toggle_fullscreen(ctx: &egui::Context) -> Result<(), &'static str> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(target_os = "linux")]
+        if crate::desktop::xwin::toggle_fullscreen() {
+            return Ok(());
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!is_fullscreen(ctx)));
         Ok(())
     }

@@ -7,3 +7,5 @@ pub(crate) mod desk;
 pub(crate) mod gl;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod webview;
+#[cfg(target_os = "linux")]
+pub(crate) mod xwin;

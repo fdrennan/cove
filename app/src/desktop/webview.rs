@@ -30,6 +30,13 @@ struct Want {
 thread_local! {
     /// What each panel asked for this frame, by the panel's name.
     static WANT: RefCell<Vec<(&'static str, Want)>> = const { RefCell::new(Vec::new()) };
+    /// F11 was pressed over a page since `take_f11` last looked.
+    static F11: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether F11 was pressed over a page: the app's to answer, once.
+pub fn take_f11() -> bool {
+    F11.take()
 }
 
 #[cfg(all(feature = "webview", any(target_os = "macos", target_os = "linux")))]
@@ -109,13 +116,35 @@ mod imp {
         CONTEXT.with_borrow_mut(|c| {
             let ctx = c.get_or_insert_with(|| WebContext::new(data_dir()));
             match WebViewBuilder::new_with_web_context(ctx).with_url(url).with_initialization_script("window.__coveEmbedded = true;").with_bounds(b).build_as_child(frame) {
-                Ok(v) => Some(v),
+                Ok(v) => {
+                    #[cfg(target_os = "linux")]
+                    hear_f11(&v);
+                    Some(v)
+                }
                 Err(e) => {
                     eprintln!("webview: {e}");
                     None
                 }
             }
         })
+    }
+
+    /// X11 hands a key to the child window under the pointer, so with the
+    /// mouse over a page F11 went to WebKit and Cove never saw it: no way into
+    /// full screen, or out (operator, 2026-12-23). Heard on the page's own GTK
+    /// window, before the page.
+    #[cfg(target_os = "linux")]
+    fn hear_f11(v: &WebView) {
+        use gtk::prelude::*;
+        use wry::WebViewExtUnix;
+        let Some(top) = v.webview().toplevel() else { return };
+        top.connect_key_press_event(|_, e| {
+            if e.keyval() != gtk::gdk::keys::constants::F11 {
+                return gtk::glib::Propagation::Proceed;
+            }
+            super::F11.set(true);
+            gtk::glib::Propagation::Stop
+        });
     }
 
     /// Linux: WebKitGTK paints and takes input through GTK's loop. Only once

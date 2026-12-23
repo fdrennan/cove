@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 14:27Z · Full screen works from anywhere in the desktop app on Linux: F11 goes in and out with the mouse over a site in App or Viewer, with a dialog open, in the Atlas, and after your desktop made the window full screen itself. Before, F11 did nothing in each of those.
 - 2026-12-23 05:09Z · Cove in a browser opens sooner: the download is about a third smaller, and a release that does not change the browser app is not downloaded again.
 - 2026-12-23 05:09Z · Builds opens faster, and each build is listed once. The daily chart counted some builds many times over; it now shows the true number.
 - 2026-12-23 05:09Z · One look across Cove: tabs, buttons, fields, dialogs and the loading mark are the same shape and size in every mode, and empty panels say what to do next.

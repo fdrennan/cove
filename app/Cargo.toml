@@ -1,6 +1,6 @@
 [package]
 name = "cove"
-version = "0.1.48"
+version = "0.1.49"
 edition = "2021"
 description = "Cove — build and manage scientific software at any scale, kernel to user: immutable environments, customisable without breaking earlier ones"
 license = "MIT"
@@ -88,6 +88,9 @@ wry = { version = "0.53", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.18", optional = true }
+# Full screen asked of the window manager (desktop/xwin.rs); already in the
+# tree through winit.
+x11rb = "0.13"
 
 [features]
 webview = ["dep:wry", "dep:gtk"]
