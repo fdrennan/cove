@@ -100,6 +100,43 @@ fn keep_crashes() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+const USAGE: &str = "\
+cove                       open Cove in a window (needs a desktop)
+cove serve                 run Cove for your browser; needs no desktop
+cove --folder DIR          open DIR as the project
+cove --connect URL         open a window on a Cove running elsewhere
+cove --version             print the version";
+
+#[cfg(target_os = "linux")]
+const NO_DISPLAY: &str = "\
+This terminal has no desktop, so Cove cannot open a window here.
+
+To use Cove in your browser, run:
+  cove serve
+and open the address it prints. If this machine is a remote one, first run this
+on your own computer, then open the address there:
+  ssh -L 8788:127.0.0.1:8788 YOU@THIS-MACHINE
+If port 8788 is taken, use another number in both: cove serve --listen 127.0.0.1:18788
+
+To get the window, run cove from a terminal inside this machine's desktop.";
+
+/// No X or Wayland to open a window on: the three variables winit reads.
+#[cfg(target_os = "linux")]
+fn no_display(set: impl Fn(&str) -> bool) -> bool {
+    !["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"].into_iter().any(set)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod display_tests {
+    #[test]
+    fn a_window_needs_any_one_display() {
+        assert!(super::no_display(|_| false));
+        assert!(!super::no_display(|k| k == "DISPLAY"));
+        assert!(!super::no_display(|k| k == "WAYLAND_DISPLAY"));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     // Windows has no HOME; every path here (~/.config/ndexr, ~/.cache/ndexr)
     // is written against it, so it is the person's profile folder.
@@ -119,6 +156,10 @@ fn main() -> eframe::Result<()> {
         Some("--update") => std::process::exit(host::update::cli()),
         Some("--version") => {
             println!("cove {} ({})", host::update::VERSION, host::update::platform());
+            return Ok(());
+        }
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
             return Ok(());
         }
         #[cfg(unix)]
@@ -178,6 +219,14 @@ fn main() -> eframe::Result<()> {
             }
         },
         _ => {}
+    }
+    // A terminal with no screen behind it (SSH, a server's console): say what
+    // works there, not winit's "neither WAYLAND_DISPLAY nor ... is set"
+    // (operator, 2026-12-23, `ml cove && cove` over a login shell).
+    #[cfg(target_os = "linux")]
+    if no_display(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+        eprintln!("{NO_DISPLAY}");
+        std::process::exit(1);
     }
     // The App panel's embedded browser lives in a sibling build (desk.rs):
     // the stack's WebKitGTK first, then the system's. This binary links no

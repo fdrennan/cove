@@ -223,7 +223,7 @@ impl SitesWall {
         }
         ui.add_space(8.0);
         if open.is_empty() {
-            ui.label(RichText::new("No tabs are open. Search above, or open a project from Workspace, and it shows here.").size(14.0).color(theme::text()));
+            theme::empty(ui, "No tabs are open", "Search above, or open a project from Workspace, and it shows here.");
             return act;
         }
         // The selected tab first, the rest in tab order.

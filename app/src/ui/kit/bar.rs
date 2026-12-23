@@ -78,7 +78,7 @@ fn paint_state(ui: &egui::Ui, rect: egui::Rect, resp: &Response, enabled: bool, 
     let p = ui.painter();
     let hot = enabled && resp.hovered();
     let down = enabled && resp.is_pointer_button_down_on();
-    let radius = 6.0;
+    let radius = theme::RADIUS;
     if primary || on {
         let a = if down { 0.30 } else if hot { 0.24 } else { 0.16 };
         p.rect_filled(rect, radius, theme::primary().gamma_multiply(a));
@@ -233,7 +233,7 @@ pub fn menu_item(ui: &mut egui::Ui, ctl: &Ctl, enabled: bool) -> bool {
     let tall = if device::coarse() { 40.0 } else { 30.0 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(180.0), tall), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, 6.0, theme::lift(theme::surface_hi(), if theme::is_light() { 0.0 } else { 0.12 }));
+        ui.painter().rect_filled(rect, theme::RADIUS, theme::lift(theme::surface_hi(), if theme::is_light() { 0.0 } else { 0.12 }));
     }
     let ink = if enabled { theme::text() } else { theme::hush() };
     let g = egui::Rect::from_center_size(rect.left_center() + egui::vec2(20.0, 0.0), egui::vec2(15.0, 15.0));

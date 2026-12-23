@@ -135,8 +135,7 @@ impl SettingsPane {
 
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, domain: Option<&DomainInfo>, app: Option<&AppStatus>) -> Option<Act> {
         let Some(d) = domain else {
-            ui.add_space(24.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("Open a project to see its settings.").size(14.0).color(theme::text())));
+            theme::empty(ui, "No project open", "Open one and its settings show here.");
             return None;
         };
         if self.host != d.host {

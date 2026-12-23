@@ -436,8 +436,7 @@ impl SoftwarePane {
 
     fn manifest_detail(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, l: &Listing, q: &str, cat: Option<&Catalog>) {
         let Some(name) = self.man.sel.clone() else {
-            ui.add_space(14.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("Pick a manifest.").color(theme::hush())));
+            theme::empty(ui, "Pick an environment", "What it loads and holds shows here.");
             return;
         };
         let summary = l.sets.iter().find(|s| s.name == name).cloned().unwrap_or_default();
@@ -615,8 +614,7 @@ fn record_table(ui: &mut egui::Ui, salt: &str, recs: &[&Record], cat: Option<&Ca
         p.text(egui::pos2(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, format!("{} records", thousands(recs.len())), FontId::proportional(10.5), theme::hush());
     });
     if recs.is_empty() {
-        ui.add_space(12.0);
-        ui.vertical_centered(|ui| ui.label(RichText::new("No records match.").color(theme::hush())));
+        theme::empty(ui, "No packages match", "Try fewer letters, or drop a filter.");
         return None;
     }
     let find = |r: &Record| -> Option<usize> { catalog_index(cat?, r) };

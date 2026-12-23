@@ -2394,31 +2394,26 @@ enum NewFile {
     Folder,
 }
 
-/// The + menu of new files, shared by the editor's tabs and a phone's tree.
-fn new_file_menu(ui: &mut egui::Ui, label: RichText) -> Option<NewFile> {
+/// The New menu, shared by Files' bar and the editor's tabs.
+fn new_file_menu(ui: &mut egui::Ui) -> Option<NewFile> {
     let mut made = None;
-    ui.menu_button(label, |ui| {
-        if ui.button("New file…").on_hover_text("any name and extension; a path like src/r/plot.R makes its folders").clicked() {
-            made = Some(NewFile::Named);
+    for (word, n) in [("New file…", NewFile::Named), ("New folder…", NewFile::Folder)] {
+        if ui.button(word).clicked() {
+            made = Some(n);
         }
-        if ui.button("New folder…").clicked() {
-            made = Some(NewFile::Folder);
+    }
+    ui.separator();
+    for (word, n) in [("R Script", NewFile::Script(Lang::R)), ("Python Script", NewFile::Script(Lang::Python)), ("Shell Script", NewFile::Script(Lang::Shell))] {
+        if ui.button(word).clicked() {
+            made = Some(n);
         }
-        ui.separator();
-        for (word, n) in [("R Script", NewFile::Script(Lang::R)), ("Python Script", NewFile::Script(Lang::Python)), ("Shell Script", NewFile::Script(Lang::Shell))] {
-            if ui.button(word).clicked() {
-                made = Some(n);
-            }
+    }
+    ui.separator();
+    for (word, n) in [("Quarto Document", NewFile::Document(true)), ("R Markdown", NewFile::Document(false))] {
+        if ui.button(word).clicked() {
+            made = Some(n);
         }
-        ui.separator();
-        for (word, n) in [("Quarto Document", NewFile::Document(true)), ("R Markdown", NewFile::Document(false))] {
-            if ui.button(word).clicked() {
-                made = Some(n);
-            }
-        }
-    })
-    .response
-    .on_hover_text("new file");
+    }
     made
 }
 
@@ -4311,7 +4306,7 @@ impl Ide {
                 });
             });
             ui.add_space(4.0);
-            if let Some(n) = new_file_menu(ui, RichText::new("+").size(14.0).color(theme::muted())) {
+            if let Some(n) = bar::menu(ui, &crate::ui::kit::icons::ctl::NEW_FILE, bar::Weight::Icon, new_file_menu).flatten() {
                 match n {
                     NewFile::Script(l) => new = Some(l),
                     NewFile::Document(quarto) => new_doc = Some(quarto),
@@ -4655,8 +4650,8 @@ impl Ide {
         self.page_beside(ui, ctx);
 
         // The editor: line numbers, then the text, in ndexr Dark. Long lines
-        // run on past the pane unless Wrap is on (the toolbar, Alt+Z); then
-        // each number is drawn beside its line's first row.
+        // run on past the pane unless Wrap is on (the toolbar, Alt+Z). Each
+        // number is drawn beside its line's first row.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Z)) {
             set_editor_wrap(ctx, !editor_wrap(ctx));
         }
@@ -4718,25 +4713,18 @@ impl Ide {
         };
         let rows = doc.text.split('\n').count();
         let width = rows.to_string().len().max(2);
-        let gutter = (1..=rows).map(|n| format!("{n:>width$}")).collect::<Vec<_>>().join("\n");
         egui::Frame::new().fill(ace::bg()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
             let followed = scroll.id_salt(("editor", doc.id)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    // Wrapped, the numbers are painted after the text is laid
-                    // out (below), so this only keeps their room.
-                    let gutter_x = if wrap {
-                        let w = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(EDITOR_FONT), '0')) * width as f32 + 12.0;
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
-                        Some(r.right() - 4.0)
-                    } else {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 4, top: 4, bottom: 4 }).show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(&gutter).font(FontId::monospace(EDITOR_FONT)).color(ace::comment())).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
-                        });
-                        None
-                    };
+                    // The numbers are painted after the text is laid out
+                    // (below), each on its line's own row; this keeps their
+                    // room. Unwrapped they were one label beside the text, 4
+                    // points lower than their lines (2026-12-23).
+                    let gutter_w = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(EDITOR_FONT), '0')) * width as f32 + 12.0;
+                    let gutter_x = ui.allocate_exact_size(egui::vec2(gutter_w, 1.0), egui::Sense::hover()).0.right() - 4.0;
                     let out = egui::TextEdit::multiline(&mut doc.text)
                             .id(doc.id)
                             .code_editor()
@@ -4756,14 +4744,14 @@ impl Ide {
                     // not that height exactly, and the difference adds up.
                     let (galley, gpos) = (out.galley.clone(), out.galley_pos);
                     Ide::cursor_paint(multi, ui, doc.id, &te, &galley, gpos, before);
-                    if let Some(x) = gutter_x {
+                    {
                         let clip = ui.clip_rect();
                         let font = FontId::monospace(EDITOR_FONT);
                         let (mut line, mut first) = (1usize, true);
                         for row in &galley.rows {
                             let y = gpos.y + row.pos.y;
                             if first && y + row.rect().height() >= clip.top() && y <= clip.bottom() {
-                                ui.painter().text(egui::pos2(x, y), egui::Align2::RIGHT_TOP, line.to_string(), font.clone(), ace::comment());
+                                ui.painter().text(egui::pos2(gutter_x, y), egui::Align2::RIGHT_TOP, line.to_string(), font.clone(), ace::comment());
                             }
                             first = row.ends_with_newline;
                             line += usize::from(row.ends_with_newline);
@@ -5703,16 +5691,7 @@ impl Ide {
     fn tree_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut made = None;
         let tree = egui::CentralPanel::no_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                made = new_file_menu(ui, RichText::new("+ New file").size(14.0));
-                // Dotfiles and what .gitignore names, shown on request, as
-                // RStudio's Show Hidden Files does.
-                if ui.checkbox(&mut self.files_all, "Hidden files").on_hover_text("show dotfiles (.gitignore, .env, .cove) and the folders .gitignore leaves out").changed() {
-                    let p = self.files_path.clone();
-                    self.list(&p, ctx);
-                }
-            });
-            self.files(ui, ctx);
+            made = self.files(ui, ctx);
         });
         match made {
             Some(NewFile::Script(l)) => self.new_script(l),
@@ -7193,8 +7172,7 @@ impl Ide {
         let mut view = None;
         egui::ScrollArea::vertical().id_salt(("env", ix(lang))).auto_shrink([false, false]).show(ui, |ui| {
             if env.is_empty() {
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Environment is empty").italics().color(theme::hush())));
+                theme::empty(ui, "The environment is empty", "What your code defines in the console shows here, with its type and value.");
                 return;
             }
             // RStudio's three groups, in its order.
@@ -7689,7 +7667,8 @@ impl Ide {
         self.account.want.take()
     }
 
-    pub fn files(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    /// Answers with what New was asked to make.
+    fn files(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<NewFile> {
         let current = self.listing.lock().unwrap().clone();
         let path = match &current {
             Some(Ok(l)) => l.path.clone(),
@@ -7719,27 +7698,33 @@ impl Ide {
             self.agent_marks = marks;
         }
         let changing: Vec<String> = changing.iter().map(|f| in_project(&host, f).to_owned()).collect();
-        // Drawn icons, with words beside them only when the pane has room
-        // (operator, 2026-10-15: "shift to icons on smaller screens").
-        let words = ui.available_width() > 360.0;
+        // One bar (2026-12-23: New file and Hidden files had a row of their
+        // own, in other sizes): what makes files on the left with its words,
+        // moving about as glyphs, the rest at the right. Words only when the
+        // pane has room (operator, 2026-10-15: "shift to icons on smaller
+        // screens").
+        let words = ui.available_width() > 380.0;
+        let weight = if words { bar::Weight::Secondary } else { bar::Weight::Icon };
+        let mut made = None;
         theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(4.0);
-            use crate::ui::kit::icons::{tool, Glyph};
+            use crate::ui::kit::icons::{ctl, Glyph};
+            made = bar::menu(ui, &ctl::NEW_FILE, weight, new_file_menu).flatten();
+            if bar::button(ui, &ctl::UPLOAD, weight).clicked() {
+                self.upload_pick(path.clone(), ctx);
+            }
+            theme::tool_sep(ui);
             // The open project's folder, not the person's own home site: an
             // empty path listed the session's home project, drennanfreddy.ndexr.io
             // whatever was open (operator, 2026-12-03).
-            if tool(ui, Glyph::Home, None, "the open project's folder").clicked() {
+            if bar::glyph(ui, Glyph::Home, "the open project's folder", true).clicked() {
                 go = Some(self.domain.as_ref().map(|d| d.path.clone()).unwrap_or_default());
             }
-            if tool(ui, Glyph::Up, None, "up a folder").clicked() {
+            if bar::glyph(ui, Glyph::Up, "up a folder", true).clicked() {
                 go = Some(path.rsplit_once('/').map(|(p, _)| if p.is_empty() { "/".to_owned() } else { p.to_owned() }).unwrap_or_default());
             }
-            if tool(ui, Glyph::Refresh, None, "refresh").clicked() {
+            if bar::glyph(ui, Glyph::Refresh, "refresh", true).clicked() {
                 go = Some(path.clone());
-            }
-            theme::tool_sep(ui);
-            if tool(ui, Glyph::Upload, words.then_some("Upload"), "copy files from this computer into this folder (or drop them on the window)").clicked() {
-                self.upload_pick(path.clone(), ctx);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
@@ -7749,13 +7734,18 @@ impl Ide {
                 let asking = matches!(&*self.glimpse.lock().unwrap(), Some((p, Err(e))) if p == &path && e.is_empty());
                 if asking {
                     ui.spinner();
-                } else if ui.button(if words { "Copy glimpse" } else { "Glimpse" }).on_hover_text("copy this folder's tree and every file's text (ndexr glimpse) - paste it into any chat").clicked() {
+                } else if bar::button(ui, &ctl::GLIMPSE, bar::Weight::Icon).clicked() {
                     *self.glimpse.lock().unwrap() = Some((path.clone(), Err(String::new())));
                     let slot = self.glimpse.clone();
                     let p = path.clone();
                     self.backend.query(Query::Glimpse { path: path.clone() }, ctx, move |r: Result<String, String>| {
                         *slot.lock().unwrap() = Some((p, r));
                     });
+                }
+                // Dotfiles and what .gitignore names, shown on request.
+                if bar::toggle(ui, if self.files_all { &ctl::HIDDEN_ON } else { &ctl::HIDDEN_OFF }, self.files_all, bar::Weight::Icon).clicked() {
+                    self.files_all = !self.files_all;
+                    go = Some(path.clone());
                 }
             });
             // No "Set As Working Directory": the consoles always work from the
@@ -8000,6 +7990,7 @@ impl Ide {
         if let Some(p) = go {
             self.list(&p, ctx);
         }
+        made
     }
 
     // ── transfers (operator, 2026-10-13: download and upload through the ide) ──
@@ -8119,12 +8110,11 @@ impl Ide {
         let n = self.consoles[ix(lang)].view.lock().unwrap().plots;
         if n == 0 {
             let hint = match lang {
-                Lang::R | Lang::Python => "No plots yet. Base graphics, lattice and ggplot2 draw here, and matplotlib (seaborn, pandas .plot) through reticulate.",
-                Lang::Julia => "No plots yet. Plots.jl, CairoMakie and anything else that renders to PNG draw here.",
+                Lang::R | Lang::Python => "Base graphics, lattice and ggplot2 draw here, and matplotlib (seaborn, pandas .plot) through reticulate.",
+                Lang::Julia => "Plots.jl, CairoMakie and anything else that renders to PNG draw here.",
                 Lang::Shell => "",
             };
-            ui.add_space(8.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new(hint).color(theme::hush())));
+            theme::empty(ui, "No plots yet", hint);
             return;
         }
         let sel = self.plot_sel[ix(lang)].unwrap_or(n - 1).min(n - 1);
@@ -8255,8 +8245,7 @@ impl Ide {
                 ui.label(RichText::new(e).color(theme::alt()));
             }
             Some(Ok(v)) if v.is_empty() => {
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("No domains under the project folder. Point it at your domains/ folder in Tools › Global Options.").color(theme::hush())));
+                theme::empty(ui, "No projects in this folder yet", "Type a name above to create one, or point Cove at your domains/ folder in Tools › Global Options.");
             }
             Some(Ok(v)) => {
                 let w = ui.available_width();
@@ -9922,7 +9911,7 @@ impl Ide {
         // row in a thin strip (operator, 2026-11-29: "projects panel feels
         // VERY small especially here on desktop starting a new domain").
         let desk = screen.width() >= 900.0;
-        let w = if desk { (screen.width() * 0.86).clamp(860.0, 1180.0) } else { (screen.width() - 32.0).clamp(260.0, 980.0) };
+        let w = theme::dialog_width(ctx, if desk { (screen.width() * 0.86).clamp(860.0, 1180.0) } else { 980.0 });
         let busy = self.tab_busy.lock().unwrap().clone().unwrap_or_default();
         let open_tabs = self.tabs.open.clone();
         let mut lib = self.tabs.library.clone();
@@ -9942,9 +9931,9 @@ impl Ide {
         // dropped its focus, the keyboard closed, and round again: the
         // dialog flickered and the field could not be typed in (operator's
         // iPhone recording, 2026-12-16).
-        let mut modal = egui::Modal::new(egui::Id::new("new-project"));
+        let mut modal = theme::dialog(ctx, "new-project");
         if !desk {
-            let at = egui::pos2(screen.left() + ((screen.width() - w) / 2.0 - 8.0).max(4.0), screen.top() + 8.0);
+            let at = egui::pos2(screen.left() + ((screen.width() - w) / 2.0 - f32::from(theme::dialog_margin(ctx))).max(4.0), screen.top() + 8.0);
             modal = modal.area(egui::Area::new(egui::Id::new("new-project")).kind(egui::UiKind::Modal).sense(egui::Sense::hover()).order(egui::Order::Foreground).interactable(true).fixed_pos(at).constrain(false));
         }
         modal.show(ctx, |ui| {
@@ -10727,13 +10716,13 @@ impl Ide {
                 *self.starter_policy.lock().unwrap() = Some(p.clone());
             }
         }
-        let w = (ctx.content_rect().width() - 40.0).clamp(260.0, 620.0);
+        let w = theme::dialog_width(ctx, 620.0);
         let max_h = (ctx.content_rect().height() - 300.0).max(180.0);
         let mut close = false;
         let mut save = false;
-        egui::Modal::new(egui::Id::new("starters-policy")).show(ctx, |ui| {
+        theme::dialog(ctx, "starters-policy").show(ctx, |ui| {
             ui.set_width(w);
-            ui.label(RichText::new("Frameworks people can start").size(20.0).strong().color(theme::text_strong()));
+            theme::dialog_title(ui, "Frameworks people can start");
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
@@ -11019,15 +11008,15 @@ impl Ide {
         }
         let job = self.push.lock().unwrap().clone().unwrap_or_default();
         let screen = ctx.content_rect();
-        let r = egui::Modal::new("push-log".into()).show(ctx, |ui| {
-            ui.set_width((screen.width() * 0.7).clamp(320.0, 900.0).min(screen.width() - 24.0));
+        let r = theme::dialog(ctx, "push-log").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, (screen.width() * 0.7).clamp(320.0, 900.0)));
             let state = match (job.running, job.ok) {
                 (true, _) => "running…",
                 (false, Some(true)) => "done",
                 (false, Some(false)) => "failed",
                 _ => "",
             };
-            ui.heading(format!("Push all {state}"));
+            theme::dialog_title(ui, &format!("Push all {state}"));
             ui.label(RichText::new(format!("ndexr bulk-commit {}", self.domains_root())).monospace().size(11.0).color(theme::muted()));
             egui::Frame::new().fill(ace::bg()).inner_margin(6).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -11112,8 +11101,7 @@ impl Ide {
     /// scrolled up.
     fn jobs_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(d) = self.domain.clone() else {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("No project open").color(theme::hush())));
+            theme::empty(ui, "No project open", "Open one with + in the tabs, or from Sites.");
             return;
         };
         let root = format!("{}/", d.path.trim_end_matches('/'));
@@ -11138,8 +11126,7 @@ impl Ide {
 
     fn logs_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(d) = self.domain.clone() else {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("No project open").color(theme::hush())));
+            theme::empty(ui, "No project open", "Open one with + in the tabs, or from Sites.");
             return;
         };
         let now = ctx.input(|i| i.time);
@@ -11196,13 +11183,12 @@ impl Ide {
                 ui.label(RichText::new(e).color(theme::warn()));
             }
             Some(Ok(f)) if f.path.is_empty() => {
-                ui.add_space(12.0);
-                let none = match self.run_log_kind {
-                    1 => "No build log yet - Build writes its output here",
-                    2 => "No requests yet - open the site, and each request it answers appears here",
-                    _ => "No app log yet - Up starts the app and its output appears here",
+                let (none, how) = match self.run_log_kind {
+                    1 => ("No build log yet", "Build writes its output here."),
+                    2 => ("No requests yet", "Open the site, and each request it answers appears here."),
+                    _ => ("No app log yet", "Start runs the app, and its output appears here."),
                 };
-                ui.vertical_centered(|ui| ui.label(RichText::new(none).color(theme::hush())));
+                theme::empty(ui, none, how);
             }
             Some(Ok(f)) => {
                 let text = shown_log(&f.text, &self.log_find, self.log_errors);
@@ -11281,12 +11267,12 @@ impl Ide {
             // the url name ... it should refresh the page"); on a phone the
             // project's name is in the tabs, and Reload is in ⋯.
             if !m.narrow || self.domain.is_none() {
-                let label = self.domain.clone().map_or("no project open - + in the tabs opens one".to_owned(), |d| {
+                let label = self.domain.clone().map_or("No project open. + in the tabs opens one.".to_owned(), |d| {
                     let u = self.site_url(&d);
                     if u.starts_with("http://127.0.0.1:") { u.trim_start_matches("http://").trim_end_matches('/').replace("127.0.0.1", "localhost") } else { d.host.clone() }
                 });
                 ui.add_space(4.0);
-                let r = ui.add(egui::Label::new(RichText::new(label).monospace().size(11.5).color(theme::muted())).truncate().sense(egui::Sense::click()));
+                let r = ui.add(egui::Label::new(if self.domain.is_some() { RichText::new(label).monospace().size(11.5).color(theme::muted()) } else { RichText::new(label).size(12.5).color(theme::text()) }).truncate().sense(egui::Sense::click()));
                 crate::ui::tour::mark(ui, "app-url", r.rect);
                 if self.domain.is_some() && r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("reload the site").clicked() {
                     self.site_seq += 1;
@@ -11391,13 +11377,13 @@ impl Ide {
             _ => {}
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(400));
-        let w = (ctx.content_rect().width() - 32.0).clamp(280.0, 520.0);
+        let w = theme::dialog_width(ctx, 520.0);
         let (mut go, mut close) = (false, false);
         let mut export: Option<&'static str> = None;
         let verb = if r.delete { "Delete" } else { "Archive" };
-        egui::Modal::new(egui::Id::new("remove-project")).show(ctx, |ui| {
+        theme::dialog(ctx, "remove-project").show(ctx, |ui| {
             ui.set_width(w);
-            ui.label(RichText::new(format!("{verb} {}", r.host)).size(20.0).strong().color(theme::text_strong()));
+            theme::dialog_title(ui, &format!("{verb} {}", r.host));
             ui.add_space(6.0);
             match &r.stage {
                 RemoveStage::Confirm => {

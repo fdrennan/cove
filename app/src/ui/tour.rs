@@ -864,7 +864,7 @@ impl Walk {
         let at = place(screen, None, Vec2::new(420.0, 230.0), seen.narrow);
         let mut close = false;
         card(ctx, "tour-welcome", at, |ui| {
-            ui.label(RichText::new("Welcome to your workspace").size(20.0).strong().color(theme::text_strong()));
+            theme::dialog_title(ui, "Welcome to your workspace");
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new("Build, run and share scientific applications here, with an agent beside you. Your projects open as tabs along the top. Let's create your first one.").size(14.0).color(theme::text())).wrap());
             ui.add_space(10.0);

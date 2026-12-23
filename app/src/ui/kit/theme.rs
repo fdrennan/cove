@@ -267,8 +267,18 @@ pub fn pane_brd() -> Color32 {
 pub const TAB_H: f32 = 26.0;
 pub const TOOL_H: f32 = 24.0;
 
-/// Regolith's corners: square, everywhere.
-const SQUARE: CornerRadius = CornerRadius::ZERO;
+/// The corner of every control: a button, a field, a checkbox, a tab, a menu
+/// row. One number (2026-12-23): buttons and fields were square, the bars'
+/// controls 6, and menus 6, side by side in one pane. Panes take WIN_RADIUS,
+/// dialogs DIALOG_RADIUS.
+pub const RADIUS: u8 = 5;
+pub const DIALOG_RADIUS: u8 = 12;
+
+/// The line round what can be pressed or typed in, seen at rest: without it
+/// an empty checkbox and an empty field were a patch a shade off the pane.
+pub fn edge() -> Color32 {
+    muted().gamma_multiply(if is_light() { 0.55 } else { 0.42 })
+}
 
 /// A pane is a window over ndexr.io's night photograph (backdrop.rs): its
 /// --wm-radius; the photo shows in the gaps between windows, not through them.
@@ -330,7 +340,7 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     CUR.store(i.min(PALETTES.len() - 1), std::sync::atomic::Ordering::Relaxed);
     let light = is_light();
     let mut style = (*ctx.global_style()).clone();
-    let r = SQUARE;
+    let r = CornerRadius::same(RADIUS);
     let shade = if light { 40 } else { 140 };
 
     let v = &mut style.visuals;
@@ -344,7 +354,7 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     // (operator, 2026-11-16: "windows need to be updated for cleaner more
     // organized visuals"): a square edge and a 6 px margin read as a pane
     // that had come loose.
-    v.window_corner_radius = egui::CornerRadius::same(12);
+    v.window_corner_radius = egui::CornerRadius::same(DIALOG_RADIUS);
     // Menus as a browser's: rounded, roomy (operator, 2026-11-14: "menus
     // should feel a bit like chrome, no more feeling like rstudio").
     v.menu_corner_radius = egui::CornerRadius::same(10);
@@ -377,13 +387,25 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     v.widgets.inactive.bg_fill = surface_hi();
     v.widgets.inactive.weak_bg_fill = surface_hi();
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, text());
-    v.widgets.hovered.bg_fill = surface_hi();
-    v.widgets.hovered.weak_bg_fill = surface_hi();
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, edge());
+    let hot = lift(surface_hi(), if light { 0.0 } else { 0.08 });
+    v.widgets.hovered.bg_fill = hot;
+    v.widgets.hovered.weak_bg_fill = hot;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, primary());
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, text_strong());
-    v.widgets.active.bg_fill = primary();
-    v.widgets.active.weak_bg_fill = primary();
-    v.widgets.active.fg_stroke = Stroke::new(1.0, if light { surface_hi() } else { ground() });
+    // Pressed: a step darker, its label in the strongest ink. This ink is also
+    // what egui gives every `.strong()` label (Visuals::strong_text_color), so
+    // it must read on a pane: it was the ground's own colour, on the accent,
+    // and bold text without a colour of its own could not be seen, nor a
+    // label while it was pressed (2026-12-23).
+    v.widgets.active.bg_fill = moss();
+    v.widgets.active.weak_bg_fill = moss();
+    v.widgets.active.bg_stroke = Stroke::new(1.0, primary());
+    v.widgets.active.fg_stroke = Stroke::new(1.0, text_strong());
+    v.widgets.open.bg_fill = hot;
+    v.widgets.open.weak_bg_fill = hot;
+    v.widgets.open.bg_stroke = Stroke::new(1.0, primary());
+    v.widgets.open.fg_stroke = Stroke::new(1.0, text_strong());
 
     style.text_styles = [
         (TextStyle::Heading, display(18.0)),
@@ -499,7 +521,7 @@ pub fn chrome_menu(ui: &mut egui::Ui, min_width: f32) {
     s.spacing.menu_spacing = 2.0;
     let w = &mut s.visuals.widgets;
     for st in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        st.corner_radius = egui::CornerRadius::same(6);
+        st.corner_radius = egui::CornerRadius::same(RADIUS);
         st.bg_stroke = Stroke::NONE;
     }
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -723,7 +745,60 @@ pub fn menu_sep(ui: &mut egui::Ui) {
 
 /// A filled call-to-action in the brand signal, like .btn-primary.
 pub fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(text.to_owned()).color(bg()).font(display(13.0))).fill(primary()).corner_radius(SQUARE)
+    egui::Button::new(egui::RichText::new(text.to_owned()).color(bg()).font(display(13.0))).fill(primary()).stroke(Stroke::NONE).corner_radius(RADIUS).min_size(egui::vec2(0.0, 26.0))
+}
+
+/// A view with nothing in it yet: what is missing, then what to do about it,
+/// in the middle of the room and in ink that reads.
+pub fn empty(ui: &mut egui::Ui, title: &str, how: &str) {
+    ui.add_space((ui.available_height() * 0.22).clamp(16.0, 160.0));
+    ui.vertical_centered(|ui| {
+        ui.set_max_width((ui.available_width() - 32.0).clamp(120.0, 440.0));
+        ui.label(egui::RichText::new(title).font(display(15.0)).color(text_strong()));
+        ui.add_space(2.0);
+        ui.add(egui::Label::new(egui::RichText::new(how).size(13.0).color(text())).wrap());
+    });
+}
+
+/// A dialog over everything: one frame for all of them - the windows' fill,
+/// edge and corners, and the same room inside. egui's own is a menu's, with a
+/// menu's 6 px at the sides, which every dialog that did not say otherwise had.
+pub fn dialog(ctx: &egui::Context, id: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::new(id))
+        .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(dialog_margin(ctx))))
+        .backdrop_color(Color32::from_black_alpha(if is_light() { 70 } else { 140 }))
+}
+
+/// The room inside a dialog's edge.
+pub fn dialog_margin(ctx: &egui::Context) -> i8 {
+    if ctx.content_rect().width() < 600.0 { 14 } else { 22 }
+}
+
+/// A dialog's content width: what it wants, or what the window has once the
+/// margins and 8 points either side are taken.
+pub fn dialog_width(ctx: &egui::Context, want: f32) -> f32 {
+    want.min(ctx.content_rect().width() - 2.0 * f32::from(dialog_margin(ctx)) - 16.0).max(200.0)
+}
+
+/// A dialog's title, the same size in each.
+pub fn dialog_title(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(text).font(display(18.0)).color(text_strong())).wrap());
+}
+
+/// One of a few views or settings side by side, of which one is in use: bold,
+/// on a tint, with the bar under it. Every such row draws this (2026-12-23:
+/// there were four - a tint, a grey patch, a white box and a bare label).
+pub fn segment(ui: &mut egui::Ui, name: &str, on: bool, enabled: bool, size: f32) -> Response {
+    let ink = if on { text_strong() } else if enabled { muted() } else { hush() };
+    let t = egui::RichText::new(name).font(if on { display(size) } else { FontId::proportional(size) }).color(ink);
+    // The bold label is wider: every one keeps the bold's width, so choosing
+    // one does not shift the rest.
+    let w = ui.painter().layout_no_wrap(name.to_owned(), display(size), ink).size().x + ui.spacing().button_padding.x * 2.0;
+    let r = ui.add_enabled(enabled, egui::Button::selectable(on, t).min_size(egui::vec2(w.ceil(), 0.0)));
+    if on {
+        selected_bar(ui.painter(), r.rect);
+    }
+    r
 }
 
 /// A pane: one bordered box filling the space it is given - and never more.
@@ -817,8 +892,8 @@ pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut 
 /// the strongest text colour along `rect`'s foot. A shape and a lightness,
 /// so it reads whatever colours a person can tell apart (2026-11-29).
 pub fn selected_bar(p: &egui::Painter, rect: Rect) {
-    let r = Rect::from_min_max(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0), egui::pos2(rect.right() - 2.0, rect.bottom()));
-    p.rect_filled(r, 1.5, text_strong());
+    let r = Rect::from_min_max(egui::pos2(rect.left() + 5.0, rect.bottom() - 2.5), egui::pos2(rect.right() - 5.0, rect.bottom()));
+    p.rect_filled(r, 1.25, text_strong());
 }
 
 /// One tab in a strip, RStudio's way: the active tab takes the pane's colour,

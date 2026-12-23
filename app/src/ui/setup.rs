@@ -578,13 +578,6 @@ impl Setup {
         if self.step == Step::Claude {
             self.refresh(env.backend, ctx, 30.0);
         }
-        let w = (ctx.content_rect().width() - 32.0).clamp(300.0, 640.0);
-        let frame = egui::Frame::new()
-            .fill(theme::surface_hi())
-            .stroke(Stroke::new(1.0, theme::pane_brd()))
-            .corner_radius(14)
-            .inner_margin(egui::Margin { left: 28, right: 28, top: 22, bottom: 22 })
-            .shadow(egui::epaint::Shadow { offset: [0, 14], blur: 48, spread: 0, color: Color32::from_black_alpha(if theme::is_light() { 50 } else { 150 }) });
         let mut close: Option<Option<String>> = None;
         let mut build_now = false;
         let asking = *ASK_CVMFS.lock().unwrap() == Some("setup");
@@ -598,8 +591,8 @@ impl Setup {
                 env.prefs.step = i;
             }
         }
-        egui::Modal::new("cove-setup".into()).frame(frame).backdrop_color(Color32::from_black_alpha(if theme::is_light() { 70 } else { 150 })).show(ctx, |ui| {
-            ui.set_width(w - 56.0);
+        theme::dialog(ctx, "cove-setup").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 584.0));
             ui.spacing_mut().item_spacing.y = 8.0;
             self.progress(ui);
             ui.add_space(6.0);
@@ -1857,8 +1850,8 @@ pub fn cvmfs_consent(ctx: &egui::Context, who: &'static str, s: &crate::api::Sta
         return false;
     }
     let (mut yes, mut no) = (false, false);
-    let w = (ctx.content_rect().width() - 32.0).clamp(300.0, 600.0);
-    egui::Modal::new(egui::Id::new("cvmfs-consent")).show(ctx, |ui| {
+    let w = theme::dialog_width(ctx, 600.0);
+    theme::dialog(ctx, "cvmfs-consent").show(ctx, |ui| {
         ui.set_width(w);
         (yes, no) = consent_body(ui, ctx, s);
     });
@@ -1895,7 +1888,7 @@ fn consent_body(ui: &mut egui::Ui, ctx: &egui::Context, s: &crate::api::StackVie
     };
     let sudo = if s.root_by == "root" { "" } else { "sudo " };
     {
-        ui.label(RichText::new("Mount the ndexr stack on this computer").size(19.0).strong().color(theme::text_strong()));
+        theme::dialog_title(ui, "Mount the ndexr stack on this computer");
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new("The stack is R, Python, Julia, compilers and thousands of scientific libraries, built once by ndexr. CernVM-FS - the file system research computing centres use to share software - shows all of it at /opt/ndexr/stack and downloads each file the first time something uses it. Nothing is copied up front.").size(13.0).color(theme::text())).wrap());
         egui::ScrollArea::vertical().max_height((ctx.content_rect().height() * 0.55).max(200.0)).show(ui, |ui| {

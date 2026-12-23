@@ -258,9 +258,9 @@ impl ReleaseBar {
         let w = (screen.width() - 32.0).clamp(280.0, 860.0);
         let h = (screen.height() * 0.78).max(240.0);
         let mut done = false;
-        let r = egui::Modal::new(egui::Id::new("whats-new")).show(ctx, |ui| {
+        let r = theme::dialog(ctx, "whats-new").show(ctx, |ui| {
             ui.set_width(w);
-            ui.label(RichText::new("What's new in Cove").size(26.0).strong().color(theme::text_strong()));
+            theme::dialog_title(ui, "What's new in Cove");
             ui.label(RichText::new(format!("{} since you last used it", if lines.len() == 1 { "1 change".to_owned() } else { format!("{} changes", lines.len()) })).size(15.0).color(theme::text()));
             ui.add_space(10.0);
             // One wrapped label per change, at the card's full width: a wrapped

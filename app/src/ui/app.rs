@@ -855,9 +855,9 @@ impl App {
             return;
         };
         let mut pick: Option<crate::host::account::RunOn> = None;
-        egui::Modal::new(egui::Id::new("cell-offer")).show(ctx, |ui| {
-            ui.set_width(460.0f32.min(ctx.content_rect().width() - 40.0));
-            ui.label(RichText::new(format!("Signed in as {email}")).size(18.0).strong().color(theme::text_strong()));
+        theme::dialog(ctx, "cell-offer").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 460.0));
+            theme::dialog_title(ui, &format!("Signed in as {email}"));
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new("Your projects and apps on ndexr are on your cell. This window works on this computer - its own folders and its own stack - so they are not listed here.").size(13.5).color(theme::text())).wrap());
             ui.add_space(4.0);
@@ -921,9 +921,9 @@ impl App {
         if let Some(e) = error {
             self.toast = Some((e, ctx.input(|i| i.time) + 10.0));
         }
-        egui::Modal::new(egui::Id::new("server-connect")).show(ctx, |ui| {
-            ui.set_width(480.0f32.min(ctx.content_rect().width() - 40.0));
-            ui.label(RichText::new("Connect to a server").size(18.0).strong().color(theme::text_strong()));
+        theme::dialog(ctx, "server-connect").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 480.0));
+            theme::dialog_title(ui, "Connect to a server");
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new("A Cove server ndexr runs for you, or one your company runs. Its address and token are on billing.ndexr.io › Servers, or with whoever runs it (the token is ~/.config/ndexr/cove-token on the server).").size(13.5).color(theme::text())).wrap());
             ui.add_space(8.0);
@@ -1276,11 +1276,11 @@ impl App {
         let before = self.saved_settings();
         let mut pick = before.module.clone();
         let modules = self.modules.lock().unwrap().clone();
-        let w = (ctx.content_rect().width() - 32.0).clamp(280.0, 520.0);
+        let w = theme::dialog_width(ctx, 520.0);
         let mut close = false;
-        let r = egui::Modal::new(egui::Id::new("project-settings")).show(ctx, |ui| {
+        let r = theme::dialog(ctx, "project-settings").show(ctx, |ui| {
             ui.set_width(w);
-            ui.label(RichText::new(format!("{} settings", d.host)).size(20.0).strong().color(theme::text_strong()));
+            theme::dialog_title(ui, &format!("{} settings", d.host));
             ui.add_space(10.0);
             ui.label(RichText::new("Environment").size(13.0).strong().color(theme::text_strong()));
             ui.horizontal(|ui| {
@@ -1412,9 +1412,9 @@ impl App {
             return;
         }
         let mut answer: Option<bool> = None;
-        egui::Modal::new(egui::Id::new("report-consent")).show(ctx, |ui| {
-            ui.set_width(460.0f32.min(ctx.content_rect().width() - 40.0));
-            ui.label(RichText::new("Help improve the ndexr stack?").size(18.0).strong().color(theme::text_strong()));
+        theme::dialog(ctx, "report-consent").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 460.0));
+            theme::dialog_title(ui, "Help improve the ndexr stack?");
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new("When building or setting up the stack fails on this computer, Cove can send an anonymous report so we can fix it. It arrives as a request, and the fix ships in a release.").size(13.5).color(theme::text())).wrap());
             ui.add_space(6.0);
@@ -2515,9 +2515,9 @@ impl App {
             return;
         };
         let (mut close, mut ask, mut again, mut clear) = (false, false, false, false);
-        let r = egui::Modal::new("storage".into()).show(ctx, |ui| {
-            ui.set_width(560.0f32.min(ctx.content_rect().width() - 24.0));
-            ui.heading("Your storage");
+        let r = theme::dialog(ctx, "storage").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 560.0));
+            theme::dialog_title(ui, "Your storage");
             let plan = if s.plan.is_empty() { "unknown".to_owned() } else { s.plan.clone() };
             ui.label(RichText::new(format!("{} of {} on the {plan} plan - your home on ndexr and your domains.", api::gb(s.used), api::gb(s.cap))).size(12.0).color(theme::muted()));
             ui.add(egui::ProgressBar::new((s.used as f32 / s.cap.max(1) as f32).min(1.0)).fill(if s.exceeded() { theme::alt() } else { theme::primary() }));
@@ -3237,15 +3237,15 @@ impl App {
         // was a 660 px column whose one scroll hid the interpreters and cut
         // the CVMFS values to "http:…" - operator screenshot, 2026-10-13.)
         let screen = ctx.content_rect();
-        let w = (screen.width() * 0.82).clamp(560.0, 1040.0).min(screen.width() - 24.0);
+        let w = theme::dialog_width(ctx, (screen.width() * 0.82).clamp(560.0, 1040.0));
         let side_w = if compact(ctx) { 92.0 } else { 150.0 };
         // Never taller than the window: the title, the body and OK / Cancel
         // all fit, however short the screen.
         let h = (screen.height() * 0.80).min(760.0).max(300.0).min(screen.height() - 32.0);
         let mut page = self.options_page.min(OPTION_PAGES.len() - 1);
-        egui::Modal::new("global-options".into()).show(ctx, |ui| {
+        theme::dialog(ctx, "global-options").show(ctx, |ui| {
             ui.set_width(w);
-            ui.heading("Global Options");
+            theme::dialog_title(ui, "Global Options");
             ui.add_space(6.0);
             let body_h = (h - 110.0).max(160.0);
             // A fixed-height row. In a plain horizontal_top the vertical
@@ -3663,8 +3663,8 @@ impl App {
         // them, and the buttons at the bottom right (operator, 2026-10-18:
         // "too close together ... should feel symmetric and clear and easy
         // to ask for").
-        egui::Modal::new("send-request".into()).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
-            let w = 480.0f32.min(ctx.content_rect().width() - 64.0);
+        theme::dialog(ctx, "send-request").show(ctx, |ui| {
+            let w = theme::dialog_width(ctx, 480.0);
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 6.0;
             let field = |ui: &mut egui::Ui, text: &str| {
@@ -3843,9 +3843,9 @@ impl App {
             self.first_run_checklist(ctx);
             return;
         }
-        let r = egui::Modal::new("about".into()).show(ctx, |ui| {
-            ui.set_width(520.0f32.min(ctx.content_rect().width() - 40.0));
-            ui.heading("Cove");
+        let r = theme::dialog(ctx, "about").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 520.0));
+            theme::dialog_title(ui, "Cove");
             ui.label(RichText::new("Scientific software, from the kernel to the application: one R session, with Python inside it through reticulate.").color(theme::muted()));
             #[cfg(not(target_arch = "wasm32"))]
             ui.label(RichText::new(format!("v{} · {}", update::VERSION, update::platform())).monospace().size(11.5));
@@ -3888,9 +3888,9 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         let (https, origin) = (true, String::new());
         let (mut claude, mut project) = (false, false);
-        let r = egui::Modal::new("about".into()).show(ctx, |ui| {
-            ui.set_width(520.0f32.min(ctx.content_rect().width() - 40.0));
-            ui.heading("Your Cove server");
+        let r = theme::dialog(ctx, "about").show(ctx, |ui| {
+            ui.set_width(theme::dialog_width(ctx, 520.0));
+            theme::dialog_title(ui, "Your Cove server");
             ui.add_space(4.0);
             let row = |ui: &mut egui::Ui, good: bool, what: &str, how: &str| {
                 ui.horizontal_wrapped(|ui| {

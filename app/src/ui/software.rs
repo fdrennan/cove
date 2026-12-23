@@ -78,7 +78,7 @@ struct Raw {
     /// The manifests the steps' `m` index (catalogs from 2026-10-15 on).
     #[serde(default)]
     sets: Vec<String>,
-    steps: RawSteps,
+    steps: crate::catalog::steps::Steps,
 }
 
 #[derive(Deserialize)]
@@ -153,23 +153,6 @@ struct Stats {
     last: Option<i64>,
     #[serde(default)]
     lv: String,
-}
-
-#[derive(Deserialize, Default)]
-struct RawSteps {
-    #[serde(default)]
-    i: Vec<u32>,
-    #[serde(default)]
-    r: Vec<u32>,
-    #[serde(default)]
-    t: Vec<i64>,
-    #[serde(default)]
-    d: Vec<i64>,
-    #[serde(default)]
-    s: String,
-    /// Each step's manifest, an index into Raw::sets; -1 not recorded.
-    #[serde(default)]
-    m: Vec<i32>,
 }
 
 /// The paradigms, coloured as ndexr.io's gantt colours them (gantt.r
@@ -682,7 +665,10 @@ fn env_family(name: &str) -> &'static str {
 
 impl Catalog {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Catalog, String> {
-        let raw: Raw = serde_json::from_slice(bytes).map_err(|e| format!("the catalog did not read: {e}"))?;
+        let mut raw: Raw = serde_json::from_slice(bytes).map_err(|e| format!("the catalog did not read: {e}"))?;
+        // Each build once (catalog/steps.rs), before anything is indexed.
+        let runs: Vec<_> = raw.runs.iter().map(|r| crate::catalog::steps::Run { bx: r.bx, id: &r.id }).collect();
+        raw.steps.fold(&runs);
         let n = raw.items.len();
         let kind: Vec<Kind> = raw
             .items
@@ -1803,8 +1789,7 @@ impl SoftwarePane {
         let row_h = 24.0;
         let n = self.results.len();
         if n == 0 {
-            ui.add_space(14.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("Nothing matches. Try fewer letters, or drop a filter.").color(theme::hush())));
+            theme::empty(ui, "Nothing matches", "Try fewer letters, or drop a filter.");
             return;
         }
         let mut area = egui::ScrollArea::vertical().id_salt("sw-find").auto_shrink([false, false]);
@@ -1980,8 +1965,7 @@ impl SoftwarePane {
         }
         if rows.is_empty() || lo > hi {
             theme::strip(ui, 22.0, theme::bg(), |_| {});
-            ui.add_space(14.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("None of the matches has a timed build.").color(theme::hush())));
+            theme::empty(ui, "No timed builds", "None of the matches has a build with its time recorded.");
             return;
         }
         let full = (lo as f64, (hi.max(lo + 60)) as f64);
@@ -2049,8 +2033,7 @@ impl SoftwarePane {
                 })
             });
             if rows.is_empty() {
-                ui.add_space(14.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Nothing of the matches built in this window - Fit shows all of them.").color(theme::hush())));
+                theme::empty(ui, "Nothing built in this stretch", "Fit shows all of them.");
                 return;
             }
         }
@@ -2571,17 +2554,7 @@ pub fn segment(ui: &mut egui::Ui, name: &str, tip: &str, on: bool) -> egui::Resp
 /// `segment` at a size: the Builds mode's three groups larger than the views
 /// under each, so which question is being answered reads first.
 fn sized_segment(ui: &mut egui::Ui, name: &str, tip: &str, on: bool, size: f32) -> egui::Response {
-    // The one in use: bold, outlined in the strongest text colour, a bar
-    // under it (theme::selected_bar) - not a shade of grey (2026-11-29).
-    let t = if on { RichText::new(name).font(theme::display(size)).color(theme::text_strong()) } else { RichText::new(name).size(size).color(theme::muted()) };
-    let b = egui::Button::new(t)
-        .fill(if on { theme::surface_hi() } else { Color32::TRANSPARENT })
-        .stroke(Stroke::new(if on { 1.5 } else { 1.0 }, if on { theme::text_strong() } else { Color32::TRANSPARENT }))
-        .corner_radius(4);
-    let r = ui.add(b);
-    if on {
-        theme::selected_bar(ui.painter(), r.rect);
-    }
+    let r = theme::segment(ui, name, on, true, size);
     r.on_hover_text(tip)
 }
 

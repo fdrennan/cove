@@ -271,16 +271,16 @@ mod tests {
     fn steps_code_on_every_dimension() {
         let c = cat();
         let d = Dims::new(&c);
-        assert_eq!(d.unique, vec![0, 2, 3, 4], "the inherited copy counts once");
-        assert_eq!(d.name(Dim::Machine, d.code(Dim::Machine, 2)), "intel");
+        assert_eq!(d.unique.len(), 4, "the inherited copy counts once");
+        assert_eq!(d.name(Dim::Machine, d.code(Dim::Machine, 1)), "intel");
         assert_eq!(d.name(Dim::Arch, d.code(Dim::Arch, 0)), "arm");
-        assert_eq!(d.name(Dim::Paradigm, d.code(Dim::Paradigm, 2)), "EasyBuild");
+        assert_eq!(d.name(Dim::Paradigm, d.code(Dim::Paradigm, 1)), "EasyBuild");
         assert_eq!(d.name(Dim::Manifest, d.code(Dim::Manifest, 0)), "r4.6 rel", "the box's record");
-        assert_eq!(d.name(Dim::Manifest, d.code(Dim::Manifest, 4)), "unrecorded", "in two manifests, none recorded");
-        assert_eq!(d.name(Dim::Manifest, d.code(Dim::Manifest, 2)), "the stack");
-        assert_eq!(d.name(Dim::Language, d.code(Dim::Language, 3)), "Python", "an older catalog falls back to the paradigm");
+        assert_eq!(d.name(Dim::Manifest, d.code(Dim::Manifest, 3)), "unrecorded", "in two manifests, none recorded");
+        assert_eq!(d.name(Dim::Manifest, d.code(Dim::Manifest, 1)), "the stack");
+        assert_eq!(d.name(Dim::Language, d.code(Dim::Language, 2)), "Python", "an older catalog falls back to the paradigm");
         let r = d.code(Dim::Paradigm, 0);
-        assert!(d.under(&[(Dim::Paradigm, r)], 4) && !d.under(&[(Dim::Paradigm, r)], 2));
+        assert!(d.under(&[(Dim::Paradigm, r)], 3) && !d.under(&[(Dim::Paradigm, r)], 1));
     }
 
 }

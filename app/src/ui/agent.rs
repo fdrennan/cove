@@ -1440,8 +1440,7 @@ impl AgentPane {
         refresh_local(backend, ctx);
         refresh_offered(backend, ctx);
         let Some(d) = domain else {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("Open a domain in App - its agent works here, in that domain's thread.").color(theme::hush())));
+            theme::empty(ui, "No project open", "Open one in App and its agent works here, in that project's thread.");
             return Vec::new();
         };
         // The box as it is typed, kept (drafts.rs): a restart or reload brings

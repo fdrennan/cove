@@ -738,7 +738,7 @@ pub fn public_response(req: &Request, web: &Path, url: &str) -> Option<Response<
         "showcase.json" => open(static_file(&showcase_dir(), "showcase.json").with_header(header("Cache-Control", "no-cache"))),
         t if t.starts_with("showcase/") => open(static_file(&showcase_dir(), &t["showcase/".len()..]).with_header(header("Cache-Control", "public, max-age=86400"))),
         // Only the UI's own files: never api/q, upload, port/ or a session.
-        t if t.is_empty() || !t.contains('/') && [".html", ".js", ".wasm", ".png", ".svg", ".webp", ".ico", ".webmanifest", ".css"].iter().any(|x| t.ends_with(x)) => static_file(web, t),
+        t if t.is_empty() || !t.contains('/') && [".html", ".js", ".wasm", ".wasm.br", ".png", ".svg", ".webp", ".ico", ".webmanifest", ".css"].iter().any(|x| t.ends_with(x)) => static_file(web, t),
         _ => text(404, "not part of the public view"),
     })
 }
@@ -766,38 +766,60 @@ pub fn build_log_response(url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     }
 }
 
+/// The catalog with each build once (catalog/steps.rs), folded when the file
+/// changes and kept: 43.5 MB on disk was 9.9 folded on 2026-12-23. None where
+/// this machine holds no catalog.
+struct Packed {
+    etag: String,
+    json: Vec<u8>,
+    gz: Vec<u8>,
+}
+fn packed_catalog() -> Option<Arc<Packed>> {
+    use std::io::Write;
+    static KEPT: std::sync::Mutex<Option<Arc<Packed>>> = std::sync::Mutex::new(None);
+    let dir = crate::host::software_dir();
+    // The file's own hash, and "f" for the folding: a browser that kept the
+    // long file under the bare hash asks again.
+    let etag = format!("\"{}-f\"", std::fs::read_to_string(dir.join("catalog.etag")).ok()?.trim());
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = kept.as_ref().filter(|p| p.etag == etag) {
+        return Some(p.clone());
+    }
+    let raw = std::fs::read(dir.join("catalog.json")).ok()?;
+    let json = crate::catalog::steps::compact(&raw).unwrap_or(raw);
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    let gz = z.write_all(&json).and_then(|()| z.finish()).ok()?;
+    let p = Arc::new(Packed { etag, json, gz });
+    *kept = Some(p.clone());
+    Some(p)
+}
+
 /// The Software tab's catalog, as `ndexr aggregate`'s `software` spec wrote
 /// it (catalog.json, .gz and .etag). The same for everyone, so `cove
 /// multiuser` answers it itself rather than through a session. The ETag is
 /// the catalog's own hash: a browser keeps its copy and asks again with
 /// If-None-Match, so a reload costs a 304 until the catalog changes.
 pub fn software_response(req: &Request) -> Response<std::io::Cursor<Vec<u8>>> {
-    let dir = crate::host::software_dir();
-    let etag = std::fs::read_to_string(dir.join("catalog.etag")).map(|s| format!("\"{}\"", s.trim())).unwrap_or_default();
+    let packed = packed_catalog();
+    let etag = packed.as_ref().map(|p| p.etag.clone()).unwrap_or_default();
     let asked = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned()).unwrap_or_default();
     if !etag.is_empty() && asked("If-None-Match").split(',').any(|t| t.trim() == etag) {
         return Response::from_data(Vec::new()).with_status_code(304).with_header(header("ETag", &etag)).with_header(header("Cache-Control", "no-cache"));
     }
     let gzip = asked("Accept-Encoding").contains("gzip");
-    let file = dir.join(if gzip { "catalog.json.gz" } else { "catalog.json" });
-    match std::fs::read(&file) {
-        Ok(bytes) => {
-            let mut r = Response::from_data(bytes)
+    match packed {
+        Some(p) => {
+            let r = Response::from_data(if gzip { p.gz.clone() } else { p.json.clone() })
                 .with_header(header("Content-Type", "application/json"))
-                .with_header(header("Cache-Control", "no-cache"));
-            if gzip {
-                r = r.with_header(header("Content-Encoding", "gzip"));
-            }
-            if !etag.is_empty() {
-                r = r.with_header(header("ETag", &etag));
-            }
-            r
+                .with_header(header("Cache-Control", "no-cache"))
+                .with_header(header("ETag", &etag));
+            if gzip { r.with_header(header("Content-Encoding", "gzip")) } else { r }
         }
         // Not the ndexr host (a cell, a desktop's own server): the public
         // catalog, cached, as a desktop on its own computer reads it
         // (host.rs software_catalog). A cell answered 404 here and its
         // Software tab stayed empty (2026-11-02).
-        Err(_) => match crate::host::software_catalog() {
+        None => match crate::host::software_catalog() {
             Ok(bytes) => Response::from_data(bytes).with_header(header("Content-Type", "application/json")).with_header(header("Cache-Control", "no-cache")),
             Err(e) => text(503, &e),
         },
@@ -1174,7 +1196,11 @@ pub fn static_file(root: &Path, p: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     }
     let f = root.join(rel);
     let Ok(data) = std::fs::read(&f) else { return text(404, "not found") };
-    let ct = match f.extension().and_then(|e| e.to_str()) {
+    // `x.br` is x, compressed when it was built (build-web.sh): x's own type.
+    let packed = f.extension().is_some_and(|e| e == "br");
+    let named = if packed { f.with_extension("") } else { f.clone() };
+    let ext = named.extension().and_then(|e| e.to_str());
+    let ct = match ext {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript",
         Some("wasm") => "application/wasm",
@@ -1195,20 +1221,38 @@ pub fn static_file(root: &Path, p: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     // 2026-10-20: the Containers mode "i didnt see it when the app restarted",
     // while the session served it). The page itself is never cached.
     if rel == "index.html" {
-        let v = std::fs::metadata(root.join("cove_bg.wasm")).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-        let page = String::from_utf8_lossy(&data).replace("\"./cove.js\"", &format!("\"./cove.js?v={v}\"")).replace("\"./cove_bg.wasm\"", &format!("\"./cove_bg.wasm?v={v}\""));
+        let page = versioned(root, &String::from_utf8_lossy(&data));
         return Response::from_data(page.into_bytes()).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", "no-cache"));
     }
     // The page asks for cove.js and cove_bg.wasm with ?v=<build> (above), so
     // a release is a new URL: they keep for a year. Icons, the splash and the
     // share image for a day. Sent with none, a browser guessed, and the 15.6 MB
     // wasm was asked for again (2026-11-29 health check).
-    let cache = match f.extension().and_then(|e| e.to_str()) {
+    let cache = match ext {
         Some("js" | "wasm") => "public, max-age=31536000, immutable",
         Some("png" | "svg" | "webp" | "ico" | "webmanifest") => "public, max-age=86400",
         _ => "no-cache",
     };
-    Response::from_data(data).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", cache))
+    let r = Response::from_data(data).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", cache));
+    if packed { r.with_header(header("Content-Encoding", "br")) } else { r }
+}
+
+/// The page with its UI's files named by their build, and told of the brotli
+/// copy of the module when there is one. The page asks for that copy by name:
+/// nginx blanks Accept-Encoding on the way in, so the server cannot choose.
+fn versioned(root: &Path, page: &str) -> String {
+    let at = |f: &str| std::fs::metadata(root.join(f)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let v = at("cove_bg.wasm");
+    let size = std::fs::metadata(root.join("cove_bg.wasm")).map_or(0, |m| m.len());
+    let page = page
+        .replace("\"./cove.js\"", &format!("\"./cove.js?v={v}\""))
+        .replace("\"./cove_bg.wasm\"", &format!("\"./cove_bg.wasm?v={v}\""))
+        .replace("const SIZE = 0;", &format!("const SIZE = {size};"));
+    // A copy older than the module is another build's.
+    if at("cove_bg.wasm.br") < v || v == 0 {
+        return page;
+    }
+    page.replace("const PACKED = \"\";", &format!("const PACKED = \"./cove_bg.wasm.br?v={v}\";"))
 }
 
 /// A server stays current on its own, the way laptop.svbt's autoupdate timer
@@ -1242,6 +1286,29 @@ mod tests {
         assert_eq!(super::url_decode("/home/a%20b/r%26d.html").as_deref(), Some("/home/a b/r&d.html"));
         assert_eq!(super::url_decode("%zz"), None);
         assert_eq!(super::url_decode(&crate::backend::url_encode("/x/é ü.html")).as_deref(), Some("/x/é ü.html"));
+    }
+
+    /// The real page: its names are filled in, and the brotli copy is named
+    /// only when it is this build's.
+    #[test]
+    fn the_page_names_this_build_and_its_compressed_copy() {
+        let dir = std::env::temp_dir().join(format!("cove-web-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = include_str!("../web/index.html");
+        std::fs::write(dir.join("cove_bg.wasm"), b"\0asm1234").unwrap();
+        let bare = super::versioned(&dir, page);
+        assert!(bare.contains("\"./cove_bg.wasm?v=") && bare.contains("\"./cove.js?v="), "named by build");
+        assert!(bare.contains("const SIZE = 8;") && bare.contains("const PACKED = \"\";"), "no copy, none named");
+        std::fs::write(dir.join("cove_bg.wasm.br"), b"x").unwrap();
+        assert!(super::versioned(&dir, page).contains("const PACKED = \"./cove_bg.wasm.br?v="));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(dir.join("cove_bg.wasm.br")).unwrap().set_modified(old).unwrap();
+        assert!(super::versioned(&dir, page).contains("const PACKED = \"\";"), "another build's copy is not named");
+        let r = super::static_file(&dir, "cove_bg.wasm.br");
+        let h = |n: &'static str| r.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str().to_owned()).unwrap_or_default();
+        assert_eq!((h("Content-Type").as_str(), h("Content-Encoding").as_str()), ("application/wasm", "br"));
+        assert!(h("Cache-Control").contains("immutable"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

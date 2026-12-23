@@ -4,3 +4,4 @@
 pub(crate) mod manifest;
 pub(crate) mod names;
 pub(crate) mod source;
+pub(crate) mod steps;

@@ -764,29 +764,47 @@
   import init from "./cove.js";
   const bar = document.getElementById("bar"), status = document.getElementById("status");
 
-  // The UI, fetched here rather than inside init() so the line along the
-  // bottom can show real progress. When the size is unknown (or the body is
-  // compressed, so the length is not the byte count) it keeps sweeping.
-  async function wasm() {
-    const r = await fetch("./cove_bg.wasm");
-    if (!r.ok) throw new Error(`cove_bg.wasm: HTTP ${r.status}`);
-    const total = +r.headers.get("content-length") || 0;
-    const exact = total && !r.headers.get("content-encoding") && r.body;
-    if (!exact) return r.arrayBuffer();
-    bar.classList.remove("sweep");
-    const reader = r.body.getReader(), parts = [];
+  // The UI's module. The server fills these in (server.rs versioned): its real
+  // size, and the brotli copy of it, which browsers take on a secure page only.
+  const SIZE = 0;
+  const PACKED = "";
+
+  // Compiled while it arrives, from the response itself, so the browser can
+  // keep the compiled code for the next visit. A second reader of the same
+  // response counts what has arrived, for the line along the bottom.
+  async function open(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    const total = SIZE || (r.headers.get("content-encoding") ? 0 : +r.headers.get("content-length") || 0);
+    if (total && r.body) count(r.clone().body.getReader(), total);
+    await init({ module_or_path: r });
+  }
+  async function count(reader, total) {
     let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value); got += value.length;
-      bar.firstElementChild.style.width = `${Math.min(100, (got / total) * 100).toFixed(1)}%`;
-      status.textContent = `opening Cove… ${Math.round(got / 1e6)} of ${Math.round(total / 1e6)} MB`;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        got += value.length;
+        bar.classList.remove("sweep");
+        bar.firstElementChild.style.width = `${Math.min(100, (got / total) * 100).toFixed(1)}%`;
+        status.textContent = `opening Cove… ${Math.min(99, Math.round((got / total) * 100))}%`;
+      }
+    } catch (e) { return; }
+    if (ready) return;
+    status.textContent = "starting Cove…";
+    bar.classList.add("sweep");
+  }
+  // The brotli copy first; a browser that cannot read it gets the plain one.
+  async function start() {
+    if (PACKED && isSecureContext) {
+      try { return await open(PACKED); }
+      catch (e) {
+        if (!(e instanceof WebAssembly.CompileError || e instanceof TypeError || /HTTP/.test(e.message))) throw e;
+        console.warn("cove: the compressed copy failed, loading plainly", e);
+      }
     }
-    const out = new Uint8Array(got);
-    let at = 0;
-    for (const p of parts) { out.set(p, at); at += p.length; }
-    return out;
+    return open("./cove_bg.wasm");
   }
 
   // game.ndexr.io while Cove opens: framed where the game allows it (it lets
@@ -851,12 +869,8 @@
   addEventListener("focus", () => { if (ready && !playing) document.title = coveTitle; });
 
   (async () => {
-    let bytes = null;
-    try { bytes = await wasm(); } catch (e) { console.warn("cove: progress fetch failed, loading plainly", e); }
-    status.textContent = "starting Cove…";
-    bar.classList.add("sweep");
     try {
-      await (bytes ? init({ module_or_path: bytes }) : init());
+      await start();
       finish();
     } catch (e) {
       console.error(e);

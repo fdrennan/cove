@@ -656,6 +656,11 @@ pub mod ctl {
     pub const COPY_PATCH: Ctl = Ctl::new(Glyph::Copy, "Copy patch", "the patch, to paste anywhere");
     pub const EXPORT_PATCH: Ctl = Ctl::new(Glyph::Download, "Export patch", "save the patch as a file");
     pub const APPLY_PATCH: Ctl = Ctl::new(Glyph::Upload, "Apply a patch", "paste or open a patch and apply it to the project's files");
+    pub const NEW_FILE: Ctl = Ctl::new(Glyph::Plus, "New", "a new file or folder here");
+    pub const UPLOAD: Ctl = Ctl::new(Glyph::Upload, "Upload", "copy files from this computer into this folder (or drop them on the window)");
+    pub const GLIMPSE: Ctl = Ctl::new(Glyph::Copy, "Copy glimpse", "copy this folder's tree and every file's text (ndexr glimpse) - paste it into any chat");
+    pub const HIDDEN_OFF: Ctl = Ctl::new(Glyph::EyeOff, "Show hidden files", "dotfiles (.gitignore, .env, .cove) and the folders .gitignore leaves out");
+    pub const HIDDEN_ON: Ctl = Ctl::new(Glyph::Eye, "Hide hidden files", "hidden files are shown: put dotfiles and ignored folders away again");
     pub const NEW_TAB: Ctl = Ctl::new(Glyph::Plus, "New tab", "go to a project, or create one (Projects)");
     pub const NEW_PROJECT: Ctl = Ctl::new(Glyph::Plus, "New project", "create a project, or go to one (Projects)");
     pub const SITES_FOCUS: Ctl = Ctl::new(Glyph::Focus, "Focus", "the selected tab large, the others under it");

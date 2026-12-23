@@ -778,8 +778,7 @@ impl SoftwarePane {
             ui.label(RichText::new("a line per").size(12.0).color(theme::text()));
             for (d, name, tip) in Dim::ALL {
                 let on = self.br.split == d;
-                let t = RichText::new(name).size(11.5).color(if on { theme::text_strong() } else { theme::muted() });
-                if ui.add(egui::Button::new(t).fill(if on { theme::surface_hi() } else { Color32::TRANSPARENT }).corner_radius(4)).on_hover_text(tip).clicked() {
+                if theme::segment(ui, name, on, true, 12.0).on_hover_text(tip).clicked() {
                     self.br.split = d;
                 }
             }
@@ -793,8 +792,7 @@ impl SoftwarePane {
             self.overlay = None;
         }
         if cv.boxes.is_empty() {
-            ui.add_space(14.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new("No machine has finished a timed build yet.").color(theme::hush())));
+            theme::empty(ui, "No builds yet", "Curves start when a machine finishes its first package.");
             return;
         }
         // To now: the gap after the last finish says the machines are idle.
@@ -810,8 +808,7 @@ impl SoftwarePane {
             for (m, name, tip) in Measure::ALL {
                 let usable = cv.priced || !m.needs_prices();
                 let on = self.measure == m;
-                let t = RichText::new(name).size(11.5).color(if on { theme::text_strong() } else if usable { theme::muted() } else { theme::hush() });
-                let r = ui.add_enabled(usable, egui::Button::new(t).fill(if on { theme::surface_hi() } else { Color32::TRANSPARENT }).corner_radius(4));
+                let r = theme::segment(ui, name, on, usable, 12.0);
                 if r.on_hover_text(tip).on_disabled_hover_text("a machine's cost: with a line per machine (and a focus no narrower than a machine), once the instance prices are in").clicked() {
                     if self.overlay == Some(m) {
                         self.overlay = Some(self.measure);
@@ -866,8 +863,7 @@ impl SoftwarePane {
                 (true, "calendar", "every hour of the calendar, idle days included"),
             ] {
                 let on = self.calendar == cal;
-                let t = RichText::new(name).size(11.5).color(if on { theme::text_strong() } else { theme::muted() });
-                if ui.add(egui::Button::new(t).fill(if on { theme::surface_hi() } else { Color32::TRANSPARENT }).corner_radius(4)).on_hover_text(tip).clicked() && !on {
+                if theme::segment(ui, name, on, true, 12.0).on_hover_text(tip).clicked() && !on {
                     self.calendar = cal;
                 }
             }
