@@ -118,7 +118,9 @@ echo "  provisioning run ${run:-?}"
 # Its run ends with nginx reloaded on the new vhost: wait for that, not only
 # for the file, or the old name could redirect to one nginx does not serve yet.
 done_file="/srv/ndexr/host_runs/$run.done"
-for _ in $(seq 1 120); do
+# Setup itself may wait 16 minutes for this network to find a new name
+# (site_provision.r, 2026-12-23).
+for _ in $(seq 1 440); do
   [[ -n "$run" && -f "$done_file" ]] && break
   [[ -z "$run" && -f "$ROOT/nginx/sites-enabled/$to" ]] && break
   sleep 3
@@ -126,7 +128,7 @@ done
 if [[ -n "$run" ]]; then
   [[ -f "$done_file" && "$(cat "$done_file")" == 0 ]] || { tail -n 5 "/srv/ndexr/host_runs/$run.log" 2>/dev/null; echo "publishing $to did not finish - https://$from/ still serves; Publish $to again from Cove"; exit 1; }
 fi
-[[ -f "$ROOT/nginx/sites-enabled/$to" ]] || { echo "$to has no vhost after 6 minutes - https://$from/ still serves; Publish $to again from Cove"; exit 1; }
+[[ -f "$ROOT/nginx/sites-enabled/$to" ]] || { echo "$to has no vhost after 22 minutes - https://$from/ still serves; Publish $to again from Cove"; exit 1; }
 echo "  https://$to/ is served"
 
 echo "4/5 routing $to"

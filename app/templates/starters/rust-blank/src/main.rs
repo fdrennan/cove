@@ -36,7 +36,8 @@ const ROOTS: &[&str] = &["static", "dist/web"];
 
 fn serve_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
     let rel = if path == "/" { "index.html" } else { path.trim_start_matches('/').trim_start_matches("static/") };
-    if rel.split('/').any(|s| s == "..") {
+    // Path::join with a rooted path drops the folder: /static//etc/passwd was the real file (2026-12-23).
+    if rel.starts_with('/') || rel.split('/').any(|s| s == "..") {
         return None;
     }
     let bytes = ROOTS.iter().find_map(|d| std::fs::read(Path::new(d).join(rel)).ok())?;
