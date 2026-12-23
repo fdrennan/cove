@@ -5,6 +5,11 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 05:09Z · Cove in a browser opens sooner: the download is about a third smaller, and a release that does not change the browser app is not downloaded again.
+- 2026-12-23 05:09Z · Builds opens faster, and each build is listed once. The daily chart counted some builds many times over; it now shows the true number.
+- 2026-12-23 05:09Z · One look across Cove: tabs, buttons, fields, dialogs and the loading mark are the same shape and size in every mode, and empty panels say what to do next.
+- 2026-12-23 05:09Z · Files has one bar: New, Upload, Home, Up and Refresh, with hidden files and Copy glimpse at the right. Help is a short list. Line numbers sit level with their lines.
+- 2026-12-23 05:09Z · Explanations that were small and grey are now in the normal text colour.
 - 2026-12-23 03:55Z · Run `cove` in a terminal with no desktop, such as over SSH, and it tells you to run `cove serve` and use your browser, in place of a raw error. `cove --help` lists the commands.
 - 2026-12-23 02:12Z · The model menu lists what Anthropic, OpenAI and your Amazon Bedrock offer now, read from them: Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable, Haiku and older Claude models. "Newest" moves to the next model when it comes out; an exact version stays where you put it.
 - 2026-12-22 23:51Z · Go live: the Linux desktop app streams its own window to YouTube, Twitch or any RTMP server, several at once, and saves a recording beside them. It is in the bar next to Record; paste a stream key once and press Go live. A stream that drops comes back by itself.

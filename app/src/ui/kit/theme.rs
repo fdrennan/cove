@@ -1097,9 +1097,9 @@ mod tests {
     /// must read on a pane, so it is the strongest one.
     #[test]
     fn bold_text_takes_the_strongest_ink() {
-        let ctx = egui::Context::default();
-        set_palette(&ctx, current());
-        assert_eq!(ctx.global_style().visuals.strong_text_color(), text_strong());
+        let ctx = eframe::egui::Context::default();
+        super::set_palette(&ctx, super::current());
+        assert_eq!(ctx.global_style().visuals.strong_text_color(), super::text_strong());
     }
 
     #[test]

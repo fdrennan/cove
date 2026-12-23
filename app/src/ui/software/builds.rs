@@ -775,7 +775,7 @@ impl SoftwarePane {
         theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 3.0;
-            ui.label(RichText::new("a line per").size(12.0).color(theme::text()));
+            ui.add(egui::Label::new(RichText::new("a line per").size(12.0).color(theme::text())).extend());
             for (d, name, tip) in Dim::ALL {
                 let on = self.br.split == d;
                 if theme::segment(ui, name, on, true, 12.0).on_hover_text(tip).clicked() {
@@ -817,7 +817,7 @@ impl SoftwarePane {
                 }
             }
             theme::tool_sep(ui);
-            ui.label(RichText::new("over it").size(12.0).color(theme::text()));
+            ui.add(egui::Label::new(RichText::new("over it").size(12.0).color(theme::text())).extend());
             let shown = self.overlay.map_or("nothing", |m| m.label());
             egui::ComboBox::from_id_salt("bc-over").width(96.0).selected_text(RichText::new(shown).size(11.5)).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.overlay, None, "nothing");

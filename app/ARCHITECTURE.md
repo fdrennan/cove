@@ -119,6 +119,11 @@ systems), are listed under "Open" below. Don't add new ones.
   or glyph and word. What a bar has no room for goes in its ⋯ (`bar::more`).
   Never a framed `egui::Button` in a bar, and never a font symbol as an icon:
   `theme::tool("⟳")` draws the registered glyph.
+- **A dialog, a tab picker, an empty panel, a wait:** `ui/kit/theme.rs`
+  `dialog` + `dialog_title` + `dialog_width`, `segment`, `empty`, and
+  `ui/kit/spinner.rs` (steps 10 times a second; egui's own repaints every
+  frame). Corners are `theme::RADIUS`. A test in `theme.rs` refuses a bare
+  `egui::Modal` frame or `egui::Spinner`.
 - **A diff or a patch:** git runs in `host/git.rs`; reading and laying one
   out is `project/diff/` (no drawing, tested alone); drawing it is
   `ui/ide/gitview/`; what a click does is `ui/ide/gitview.rs`. A new view of
