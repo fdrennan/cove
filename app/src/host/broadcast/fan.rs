@@ -322,8 +322,9 @@ mod tests {
         p
     }
 
+    /// A piece that starts a picture.
     fn piece(key: bool, mark: u8) -> Piece {
-        Piece { key, data: Arc::new(vec![mark]) }
+        Piece { start: true, key, data: Arc::new(vec![mark]) }
     }
 
     #[test]
@@ -348,15 +349,34 @@ mod tests {
         let s = Duration::from_secs;
         let mut h = Held::new(s(4));
         h.push(piece(true, 1), t);
-        h.push(piece(false, 2), t + s(3));
+        h.push(piece(false, 2), t + s(1));
+        h.push(Piece { start: false, ..piece(false, 3) }, t + s(1));
+        h.push(piece(false, 4), t + s(3));
         assert!(h.due(t + s(3)).is_empty(), "nothing leaves early");
-        // The last second goes; what is older stays and still leaves in time.
+        // The last second goes, and the picture before it, which may have lost
+        // its end; what is older stays and still leaves in time.
         h.cut(t + s(3), s(1), s(2));
-        h.push(piece(true, 3), t + s(4));
-        h.push(piece(false, 4), t + s(6));
-        h.push(piece(true, 5), t + s(7));
+        h.push(piece(true, 5), t + s(4));
+        h.push(piece(false, 6), t + s(6));
+        h.push(piece(true, 7), t + s(7));
+        h.push(piece(false, 8), t + s(8));
         let out: Vec<u8> = h.due(t + s(60)).iter().map(|p| p.data[0]).collect();
-        assert_eq!(out, [1, 5]);
+        assert_eq!(out, [1, 7]);
+    }
+
+    #[test]
+    fn half_a_picture_never_leaves() {
+        let t = Instant::now();
+        let later = t + Duration::from_secs(60);
+        let half = |m| Piece { start: false, ..piece(false, m) };
+        let mut h = Held::new(Duration::from_secs(4));
+        h.push(piece(true, 1), t);
+        h.push(half(2), t);
+        assert!(h.due(later).is_empty(), "its end has not come");
+        h.push(half(3), t);
+        h.push(piece(false, 4), t);
+        assert_eq!(h.due(later).iter().map(|p| p.data[0]).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(h.rest().len(), 1);
     }
 
     #[test]

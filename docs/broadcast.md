@@ -243,6 +243,45 @@ stayed at 28 B for minutes while the recording ran and grew when Stop was
 pressed, so the crash safety that fragmented MP4 is meant to give was not
 seen in the test.
 
+**Built 2026-12-22, live streaming** (operator: "focus on building into cove
+streaming and recording for youtube/twitch"). This replaces the 12-17 script
+and the relay for YouTube and Twitch; where it differs from the design above,
+this is what runs. Linux desktop only.
+
+| File | What |
+|---|---|
+| `host/broadcast.rs` | `Cast`: one encoder, its sinks, hide, mute, refit, stop |
+| `host/broadcast/encode.rs` | the FFmpeg that grabs Cove's X11 window and the sound: NVENC where a test encode works, else x264 |
+| `host/broadcast/fan.rs` | the MPEG-TS cut into pictures (`Splitter`), held 4 s (`Held`), sent to each `Sink` |
+| `host/broadcast/keys.rs` | stream keys (AWS Secrets Manager if signed in, else a 0600 file) and the RTMPS addresses |
+| `ui/golive.rs` | the Go live window and bar control; `Tend` covers and re-grabs |
+
+- **One encode, many places.** Each place is an FFmpeg that only copies, so one
+  that fails or reconnects never touches the others. A stream that was live is
+  retried with backoff for as long as it runs; one never accepted fails after 4.
+- **#1186 landed**: the stack's FFmpeg speaks RTMPS, so Cove sends straight to
+  YouTube and Twitch, one copy of the upload each. A relay would save upload
+  with several places at once.
+- **The key is in no process's arguments**: FFmpeg reads it from a 0600 file
+  (`-fpre`) that is deleted once read.
+- **Hide** is a command to the running encoder (`drawbox`, `volume`), and
+  drops what is held. Only whole pictures leave: a cut in the middle of one
+  gave a decode error at 1080p.
+- **Sound is tied to the picture's clock** with `-isync 0`. Without it, sound
+  ran 0.3 to 1.3 s ahead, because each input started at its own zero.
+- **A resize** ends the grab and starts another at the same picture size and
+  the next moment of the stream, so viewers see no break.
+
+Measured on a private display with local RTMP servers: file and stream decode
+with no error after three hides; Credentials and `.env` covered for as long as
+they showed; the stream back by itself after its server was killed. The test is
+`a_cast_end_to_end` (ignored; how to run it is in its comment). Not measured:
+YouTube's and Twitch's own servers, which need a person's stream key.
+
+Still not built: the admin policy file, domain filters, a secret printed in a
+console (Hide screen is the answer), a webcam, chat, VAAPI (#1187), macOS,
+Windows and the browser.
+
 ## Open questions
 
 - Default delay (4 s proposed) and whether recordings carry it.

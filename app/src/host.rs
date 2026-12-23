@@ -1447,8 +1447,12 @@ pub fn env_sets(with: &[&str]) -> crate::api::EnvSets {
             if set.is_empty() {
                 continue;
             }
-            let packages = if with.contains(&set.as_str()) { manifest_packages(&std::fs::read_to_string(v.join("manifest.dcf")).unwrap_or_default()) } else { Vec::new() };
-            out.sets.push(crate::api::KitSet { language: j["language"].as_str().unwrap_or_default().to_owned(), records: j["records"].as_u64().unwrap_or(0) as u32, set, packages });
+            // Counted from the records themselves: set.json's own count had
+            // fallen behind in 9 sets by up to 16 (2026-12-22).
+            let text = std::fs::read_to_string(v.join("manifest.dcf")).unwrap_or_default();
+            let records = text.lines().filter(|l| l.starts_with("Package:")).count() as u32;
+            let packages = if with.contains(&set.as_str()) { manifest_packages(&text) } else { Vec::new() };
+            out.sets.push(crate::api::KitSet { language: j["language"].as_str().unwrap_or_default().to_owned(), records, set, packages });
         }
     }
     out.repos = julia_repos();

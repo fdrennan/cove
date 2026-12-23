@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-22 23:51Z · Go live: the Linux desktop app streams its own window to YouTube, Twitch or any RTMP server, several at once, and saves a recording beside them. It is in the bar next to Record; paste a stream key once and press Go live. A stream that drops comes back by itself.
+- 2026-12-22 23:51Z · Hide screen covers the picture and all sound at once, and takes back the last 4 seconds before anyone sees them. While you stream or record, Credentials, the Account page and files like .env are covered by themselves, and the bar says "screen hidden".
+- 2026-12-22 23:51Z · Recording follows the window when you resize it, sound stays in step with the picture, and the file is written as it goes, so a crash keeps what was recorded.
 - 2026-12-22 23:31Z · A site that crashes starts again by itself: a new project's server is restarted after 2 seconds, then at growing gaps up to a minute, in place of staying down until its next save.
 - 2026-12-22 23:31Z · Messages fits its window when you drag it smaller, and shows its tabs across the top when it is docked in a low pane; its right side and last tabs were cut off.
 - 2026-12-22 23:31Z · The two buttons at a pane's top right, zoom and open in a page of its own, are the same size.

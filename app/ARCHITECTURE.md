@@ -22,6 +22,8 @@ src/
                    kernel runner envs stack apps record ledger storage limits patches
                    pkgflow boxes recap brief messages lsp boxcomplete zippack media fileops tree ignore registrar
                    vitals localagent account shares update git secrets messenger
+                   broadcast (record and stream Cove's own window: encode, fan, keys;
+                   docs/broadcast.md)
                    slurm (a project's jobs on the machine's Slurm cluster)
                    toolchain (registry.json: each language's format, diagnose,
                    language server, test, build, debug and REPL from the stack;
@@ -58,6 +60,7 @@ src/
     software.rs    Builds mode  software/  builds branches brush draft install
                                            logs manifests
     manage.rs      Connections mode       inbox.rs    Messages
+    golive.rs      Go live: the window, the bar control, covering what is private
     recents.rs     the Recent menu        release.rs  a newer Cove, offered
     setup.rs       first start            tour.rs     the walkthroughs
     learn.rs       learn.ndexr.io's bridge (ndexr.learn/1): anchors and events
