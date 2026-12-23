@@ -131,8 +131,9 @@ report_paused() {
     "$(jq -r '"\(.why) at \(.commit): \(.error)"' "$paused")"
 }
 # One referral to this domain; the same ask while it is open files nothing.
+# From exec: `ndexr refer` refuses a domain referring to itself.
 tell() {
-  (cd "$here" && POSTGRES_HOST="${POSTGRES_HOST:-127.0.0.1}" /usr/local/bin/ndexr refer --to cove.ndexr.io --severity high \
+  (cd "$here" && POSTGRES_HOST="${POSTGRES_HOST:-127.0.0.1}" /usr/local/bin/ndexr refer --from exec.ndexr.io --to cove.ndexr.io --severity high \
     --ask "$1" --why "$2" --evidence "$3") >>"$state/tell.log" 2>&1 && log "filed: $1" || log "could not file: $1 - see $state/tell.log"
 }
 # Every test, after the release rather than before it: 681 tests exist and only

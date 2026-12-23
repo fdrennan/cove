@@ -285,7 +285,9 @@ pub mod keep {
             total += walk(&mut w, r, 0);
             items.append(&mut w.items);
         }
-        items.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+        // A folder before what is in it when they are the same size (a folder
+        // holding one folder): the order was random then.
+        items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
         items.truncate(25);
         (total, items)
     }
