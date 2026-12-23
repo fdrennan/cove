@@ -45,6 +45,11 @@ if [[ ! -f "$wasm.br" && -x "$brotli" ]]; then
 fi
 rm -rf "$last"
 cp "$here/web/index.html" "$out/"
+# The headset's 3D space: only a headset asks for it. space.js and three.js
+# are named by time (server.rs, below) because scripts are kept for a year.
+cp -rp "$here/web/space" "$out/"
+rm -f "$out/space/"*.test.mjs
+sed -i "s#\./vendor/three\.js#./vendor/three.js?v=$(cksum <"$here/web/space/vendor/three.js" | cut -d' ' -f1)#" "$out/space/space.js"
 cp "$here/packaging/linux/io.ndexr.cove.svg" "$out/icon.svg"
 # A web app on a phone's Home Screen opens full screen: its manifest and icon.
 cp "$here/web/manifest.webmanifest" "$out/"

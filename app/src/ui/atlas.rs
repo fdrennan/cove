@@ -58,6 +58,8 @@ use crate::ui::software::{Catalog, Deployment, Kind};
 use crate::ui::kit::theme;
 
 mod inspect;
+mod map;
+mod trace;
 mod serving;
 mod owners;
 mod provenance;
@@ -1326,7 +1328,35 @@ fn frame(pts: impl Iterator<Item = V3>, pad: f32) -> Option<(V3, f32)> {
     })
 }
 
+/// The three ways of looking at the one scene (operator, 2026-12-23).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sight {
+    /// Every piece a tile, by what rests on it (map.rs).
+    #[default]
+    Map,
+    /// One piece, down to the kernel and out to all it reaches (trace.rs).
+    Trace,
+    /// The stack in space, to fly through: the hourglass, and its tour.
+    Space,
+}
+
+impl Sight {
+    const ALL: [(Sight, &'static str, &'static str); 3] = [
+        (Sight::Map, "Map", "every piece of the stack as a tile in its layer, larger the more rests on it"),
+        (Sight::Trace, "Trace", "one piece: what it stands on down to the kernel, and everything a change to it reaches"),
+        (Sight::Space, "Space", "the stack in three dimensions, to fly through"),
+    ];
+}
+
 pub struct Atlas {
+    /// Which of the three is on.
+    pub sight: Sight,
+    /// The piece a link asked for by name, until the scene has it.
+    pub wanted: Option<String>,
+    map: map::Map,
+    /// The scene's graph, and what rests on each node.
+    weighed: Option<Arc<map::Weighed>>,
+    traced: Option<trace::Traced>,
     /// The public view (view.rs): there is no IDE to open.
     pub public: bool,
     /// Nothing but the stack and the tour's messages (operator, 2026-10-18:
@@ -1800,6 +1830,11 @@ impl Tour {
 impl Default for Atlas {
     fn default() -> Self {
         Atlas {
+            sight: Sight::default(),
+            wanted: None,
+            map: Default::default(),
+            weighed: None,
+            traced: None,
             public: false,
             immersive: false,
             scene: None,
@@ -2197,6 +2232,138 @@ impl Atlas {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, cat: Option<Arc<Catalog>>, domains: Option<Result<Vec<DomainInfo>, String>>, who: &str, current: Option<&str>) -> Option<Act> {
         let rect = ui.max_rect();
+        self.read(ctx, &cat, &domains, who);
+        let Some(_) = &self.scene else {
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(rect.height() * 0.4);
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
+                        ui.label(RichText::new("reading the stack's catalog…").color(theme::muted()));
+                    });
+                });
+            });
+            return None;
+        };
+        if self.immersive {
+            return self.space(ui, ctx, cat, domains, current);
+        }
+        if let Some(q) = self.wanted.as_ref().map(|q| q.trim().to_lowercase()) {
+            // The catalog comes after the first scene: asked until it is there.
+            if let Some(k) = self.best(&q) {
+                self.wanted = None;
+                self.go(Focus::Node(k));
+                self.panel = Panel::Bar;
+            } else if ctx.input(|i| i.time) > 60.0 {
+                self.wanted = None;
+            }
+        }
+        // One bar over all three: which view, then that view's own controls.
+        let top = self.sights(ui, rect);
+        let mut below = ui.new_child(UiBuilder::new().max_rect(rect.with_min_y(top)).layout(egui::Layout::top_down(egui::Align::Min)));
+        below.set_clip_rect(rect.with_min_y(top).intersect(ui.clip_rect()));
+        match self.sight {
+            Sight::Map => self.map_ui(&mut below, ctx, cat.as_deref()),
+            Sight::Trace => self.trace_ui(&mut below, ctx, cat.as_deref()),
+            Sight::Space => self.space(&mut below, ctx, cat, domains, current),
+        }
+    }
+
+    /// The slides and the tour are Space's (app.rs, front/view.rs).
+    pub fn in_space(&self) -> bool {
+        self.sight == Sight::Space
+    }
+
+    /// The bar: the three views, the view's own control, and one box that
+    /// finds any piece in any of them. Returns where the bar ends.
+    fn sights(&mut self, ui: &mut egui::Ui, rect: Rect) -> f32 {
+        let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        let compact = rect.width() < 760.0;
+        let mut found = None;
+        let mut tb = crate::ui::kit::bar::Toolbar::new(&mut row, theme::bg());
+        if self.sight != Sight::Space {
+            let ui = tb.right();
+            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("find software or a domain").desired_width(if compact { 120.0 } else { 240.0 }));
+            let q = self.search.trim().to_lowercase();
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                found = self.best(&q);
+            }
+            // The matches the most rests on, under the box while it is typed in.
+            if !q.is_empty() && r.has_focus() {
+                let hits = self.matches(&q, 9);
+                egui::Area::new(ui.id().with("atlas-hits")).order(egui::Order::Foreground).fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 6.0)).show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(r.rect.width().max(240.0));
+                        if hits.is_empty() {
+                            ui.label(RichText::new("Nothing here has that name.").size(13.0).color(theme::text()));
+                        }
+                        for k in hits {
+                            let Some(n) = self.scene.as_ref().and_then(|s| s.nodes.get(k as usize)) else { continue };
+                            let rests = self.weighed.as_ref().and_then(|w| w.resting.get(k as usize)).copied().unwrap_or(0);
+                            if row_wide(ui, n.layer.color(), &n.label, &format!("{} · {}", n.layer.label(), map::thousands(rests))).clicked() {
+                                found = Some(k);
+                            }
+                        }
+                    });
+                });
+            }
+        }
+        {
+            let mut left = tb.left();
+            let ui = &mut left;
+            for (s, name, tip) in Sight::ALL {
+                if theme::segment(ui, name, self.sight == s, true, 13.0).on_hover_text(tip).clicked() && self.sight != s {
+                    self.sight = s;
+                    // Each view is told of the pick afresh.
+                    self.lit = None;
+                    self.idle_since = ui.input(|i| i.time);
+                    self.aim();
+                }
+            }
+            if self.sight == Sight::Map && (!compact || self.map.open.is_some()) {
+                theme::tool_sep(ui);
+                self.map_bar(ui, compact);
+            } else if self.sight == Sight::Trace && !self.trail.is_empty() && theme::tool(ui, "‹ Back", "the one before (Esc)").clicked() {
+                self.back();
+            }
+        }
+        if let Some(k) = found {
+            self.search.clear();
+            ui.memory_mut(|m| m.stop_text_input());
+            self.go(Focus::Node(k));
+            if self.sight == Sight::Map {
+                self.panel = Panel::Bar;
+                self.map.open = None;
+            }
+        }
+        row.min_rect().bottom()
+    }
+
+    /// The pieces whose name has `q` in it: named exactly so, then beginning
+    /// so, then the ones the most rests on.
+    fn matches(&mut self, q: &str, most: usize) -> Vec<u32> {
+        let w = self.weigh();
+        let Some(sc) = &self.scene else { return Vec::new() };
+        let mut v: Vec<(u8, std::cmp::Reverse<u32>, u32)> = sc
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(k, n)| {
+                let l = n.label.to_lowercase();
+                let how = if l == q { 0 } else if l.starts_with(q) { 1 } else if l.contains(q) { 2 } else { return None };
+                Some((how, std::cmp::Reverse(w.as_ref().map_or(0, |w| w.resting[k])), k as u32))
+            })
+            .collect();
+        v.sort_unstable();
+        v.into_iter().take(most).map(|x| x.2).collect()
+    }
+
+    fn best(&mut self, q: &str) -> Option<u32> {
+        if q.is_empty() { None } else { self.matches(q, 1).first().copied() }
+    }
+
+    /// What the scene is made from, fetched and laid out again when it changes.
+    fn read(&mut self, ctx: &egui::Context, cat: &Option<Arc<Catalog>>, domains: &Option<Result<Vec<DomainInfo>, String>>, who: &str) {
         let now = ctx.input(|i| i.time);
         // A deployment being played back moves on with the clock.
         if let (Some(r), Some(c)) = (self.replay.as_mut(), cat.as_deref()) {
@@ -2281,27 +2448,32 @@ impl Atlas {
                     sc.add_serving(s);
                 }
                 self.built_shape = shape;
-                self.scene = Some(sc);
+                // A rebuilt scene renumbers its nodes: what was picked is
+                // found again by its layer and name, or let go.
+                let old = self.scene.replace(sc);
+                let new = &self.scene.as_ref().unwrap().nodes;
+                self.trail = std::mem::take(&mut self.trail)
+                    .into_iter()
+                    .filter_map(|f| match f {
+                        Focus::Node(k) => {
+                            let was = old.as_ref()?.nodes.get(k as usize)?;
+                            new.iter().position(|n| n.layer == was.layer && n.label == was.label).map(|k| Focus::Node(k as u32))
+                        }
+                        Focus::Bundle(_) => None,
+                        f => Some(f),
+                    })
+                    .collect();
                 self.lit = None;
-                // A rebuilt scene renumbers its nodes: a node focus would point elsewhere.
-                self.trail.retain(|f| !matches!(f, Focus::Node(_) | Focus::Bundle(_)));
                 self.last_pick = None;
                 self.flat = None;
                 self.aim();
             }
         }
-        let Some(_) = &self.scene else {
-            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-                ui.centered_and_justified(|ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(rect.height() * 0.4);
-                        ui.add(crate::ui::kit::spinner::Spinner::new());
-                        ui.label(RichText::new("reading the stack's catalog…").color(theme::muted()));
-                    });
-                });
-            });
-            return None;
-        };
+    }
+
+    fn space(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, cat: Option<Arc<Catalog>>, domains: Option<Result<Vec<DomainInfo>, String>>, current: Option<&str>) -> Option<Act> {
+        let rect = ui.max_rect();
+        let now = ctx.input(|i| i.time);
         let compact = rect.width() < 760.0;
 
         // ── input: drag turns, right-drag/shift-drag/two fingers/WASD move
@@ -4241,6 +4413,10 @@ fn machines_panel(ui: &mut egui::Ui, ms: &[BoxNow], logs: bool) {
             });
         }
     }
+}
+
+fn row_wide(ui: &mut egui::Ui, dot: Color32, name: &str, note: &str) -> egui::Response {
+    row(ui, dot, name, note, false)
 }
 
 fn row(ui: &mut egui::Ui, dot: Color32, name: &str, note: &str, on: bool) -> egui::Response {

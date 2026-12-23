@@ -256,6 +256,7 @@
       return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
     }
     function fit() {
+      if (window.coveSpace && window.coveSpace.on) return; // in 3D the canvas is the sheet (space.js)
       var full = Math.abs(vv.scale - 1) > 0.01 || !typing() || vv.height >= window.innerHeight - 1;
       var top = full ? "" : vv.pageTop + "px", height = full ? "" : vv.height + "px";
       if (c.style.top !== top) c.style.top = top;
@@ -758,6 +759,74 @@
     st.final = function () { var f = st.full; st.full = null; return f; };
     st.error = function () { var e = st.err; st.err = null; return e; };
     return st;
+  })();
+</script>
+<script>
+  // 3D SPACE, on a headset's browser only (src/ui/space.rs, space/space.js).
+  // Everywhere else window.coveSpace does not exist and nothing below runs.
+  // It is here, before Cove starts, because Cove keeps the first
+  // ResizeObserver it makes and asks for its frames from the start: while a
+  // headset shows a session a page's own frames may not run and its layout
+  // does not follow, so the session runs them and says the size (take, run,
+  // resize). Outside a session each passes straight through.
+  (function () {
+    var parentSpace = null;
+    try { parentSpace = window.parent !== window && window.parent.coveSpace; } catch (e) {}
+    var child = !!parentSpace && /[?&]space=1(&|$)/.test(location.search);
+    if (!child && !/OculusBrowser|Quest|Pico|Wolvic|Mobile VR/.test(navigator.userAgent)) return;
+    var taken = child, pend = new Map(), next = 1, canvas = null, made = [];
+    var raf = window.requestAnimationFrame.bind(window), stop = window.cancelAnimationFrame.bind(window);
+    function ask(id) {
+      pend.get(id).native = raf(function (t) {
+        var p = pend.get(id);
+        if (!p || taken) return;
+        pend.delete(id); p.cb(t);
+      });
+    }
+    window.requestAnimationFrame = function (cb) { var id = next++; pend.set(id, { cb: cb }); if (!taken) ask(id); return id; };
+    window.cancelAnimationFrame = function (id) { var p = pend.get(id); if (p) { pend.delete(id); if (p.native) stop(p.native); } };
+    var RO = window.ResizeObserver;
+    window.ResizeObserver = class extends RO {
+      constructor(cb) {
+        super(function (es, o) { if (!(taken && es.some(function (e) { return e.target.id === "ndexr"; }))) cb(es, o); });
+        this.say = cb; made.push(this);
+      }
+      observe(el, how) { if (el.id === "ndexr") { this.on = el; this.how = how; } super.observe(el, how); }
+    };
+    var hidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: function () { return taken ? false : hidden.get.call(document); } });
+    var from = Document.prototype.elementFromPoint, over = null;
+    document.elementFromPoint = function (x, y) { return over || from.call(document, x, y); };
+    window.__coveFrames = {
+      run: function (t) {
+        var now = Array.from(pend.values()); pend.clear();
+        now.forEach(function (p) { if (p.native) stop(p.native); try { p.cb(t); } catch (e) { console.error(e); } });
+      },
+      resize: function (c, w, h) {
+        made.forEach(function (o) {
+          if (o.on !== c) return;
+          var size = Object.create(ResizeObserverSize.prototype, { inlineSize: { value: w }, blockSize: { value: h } });
+          o.say([Object.create(ResizeObserverEntry.prototype, { target: { value: c }, devicePixelContentBoxSize: { value: [size] } })], o);
+        });
+      },
+      over: function (c, f) { over = c; try { f(); } finally { over = null; } },
+      take: function (yes) {
+        taken = yes;
+        if (yes) return;
+        pend.forEach(function (p, id) { ask(id); });
+        // Asked again, an observer answers with the size as it is now.
+        made.forEach(function (o) { if (o.on) { o.unobserve(o.on); o.observe(o.on, o.how); } });
+      }
+    };
+    var s = window.coveSpace = {
+      on: child, child: child, can: false, seq: 0, said: null, asked: [],
+      scene: function (json) { s.said = json; s.seq++; },
+      take: function () { return s.asked.shift(); }
+    };
+    if (!child && navigator.xr) import("./space/space.js").then(function (m) {
+      s.enter = function () { m.enter().catch(function (e) { console.warn("cove: 3D space", e); }); };
+      return m.supported().then(function (ok) { s.can = ok; });
+    }).catch(function (e) { console.warn("cove: 3D space did not load", e); });
   })();
 </script>
 <script type="module">

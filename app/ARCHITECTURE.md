@@ -25,6 +25,7 @@ src/
                    offered (the models Anthropic, OpenAI and Bedrock list now)
                    broadcast (record and stream Cove's own window: encode, fan, keys;
                    docs/broadcast.md)
+                   picture (a project's page as an image, for App in 3D)
                    slurm (a project's jobs on the machine's Slurm cluster)
                    toolchain (registry.json: each language's format, diagnose,
                    language server, test, build, debug and REPL from the stack;
@@ -58,14 +59,16 @@ src/
     editor/        the editor's language knowledge: syntax edcomplete editkeys multi
     agent.rs       the agent tab and its conversation
     agent/           voice, spoken (where each word came from), drafts
-    atlas.rs       Atlas mode   atlas/  inspect owners patched provenance serving
-    software.rs    Builds mode  software/  builds branches brush draft install
+    atlas.rs       Atlas mode   atlas/  map trace inspect owners patched
+                                           provenance serving
+    software.rs    Builds mode  software/  overview builds branches brush draft install
                                            logs manifests
     manage.rs      Connections mode       inbox.rs    Messages
     golive.rs      Go live: the window, the bar control, covering what is private
     recents.rs     the Recent menu        release.rs  a newer Cove, offered
     setup.rs       first start            tour.rs     the walkthroughs
     learn.rs       learn.ndexr.io's bridge (ndexr.learn/1): anchors and events
+    space.rs       a headset's 3D space (docs/space.md); drawn by web/space/space.js
     front/         the public face: showcase (slides), view (Visualization
                    mode, browser only), stage
 ```

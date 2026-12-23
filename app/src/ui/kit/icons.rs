@@ -228,6 +228,8 @@ pub enum Glyph {
     Format,
     /// Check the file: lines of text and a tick.
     Lint,
+    /// Into 3D space: a headset, its strap over it.
+    Headset,
     /// Live: a dot sending waves out both ways.
     Broadcast,
     /// Hide the screen: an eye struck through.
@@ -293,6 +295,10 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 line(&[(sx * e, sy * m), (sx * e, sy * e), (sx * m, sy * e)]);
             }
+        }
+        Glyph::Headset => {
+            line(&[(-6.5, -1.5), (6.5, -1.5), (6.5, 4.5), (2.0, 4.5), (0.0, 2.5), (-2.0, 4.5), (-6.5, 4.5), (-6.5, -1.5)]);
+            line(&[(-5.0, -1.5), (-3.5, -5.0), (3.5, -5.0), (5.0, -1.5)]);
         }
         Glyph::Play => {
             p.add(egui::Shape::convex_polygon(vec![at(-4.0, -6.0), at(6.0, 0.0), at(-4.0, 6.0)], c, Stroke::NONE));
@@ -628,6 +634,7 @@ impl Ctl {
 
 pub mod ctl {
     use super::{Ctl, Glyph};
+    pub const CLOSE: Ctl = Ctl::new(Glyph::Close, "Close", "put it away");
     pub const START: Ctl = Ctl::new(Glyph::Play, "Start", "start the app and wait until it answers (.cove/up.sh)");
     pub const RESTART: Ctl = Ctl::new(Glyph::Refresh, "Restart", "stop it (.cove/down.sh), then start it again (.cove/up.sh)");
     pub const STOP: Ctl = Ctl::new(Glyph::Halt, "Stop", "stop the app (.cove/down.sh); the agents keep working");
@@ -643,6 +650,7 @@ pub mod ctl {
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
     pub const INTERRUPT: Ctl = Ctl::new(Glyph::Halt, "Interrupt", "interrupt · Esc");
     pub const FULLSCREEN: Ctl = Ctl::new(Glyph::Expand, "Full screen", "full screen (F11)");
+    pub const SPACE: Ctl = Ctl::new(Glyph::Headset, "3D space", "work in 3D: every window round you, several projects at once");
     pub const RECORD: Ctl = Ctl::new(Glyph::Record, "Record", "record this window, with its sound, to a video in ~/Videos/Cove (the stack's FFmpeg)");
     pub const START_RECORDING: Ctl = Ctl::new(Glyph::Record, "Start recording", "record this window and the sound chosen below to ~/Videos/Cove; press the bar again to stop");
     #[cfg(target_os = "linux")]

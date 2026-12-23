@@ -32,6 +32,8 @@ enum Phase {
 
 #[derive(Default)]
 pub struct Mic {
+    /// Talk (true) or stop, asked from a headset's controller.
+    pub hold: Option<bool>,
     phase: Phase,
     since: f64,
     done: Arc<Mutex<Option<Result<String, String>>>>,
@@ -272,7 +274,10 @@ impl Mic {
             Some(e) => r.on_hover_text(format!("{tip}\n\nlast try: {e}")),
             None => r.on_hover_text(tip),
         };
-        if r.clicked() {
+        // A controller's A, held to talk (space.rs), is a press of this button
+        // when it would change what the mic is doing.
+        let asked = self.hold.take().is_some_and(|on| on == (self.phase == Phase::Idle));
+        if r.clicked() || asked {
             match self.phase {
                 Phase::Idle if self.dictate => self.start_dictating(now),
                 Phase::Idle => {

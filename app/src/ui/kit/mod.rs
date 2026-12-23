@@ -17,3 +17,4 @@ pub(crate) mod shots;
 pub(crate) mod site_icon;
 pub(crate) mod spinner;
 pub(crate) mod theme;
+pub(crate) mod treemap;

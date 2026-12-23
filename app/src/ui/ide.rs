@@ -2072,6 +2072,8 @@ pub struct Ide {
     /// A share just accepted: opened as soon as its folder is mounted
     /// (shares.rs reconcile), asking for the projects again until then.
     pending_open: Option<(String, f64, f64)>,
+    /// App in a headset: the page's picture (space.rs), and which was asked for.
+    page_picture: crate::ui::space::Picture,
     /// The tabs of domains stepped out of, kept whole: stepping back shows
     /// them at once and reads each again behind the scenes (`reread`), so a
     /// swap costs no wait for the files and loses no scroll or cursor.
@@ -2586,6 +2588,7 @@ impl Ide {
             names: Arc::new(Mutex::new(None)),
             names_asked: None,
             pending_open: None,
+            page_picture: Default::default(),
             env_module: None,
             env_langs: vec![Lang::R, Lang::Python, Lang::Shell, Lang::Julia],
             parked: HashMap::new(),
@@ -11971,6 +11974,12 @@ impl Ide {
                     }
                 });
             });
+            return;
+        }
+        // A headset cannot draw a page into its space: its picture instead.
+        if crate::ui::space::on() {
+            let Ide { page_picture, backend, site_seq, .. } = self;
+            page_picture.show(ui, ctx, backend, &d.host, *site_seq);
             return;
         }
         let rect = ui.available_rect_before_wrap();

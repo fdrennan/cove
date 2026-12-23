@@ -31,11 +31,16 @@ enum Tab {
     Development,
 }
 
+/// What the page's address says of `name` (?tab=, &view=, &of=).
+fn asked(name: &str) -> Option<String> {
+    let q = web_sys::window()?.location().search().ok()?;
+    web_sys::UrlSearchParams::new_with_str(&q).ok()?.get(name)
+}
+
 impl Tab {
     /// The page's ?tab=, if it names one.
     fn asked() -> Option<Tab> {
-        let q = web_sys::window()?.location().search().ok()?;
-        let t = web_sys::UrlSearchParams::new_with_str(&q).ok()?.get("tab")?;
+        let t = asked("tab")?;
         match t.as_str() {
             // The paper was the front page 2026-11-14 and was dropped the
             // same day (operator: "drop the paper in the visual mode"); a
@@ -98,6 +103,14 @@ impl ViewApp {
             atlas: {
                 let mut a = crate::ui::atlas::Atlas::default();
                 a.public = true;
+                // The front page is the stack in space, with its story.
+                // ?tab=atlas&view=map|trace opens another; &of=Rcpp picks a piece.
+                a.sight = match asked("view").as_deref() {
+                    Some("map") => crate::ui::atlas::Sight::Map,
+                    Some("trace") => crate::ui::atlas::Sight::Trace,
+                    _ => crate::ui::atlas::Sight::Space,
+                };
+                a.wanted = asked("of").filter(|_| !a.in_space());
                 a
             },
             software,
@@ -359,7 +372,7 @@ impl eframe::App for ViewApp {
                 // On a phone, a picked star's details own the bottom: the
                 // tour steps aside (app.rs does the same).
                 let phone_pick = self.atlas.chosen() && ctx.content_rect().width() < 760.0;
-                match if phone_pick { None } else { self.showcase.ui(ctx, cat.as_deref()) } {
+                match if phone_pick || !self.atlas.in_space() { None } else { self.showcase.ui(ctx, cat.as_deref()) } {
                     Some(crate::ui::front::showcase::Point::At(i)) => {
                         if !self.atlas.show_item(i) {
                             self.showcase.retry();
@@ -388,7 +401,7 @@ impl eframe::App for ViewApp {
                 // picks which, and the pane's own switch still moves between them.
                 match self.tab {
                     Tab::Logs if self.software.view != View::Logs => self.software.view = View::Logs,
-                    Tab::Builds if self.software.view == View::Logs => self.software.view = View::Curves,
+                    Tab::Builds if self.software.view == View::Logs => self.software.view = View::Overview,
                     _ => {}
                 }
                 let group = if self.tab == Tab::Packages { 0 } else { 1 };

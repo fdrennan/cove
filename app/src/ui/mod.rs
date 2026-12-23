@@ -13,6 +13,7 @@ pub(crate) mod openai;
 pub(crate) mod golive;
 pub(crate) mod posit;
 pub(crate) mod sites;
+pub(crate) mod space;
 pub(crate) mod ide;
 pub(crate) mod editor;
 pub(crate) mod agent;

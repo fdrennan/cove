@@ -5,6 +5,13 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 23:27Z · Cove in 3D, on a Meta Quest: the headset button beside Full screen hangs every window round you - files, agent, editor, console, app and logs, all at once. Trigger clicks, grip moves a panel, both grips resize it, a stick scrolls, hold A to talk to the agent, B sends.
+- 2026-12-23 23:27Z · In 3D, open up to three projects: one in front, the others live above it. Point at one, or push a stick sideways, to bring it forward.
+- 2026-12-23 23:27Z · In 3D, pick up your project's 3D models (GLB, glTF, STL, OBJ): hold one, turn it, scale it. It changes in your hand when its file does.
+- 2026-12-23 23:26Z · Atlas opens on a Map: every package as a tile in its layer, from the kernel at the foot to the applications at the top, larger the more rests on it. Click one to light what it stands on and what stands on it; click a layer's name to open that layer. Shade it by where each came from, how long it builds, or which computers it is built for.
+- 2026-12-23 23:26Z · Atlas has a Trace: pick any package to see what it stands on down to the kernel, and everything a change to it would reach, step by step. The flying view is still there, as Space.
+- 2026-12-23 23:26Z · Builds opens on an Overview: what is broken and on which computer, what was built each day, where the machine time goes, and what a full rebuild has to wait for. Curves has one row of controls instead of three.
+- 2026-12-23 23:26Z · Build totals are right. Each build was counted once for every later run of its machine, so the compiling time read 17,679 hours; it is about 350.
 - 2026-12-23 17:06Z · The desktop app on Linux stays responsive with a site open in App or Viewer. It redrew its whole window 60 times a second for as long as a page was showing; now it redraws when something changes.
 - 2026-12-23 17:06Z · Builds no longer freezes the desktop app for seconds when it opens.
 - 2026-12-23 17:06Z · Switching projects quickly no longer shows the last project's status on the new one, and a Julia or R console starts again after Cove was closed abruptly.

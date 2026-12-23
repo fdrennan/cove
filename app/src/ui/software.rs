@@ -50,6 +50,7 @@ use crate::backend::Backend;
 use crate::ui::kit::theme;
 
 mod branches;
+mod overview;
 mod brush;
 mod builds;
 mod draft;
@@ -372,6 +373,30 @@ pub struct Sw<'a> {
     pub home: &'a str,
 }
 
+/// Each item's builds and their time, counted from the builds themselves. The
+/// file's own `st` counts a build once per run that lists it, as its steps
+/// did before `fold`: 2,440 builds of statsmodels for the 32 there were, and
+/// 17,679 hours of compiling in all for 352 (measured 2026-12-23). An item
+/// with no steps in the file keeps what the file says of it.
+fn recount(items: &mut [RawItem], steps: &crate::catalog::steps::Steps, by_item: &[Vec<u32>]) {
+    let s = steps.s.as_bytes();
+    for (it, rows) in items.iter_mut().zip(by_item) {
+        let Some(st) = it.st.as_mut() else { continue };
+        let ended: Vec<(u8, i64)> = rows.iter().filter_map(|&k| Some((*s.get(k as usize)?, *steps.d.get(k as usize)?))).filter(|x| x.0 != b'r').collect();
+        if ended.is_empty() {
+            continue;
+        }
+        let of = |c: u8| ended.iter().filter(|x| x.0 == c).count() as u32;
+        (st.n, st.ok, st.fail) = (ended.len() as u32, of(b'd'), of(b'f'));
+        st.tot = ended.iter().map(|x| x.1.max(0)).sum();
+        let mut done: Vec<i64> = ended.iter().filter(|x| x.0 == b'd').map(|x| x.1).collect();
+        done.sort_unstable();
+        if let Some(&m) = done.get(done.len() / 2) {
+            st.med = Some(m);
+        }
+    }
+}
+
 impl Catalog {
     pub fn len(&self) -> usize {
         self.items.len()
@@ -541,6 +566,12 @@ impl Catalog {
         out
     }
 
+    /// How long item `i` usually takes to build: the middle of its recorded
+    /// builds, None when none was timed.
+    pub fn usual_secs(&self, i: usize) -> Option<i64> {
+        self.med(i)
+    }
+
     /// How many in the catalog are built directly on item `i`.
     pub fn used_by_count(&self, i: usize) -> usize {
         self.used_by.get(i).map_or(0, Vec::len)
@@ -690,6 +721,7 @@ impl Catalog {
                 v.push(k as u32);
             }
         }
+        recount(&mut raw.items, &raw.steps, &by_item);
         let mut used_by = vec![Vec::new(); n];
         for (i, it) in raw.items.iter().enumerate() {
             for &d in &it.dep {
@@ -1091,6 +1123,7 @@ pub enum View {
     Find,
     Tree,
     Manifests,
+    Overview,
     Curves,
     Timeline,
     Queue,
@@ -1100,7 +1133,7 @@ pub enum View {
 
 impl View {
     fn builds(self) -> bool {
-        matches!(self, View::Curves | View::Timeline | View::Queue | View::Logs)
+        matches!(self, View::Overview | View::Curves | View::Timeline | View::Queue | View::Logs)
     }
 
     /// The Builds mode's group: 0 Packages, 1 Environments, 2 Builds,
@@ -1211,6 +1244,8 @@ pub struct SoftwarePane {
     /// coming back to a group comes back to it.
     pkg_view: View,
     build_view: View,
+    /// What the overview says (overview.rs), once per catalog.
+    digest: Option<Arc<overview::Digest>>,
     query: String,
     chips: u8,
     sort: Sort,
@@ -1295,7 +1330,8 @@ impl Default for SoftwarePane {
             asked: false,
             view: View::Find,
             pkg_view: View::Find,
-            build_view: View::Curves,
+            build_view: View::Overview,
+            digest: None,
             query: String::new(),
             chips: 0,
             sort: Sort::Best,
@@ -1340,7 +1376,7 @@ impl Default for SoftwarePane {
             logs: Default::default(),
             man: Default::default(),
             inst: Default::default(),
-            last: [View::Find, View::Curves, View::Install, View::Curves],
+            last: [View::Find, View::Overview, View::Install, View::Overview],
         }
     }
 }
@@ -1545,7 +1581,7 @@ impl SoftwarePane {
                     (View::Pipeline, "Pipeline", "where every package of an environment is: not built yet, building and where, built, published to the repo, on this machine - and submit one for build"),
                     (self.pkg_view, "Packages", "every package the stack builds: search it, see where each one is and how it was built"),
                     (View::Manifests, "Environments", "every environment's manifest: what it holds, two compared, and a draft of changes to propose"),
-                    (self.build_view, "Builds", "how it got built: the curves, the timeline, the queue and the logs"),
+                    (self.build_view, "Builds", "how it got built: what is broken, the curves, the timeline, the queue and the logs"),
                 ];
                 for (v, name, tip) in groups {
                     if sized_segment(ui, name, tip, self.view.tab_whole() == v.tab_whole(), 13.5).clicked() {
@@ -1555,6 +1591,7 @@ impl SoftwarePane {
                 let own: &[(View, &str, &str)] = match self.view.tab_whole() {
                     0 => &[(View::Find, "List", "the matches, best first"), (View::Tree, "Tree", "the matches as a tree: paradigm, arch, the stack bottom up, the site libraries top down, the day built")],
                     2 => &[
+                        (View::Overview, "Overview", "how the building is going: what is broken, what was built each day, where the time goes and what a rebuild waits for"),
                         (View::Curves, "Curves", "packages built, build time and what they cost, over time"),
                         (View::Timeline, "Timeline", "the gantt: a row per software, a line per machine"),
                         (View::Queue, "Queue", "what each machine is building now and what it has left"),
@@ -1575,6 +1612,7 @@ impl SoftwarePane {
                 &[]
             } else if self.view.builds() {
                 &[
+                    (View::Overview, "Overview", "how the building is going: what is broken, what was built each day, where the time goes and what a rebuild waits for"),
                     (View::Curves, "Curves", "packages built, build time and what they cost, over time - a line per machine, arch, paradigm, manifest or language: click a moment to see what finished"),
                     (View::Timeline, "Timeline", "the gantt for the matches: a row per software, a line per machine; drag across for a stretch of time, down for a set of rows, Shift+drag to pan, Ctrl+wheel to zoom"),
                     (View::Queue, "Queue", "what each machine is building now and what it has left, by how long"),
@@ -1747,6 +1785,7 @@ impl SoftwarePane {
             View::Find => self.find(ui, &cat),
             View::Tree => self.tree(ui, &cat),
             View::Timeline => self.timeline(ui, &cat),
+            View::Overview => self.overview(ui, &cat),
             View::Curves => {
                 self.live_tick(backend, ctx);
                 self.curves_view(ui, &cat)
@@ -2806,7 +2845,7 @@ fn elide(s: &str, n: usize) -> String {
     }
 }
 
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -3068,6 +3107,23 @@ mod tests {
                 println!("{lane} {} {n} {by:?}", fmt_date(at));
             }
         }
+    }
+
+    /// Two runs on one machine both list the build the first of them made:
+    /// it is one build, and its time counts once.
+    #[test]
+    fn a_build_two_runs_list_counts_once() {
+        let j = br#"{"schema":1,"generated":10,"hash":"h","t0":100,
+            "boxes":[{"name":"four-box-arm","arch":"aarch64","lane":"aarch64-unknown-linux-gnu"}],
+            "runs":[{"id":"r1","box":0,"itype":"m7g","start":100,"end":200,"n":2},{"id":"r2","box":0,"itype":"m7g","start":300,"end":400,"n":2}],
+            "items":[{"k":"easybuild","n":"zlib","st":{"n":3,"ok":2,"fail":1,"med":30,"tot":70,"arch":{"aarch64":30}}},
+                     {"k":"R","n":"old","st":{"n":4,"ok":4,"fail":0,"med":9,"tot":36}}],
+            "steps":{"i":[0,0,0],"r":[0,1,1],"t":[0,0,210],"d":[30,30,10],"s":"ddf"}}"#;
+        let c = Catalog::parse(j).unwrap();
+        let st = c.items[0].st.as_ref().unwrap();
+        assert_eq!((st.n, st.ok, st.fail, st.tot, st.med), (2, 1, 1, 40, Some(30)));
+        assert_eq!(c.items[1].st.as_ref().unwrap().tot, 36, "no steps: the file's own");
+        assert_eq!(c.total_secs, 76);
     }
 
     #[test]

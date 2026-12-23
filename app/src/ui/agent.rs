@@ -2189,6 +2189,7 @@ impl AgentPane {
                     }
                     let Self { mic, input, .. } = self;
                     mic.keep = Some(d.path.clone());
+                    mic.hold = mic.hold.or_else(crate::ui::space::take_talk);
                     mic.ui_sized(ui, ctx, backend, input, size);
                     if let Some(t) = mic.take_last() {
                         self.spoken.push(t);
@@ -2212,6 +2213,9 @@ impl AgentPane {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let r = crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Send, size, theme::primary(), theme::bg(), ready && !uploading);
                         if r.on_hover_text(if uploading { "waiting for the files to upload" } else { "send · Enter" }).clicked() {
+                            send = true;
+                        }
+                        if crate::ui::space::take_send() && ready {
                             send = true;
                         }
                         // A run going: the other way to send (operator,

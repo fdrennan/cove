@@ -328,6 +328,8 @@ pub struct App {
     ndexr_due: bool,
     /// The device's sizes applied (device.rs), on the first frame.
     device_set: bool,
+    /// A headset's 3D space (space.rs): nothing anywhere else.
+    space: crate::ui::space::Space,
     /// Cove's own X11 window, when it has one (host/broadcast.rs records it).
     #[cfg(target_os = "linux")]
     x11_window: Option<u64>,
@@ -752,6 +754,7 @@ impl App {
             toast: None,
             ndexr_due: false,
             device_set: false,
+            space: Default::default(),
             #[cfg(target_os = "linux")]
             x11_window: None,
             #[cfg(target_os = "linux")]
@@ -2986,6 +2989,7 @@ impl App {
         let Some(front) = win.shown() else { return };
         let zoomed = self.saved.zoom_tab.is_some();
         self.drag.rects.push((at, ui.available_rect_before_wrap()));
+        self.space.panes.push((front, ui.available_rect_before_wrap()));
         let toggled = theme::pane(ui, |ui| {
             let (mut z, mut click, mut out) = (false, None, None);
             let mut to_bar = None;
@@ -3984,6 +3988,41 @@ const COMPACT_W: f32 = 760.0;
 /// and what it makes, then settings. Tabs not listed follow in window order.
 const PHONE_TAB_ORDER: [Tab; 15] = [Tab::Agents, Tab::Exec, Tab::Console, Tab::Terminal, Tab::Files, Tab::Tree, Tab::Editor, Tab::App, Tab::Logs, Tab::Jobs, Tab::Environment, Tab::Plots, Tab::Viewer, Tab::Data, Tab::Account];
 
+impl App {
+    /// What a headset's controller or menu asked for (space.rs).
+    fn space_ask(&mut self, ask: crate::ui::space::Ask, ctx: &egui::Context) {
+        use crate::ui::space::Ask;
+        match ask {
+            Ask::Mode(m) => {
+                if let Some((mode, ..)) = MODES.iter().find(|x| x.1 == m && (x.0 != Mode::Go || self.go_is_admin())) {
+                    self.mode = *mode;
+                }
+            }
+            Ask::Project(host) => {
+                self.mode = Mode::Ide;
+                self.ide.select_tab(&host, ctx);
+            }
+            // Words go to the agent's box: it has to be on screen to take them.
+            Ask::Talk(on) => {
+                self.to_agent();
+                crate::ui::space::set_talk(on);
+            }
+            Ask::Send => {
+                self.to_agent();
+                crate::ui::space::set_send();
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn to_agent(&mut self) {
+        if self.mode != Mode::Ide {
+            self.mode = Mode::Ide;
+        }
+        self.ide.bring(Tab::Agents);
+    }
+}
+
 /// This page is a frame inside a page of the same site - Cove shown in
 /// Cove's own App pane. A frame inside another site cannot read that site's
 /// address, and is not this case. Asked once.
@@ -4463,6 +4502,10 @@ impl App {
                     if let Err(why) = toggle_fullscreen(ctx) {
                         self.toast(why, ctx);
                     }
+                }
+                // Only in a headset's browser, and there on any width.
+                if crate::ui::space::offered() && crate::ui::kit::bar::button(ui, &crate::ui::kit::icons::ctl::SPACE, crate::ui::kit::bar::Weight::Icon).clicked() {
+                    crate::ui::space::enter();
                 }
                 #[cfg(target_os = "linux")]
                 if !small {
@@ -5570,7 +5613,7 @@ impl App {
         // rather than lie over its details (operator, 2026-10-21, phone
         // screenshots: "menus overlap a lot on mobile").
         let phone_pick = self.atlas.chosen() && ctx.content_rect().width() < 760.0;
-        match if phone_pick { None } else { self.showcase.ui(ctx, catalog.as_deref()) } {
+        match if phone_pick || !self.atlas.in_space() { None } else { self.showcase.ui(ctx, catalog.as_deref()) } {
             Some(crate::ui::front::showcase::Point::At(i)) => {
                 if !self.atlas.show_item(i) {
                     self.showcase.retry();
@@ -5645,6 +5688,10 @@ impl eframe::App for App {
                     s.spacing.icon_width = s.spacing.icon_width.max(20.0);
                 });
             }
+        }
+        self.space.turn(ctx, &mut self.saved.grid, &mut self.saved.zoom_tab);
+        for ask in self.space.asks() {
+            self.space_ask(ask, ctx);
         }
         // Where this Cove names and places new projects (ide.rs on_platform).
         if let Some(v) = self.settings.lock().unwrap().as_ref() {
@@ -5807,7 +5854,7 @@ impl eframe::App for App {
         // application should minimize or collapse redundant navigation"):
         // the outer one has the menus; the inner one keeps only its content
         // and a way out to a tab of its own.
-        if inside_cove() {
+        if inside_cove() && !crate::ui::space::child() {
             egui::Area::new(egui::Id::new("own-tab")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0]).show(ctx, |ui| {
                 if ui.add(egui::Button::new(RichText::new("Open in its own tab ↗").size(12.5))).on_hover_text("this Cove is showing inside another Cove's App pane - its menus are there").clicked() {
                     #[cfg(target_arch = "wasm32")]
@@ -5822,6 +5869,7 @@ impl eframe::App for App {
             self.help_panel(root, ctx);
             self.nav_sidebar(root, ctx);
         }
+        let body = root.available_rect_before_wrap();
         // A phone's tabs, full screen, when its tab count was tapped.
         if self.ide.tab_manager(ctx) {
             self.mode = Mode::Ide;
@@ -5996,10 +6044,16 @@ impl eframe::App for App {
             }
         });
         let covered = floating || tour_covers || matches!(self.mode, Mode::Atlas | Mode::Builds | Mode::Connect | Mode::Account) || ended || self.setup.covering() || self.drag.tab.is_some() || self.splitting;
-        crate::ui::ide::viewer_frame_end(covered);
+        crate::ui::ide::viewer_frame_end(covered || crate::ui::space::on());
         // The Sites wall's pages: only on Sites, and never under a dialog.
         crate::ui::sites::end_frame(floating || tour_covers || self.mode != Mode::Connect || ended || self.setup.covering() || self.drag.tab.is_some() || self.splitting);
         crate::ui::kit::paste::end_frame();
+        if crate::ui::space::on() {
+            let (host, path) = self.ide.domain.as_ref().map(|d| (d.host.clone(), d.path.clone())).unwrap_or_default();
+            let mode = MODES.iter().find(|m| m.0 == self.mode).map_or("", |m| m.1).to_owned();
+            let scene = crate::ui::space::Scene { project: host, projects: self.ide.tabs.open.clone(), mode, ..Default::default() };
+            self.space.tell(ctx, &self.backend, body, &path, scene);
+        }
         // learn.ndexr.io, when it frames this Cove (learn.rs, BRIDGE.md): what
         // it asked for and what it is told. A project it asks for is offered
         // in the Projects flow, for the person to confirm here.
@@ -6017,7 +6071,8 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // A one-tab page shares the browser's store with the IDE that opened
         // it: saving from here would put its one-window layout over the IDE's.
-        if self.solo.is_some() {
+        // A second project in a headset's space is that Cove's, the same way.
+        if self.solo.is_some() || crate::ui::space::child() {
             return;
         }
         let (domain, open) = self.ide.remember();
@@ -6033,7 +6088,15 @@ impl eframe::App for App {
         self.saved.listen_secs = self.ide.listen_secs;
         self.saved.listen_minutes = (self.ide.listen_secs / 60).max(1) as u8;
         self.saved.speak = crate::ui::agent::voice::speak::on();
+        // In space the layout is the headset's: the flat one is what is kept.
+        self.space.swap_flat(&mut self.saved.grid, &mut self.saved.zoom_tab);
         eframe::set_value(storage, eframe::APP_KEY, &self.saved);
+        self.space.swap_flat(&mut self.saved.grid, &mut self.saved.zoom_tab);
+    }
+
+    /// egui's own memory holds the zoom, which in space is the sheet's.
+    fn persist_egui_memory(&self) -> bool {
+        !crate::ui::space::on()
     }
 }
 

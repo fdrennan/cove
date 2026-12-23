@@ -28,6 +28,7 @@ pub mod toolchain;
 pub(crate) mod messages;
 pub(crate) mod messenger;
 pub(crate) mod patches;
+pub(crate) mod picture;
 pub(crate) mod pkgflow;
 pub(crate) mod posit;
 pub(crate) mod recap;
@@ -223,6 +224,10 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::Archive { host } => serde_json::to_value(archive(host)?),
         Query::ArchiveJob => serde_json::to_value(stack::jobs::view("archive")),
         Query::SiteGate { host } => serde_json::to_value(site_gate(host)?),
+        Query::PagePicture { host } => serde_json::to_value({
+            let s = crate::host::apps::status(Path::new(&app_dir(host)?));
+            picture::take(host, if s.kind == "port" { s.port.trim() } else { "" })?
+        }),
         Query::SiteProgress { host, port } => serde_json::to_value(site_progress(host, port)?),
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => serde_json::to_value(agent_run(domain, prompt, model, cwd.as_deref(), mode.as_deref())?),
         Query::AgentPoll { id, offset } => serde_json::to_value(agent_poll(id, *offset)?),

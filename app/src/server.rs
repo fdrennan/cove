@@ -1247,6 +1247,7 @@ fn versioned(root: &Path, page: &str) -> String {
     let page = page
         .replace("\"./cove.js\"", &format!("\"./cove.js?v={v}\""))
         .replace("\"./cove_bg.wasm\"", &format!("\"./cove_bg.wasm?v={v}\""))
+        .replace("\"./space/space.js\"", &format!("\"./space/space.js?v={}\"", at("space/space.js")))
         .replace("const SIZE = 0;", &format!("const SIZE = {size};"));
     // A copy older than the module is another build's.
     if at("cove_bg.wasm.br") < v || v == 0 {

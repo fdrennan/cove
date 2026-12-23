@@ -185,6 +185,9 @@ pub enum Query {
     /// site page-password, whose form will not render inside a frame), "down",
     /// or "http <code>".
     SiteGate { host: String },
+    /// A picture of the project's running app (a PNG, base64), or why there
+    /// is none: what App shows in a headset's 3D space (host/picture.rs).
+    PagePicture { host: String },
     /// A project's own measured progress, when its app answers
     /// GET /status.json with a `progress` object (riemann.ndexr.io's
     /// riemann.status/1): from its port when it runs here (`port`), else its

@@ -771,18 +771,10 @@ impl SoftwarePane {
 
     pub(super) fn curves_view(&mut self, ui: &mut egui::Ui, cat: &Catalog) {
         let dims = self.br.dims_for(cat);
-        branches::branch_strip(ui, &dims, &mut self.br.branch);
-        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
-            ui.add_space(6.0);
-            ui.spacing_mut().item_spacing.x = 3.0;
-            ui.add(egui::Label::new(RichText::new("a line per").size(12.0).color(theme::text())).extend());
-            for (d, name, tip) in Dim::ALL {
-                let on = self.br.split == d;
-                if theme::segment(ui, name, on, true, 12.0).on_hover_text(tip).clicked() {
-                    self.br.split = d;
-                }
-            }
-        });
+        // The focus has a row only while there is one: every build is not news.
+        if !self.br.branch.is_empty() {
+            branches::branch_strip(ui, &dims, &mut self.br.branch);
+        }
         let cv = self.curves_for(cat);
         // Spend is a machine's: with other lines it falls back to the count.
         if !cv.priced && self.measure.needs_prices() {
@@ -834,6 +826,14 @@ impl SoftwarePane {
                 }
             }
             theme::tool_sep(ui);
+            ui.add(egui::Label::new(RichText::new("a line per").size(12.0).color(theme::text())).extend());
+            let split = Dim::ALL.iter().find(|d| d.0 == self.br.split).map_or("", |d| d.1);
+            egui::ComboBox::from_id_salt("bc-split").width(84.0).selected_text(RichText::new(split).size(11.5)).show_ui(ui, |ui| {
+                for (d, name, tip) in Dim::ALL {
+                    ui.selectable_value(&mut self.br.split, d, name).on_hover_text(tip);
+                }
+            });
+            theme::tool_sep(ui);
             fit = theme::tool(ui, "Fit", "everything built").clicked();
             for (name, secs) in [("24 h", 86400.0), ("6 h", 6.0 * 3600.0), ("1 h", 3600.0)] {
                 if theme::tool(ui, name, &format!("the last {name} of building")).clicked() {
@@ -858,14 +858,8 @@ impl SoftwarePane {
             }
             theme::tool_sep(ui);
             // Across building time (the default) or across the calendar.
-            for (cal, name, tip) in [
-                (false, "building time", "only the hours some machine was building: the days the boxes sat off are cut out"),
-                (true, "calendar", "every hour of the calendar, idle days included"),
-            ] {
-                let on = self.calendar == cal;
-                if theme::segment(ui, name, on, true, 12.0).on_hover_text(tip).clicked() && !on {
-                    self.calendar = cal;
-                }
+            if theme::segment(ui, "Calendar", self.calendar, true, 12.0).on_hover_text("on: every hour of the calendar, idle days included; off: only the hours some machine was building").clicked() {
+                self.calendar = !self.calendar;
             }
         });
         if fit {
