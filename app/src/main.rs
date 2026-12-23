@@ -30,7 +30,7 @@ mod host;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod server;
 /// A desktop build with no server in it (Windows: `cove serve` is Unix-only)
-/// still asks the two things the UI reads from it. It never serves, so it is
+/// still asks the few things the UI reads from it. It never serves, so it is
 /// never the platform and has no name it was reached at. Without these the
 /// Windows build stopped compiling and the feed stayed at 0.1.8 (2026-11-25).
 #[cfg(all(not(unix), not(target_arch = "wasm32")))]
@@ -40,6 +40,12 @@ mod server {
     }
     pub(crate) fn served_as() -> String {
         String::new()
+    }
+    /// No server, so no admin turned the token saver off for a project.
+    pub(crate) mod rtk {
+        pub fn state(host: &str, can_set: bool) -> crate::api::RtkProject {
+            crate::api::RtkProject { on: true, host: host.trim().to_ascii_lowercase(), can_set }
+        }
     }
 }
 /// The desktop window's native pieces: the embedded browser and its hand-over.

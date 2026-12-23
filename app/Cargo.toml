@@ -52,18 +52,20 @@ ignore = "0.4"
 # Cove's own X11 window id, for recording it (host/broadcast.rs); already in
 # the tree through eframe.
 raw-window-handle = "0.6"
+# SHA-256: the MCP connector's PKCE check (server/mcp.rs) and a run's record
+# (host/kernel/history.rs). ureq: a sign-in provider (server/auth/) and the
+# model server (host/localagent/models.rs). Both already in the tree, and both
+# used by the Windows build, which the Unix list below left without them.
+sha2 = "0.10"
+ureq = "3"
 
 # `cove multiuser` (multiuser.rs): PAM loaded with dlopen, getpwnam_r,
 # initgroups/setgid/setuid for each person's session; serve's SIGTERM.
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
 libc = "0.2"
-# The MCP connector's PKCE check (server/mcp.rs): SHA-256, already in the tree.
-sha2 = "0.10"
 # Sign-in and access gates (server/auth/): ring verifies an OIDC provider's
-# ID token (RS256, ES256) and signs the page-password cookie (HMAC); ureq
-# talks to the provider. Both already in the tree through rustls / ehttp.
+# ID token (RS256, ES256) and signs the page-password cookie (HMAC).
 ring = "0.17"
-ureq = "3"
 # A page password stored as an argon2id hash (server/auth/store.rs).
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 

@@ -12,7 +12,6 @@ pub(crate) mod brief;
 pub(crate) mod broadcast;
 pub(crate) mod envs;
 pub(crate) mod fileops;
-#[cfg(unix)]
 pub(crate) mod registrar;
 pub(crate) mod git;
 pub(crate) mod kernel;
@@ -31,7 +30,6 @@ pub(crate) mod patches;
 pub(crate) mod pkgflow;
 pub(crate) mod posit;
 pub(crate) mod recap;
-#[cfg(unix)]
 pub(crate) mod record;
 pub(crate) mod runner;
 pub(crate) mod secrets;
