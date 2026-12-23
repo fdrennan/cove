@@ -37,7 +37,7 @@ src/
                    supervisor (keeps every routed project app up: restart on crash and boot),
                    versions (several versions of a project at once, each at
                    <label>--<ver>.<domain>, promoted with no 502: docs/replace-ndexr-repo.md step 3)
-  desktop/       the desktop window's native pieces: webview, desk (hand-over), gl (the machine's GPU before the stack's Mesa), xwin (the X11 window manager), play (an app in its own window)
+  desktop/       the desktop window's native pieces: webview, turn (the event loop, eframe's and GTK's together), desk (hand-over), gl (the machine's GPU before the stack's Mesa), xwin (the X11 window manager), play (an app in its own window)
   project/       what a project is, both sides: dotcove (.cove/), starters, find,
                  appfile (the app a file starts: Shiny, Streamlit, Dash),
                  qmd (a Quarto/R Markdown document's chunks, read by panache)

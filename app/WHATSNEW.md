@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 17:06Z · The desktop app on Linux stays responsive with a site open in App or Viewer. It redrew its whole window 60 times a second for as long as a page was showing; now it redraws when something changes.
+- 2026-12-23 17:06Z · Builds no longer freezes the desktop app for seconds when it opens.
+- 2026-12-23 17:06Z · Switching projects quickly no longer shows the last project's status on the new one, and a Julia or R console starts again after Cove was closed abruptly.
 - 2026-12-23 16:53Z · Own window: on the Linux desktop app, a button in the App bar opens your app in a window of its own, drawn by your computer's graphics card. For games and anything 3D.
 - 2026-12-23 16:53Z · Record the app's window: with that window open, Record can take only the app, at up to 60 frames a second, with none of Cove in the picture. Closing the window saves the video.
 - 2026-12-23 16:53Z · Recording keeps up better on a busy computer, and when the graphics card has no room to encode, the processor takes over. Before, no video was saved.

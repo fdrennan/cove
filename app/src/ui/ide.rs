@@ -9102,7 +9102,9 @@ impl Ide {
         let now = ctx.input(|i| i.time);
         if self.app_host != d.host {
             self.app_host = d.host.clone();
-            *self.app_status.lock().unwrap() = self.app_status_kept.lock().unwrap().get(&d.host).cloned().map(Ok);
+            // A slot of its own per project: a slow answer about the last one
+            // lands in the slot it was asked for, never in this project's.
+            self.app_status = Arc::new(Mutex::new(self.app_status_kept.lock().unwrap().get(&d.host).cloned().map(Ok)));
             *self.app_job.lock().unwrap() = None;
             self.app_status_at = f64::NEG_INFINITY;
             self.app_log = false;
