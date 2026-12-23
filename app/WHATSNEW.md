@@ -5,6 +5,9 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 16:53Z · Own window: on the Linux desktop app, a button in the App bar opens your app in a window of its own, drawn by your computer's graphics card. For games and anything 3D.
+- 2026-12-23 16:53Z · Record the app's window: with that window open, Record can take only the app, at up to 60 frames a second, with none of Cove in the picture. Closing the window saves the video.
+- 2026-12-23 16:53Z · Recording keeps up better on a busy computer, and when the graphics card has no room to encode, the processor takes over. Before, no video was saved.
 - 2026-12-23 14:27Z · Full screen works from anywhere in the desktop app on Linux: F11 goes in and out with the mouse over a site in App or Viewer, with a dialog open, in the Atlas, and after your desktop made the window full screen itself. Before, F11 did nothing in each of those.
 - 2026-12-23 05:09Z · Cove in a browser opens sooner: the download is about a third smaller, and a release that does not change the browser app is not downloaded again.
 - 2026-12-23 05:09Z · Builds opens faster, and each build is listed once. The daily chart counted some builds many times over; it now shows the true number.

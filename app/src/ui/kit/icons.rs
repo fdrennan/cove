@@ -128,6 +128,8 @@ pub enum Glyph {
     Download,
     /// Full screen: four corners pointing out.
     Expand,
+    /// A window with a play mark: the app in a window of its own.
+    PlayWindow,
     /// Leave full screen: four corners pointing in.
     Collapse,
     /// Start: a play triangle.
@@ -326,6 +328,11 @@ pub fn paint(p: &egui::Painter, rect: egui::Rect, g: Glyph, c: Color32) {
         Glyph::Zoom => {
             line(&[(-6.0, -5.5), (6.0, -5.5), (6.0, 6.0), (-6.0, 6.0), (-6.0, -5.5)]);
             line(&[(-6.0, -2.0), (6.0, -2.0)]);
+        }
+        Glyph::PlayWindow => {
+            line(&[(-7.0, -5.5), (7.0, -5.5), (7.0, 6.0), (-7.0, 6.0), (-7.0, -5.5)]);
+            line(&[(-7.0, -2.8), (7.0, -2.8)]);
+            p.add(egui::Shape::convex_polygon(vec![at(-1.8, -1.0), at(3.0, 1.7), at(-1.8, 4.4)], c, Stroke::NONE));
         }
         Glyph::Unzoom => {
             line(&[(-6.0, -2.0), (2.5, -2.0), (2.5, 6.0), (-6.0, 6.0), (-6.0, -2.0)]);
@@ -630,7 +637,7 @@ pub mod ctl {
     pub const LIVE: Ctl = Ctl::new(Glyph::Live, "Live reload", "on: the site reloads when its files change; off: only when you ask");
     pub const RELOAD_SITE: Ctl = Ctl::new(Glyph::Refresh, "Reload", "reload the site");
     pub const OPEN_OUT: Ctl = Ctl::new(Glyph::Open, "Open", "open in a new browser tab");
-    pub const OWN_WINDOW: Ctl = Ctl::new(Glyph::Zoom, "Own window", "open the app in a window of its own, drawn by this computer's graphics card: for games and 3D. Record can take that window");
+    pub const OWN_WINDOW: Ctl = Ctl::new(Glyph::PlayWindow, "Own window", "open the app in a window of its own, drawn by this computer's graphics card: for games and 3D. Record can take that window");
     pub const RECORD_APP: Ctl = Ctl::new(Glyph::Record, "Record the app's window", "record only the app's own window, at up to 60 frames a second, to ~/Videos/Cove; press the bar again to stop");
     pub const PUBLISH: Ctl = Ctl::new(Glyph::Upload, "Publish", "publish to Posit Connect Cloud, Posit's hosting outside ndexr");
     pub const COPY_ADDRESS: Ctl = Ctl::new(Glyph::Copy, "Copy address", "copy the site's address");
