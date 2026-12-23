@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-23 02:12Z · The model menu lists what Anthropic, OpenAI and your Amazon Bedrock offer now, read from them: Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable, Haiku and older Claude models. "Newest" moves to the next model when it comes out; an exact version stays where you put it.
 - 2026-12-22 23:51Z · Go live: the Linux desktop app streams its own window to YouTube, Twitch or any RTMP server, several at once, and saves a recording beside them. It is in the bar next to Record; paste a stream key once and press Go live. A stream that drops comes back by itself.
 - 2026-12-22 23:51Z · Hide screen covers the picture and all sound at once, and takes back the last 4 seconds before anyone sees them. While you stream or record, Credentials, the Account page and files like .env are covered by themselves, and the bar says "screen hidden".
 - 2026-12-22 23:51Z · Recording follows the window when you resize it, sound stays in step with the picture, and the file is written as it goes, so a crash keeps what was recorded.

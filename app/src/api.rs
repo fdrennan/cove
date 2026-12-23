@@ -209,6 +209,11 @@ pub enum Query {
     /// .models_url, else COVE_MODELS_URL; host/localagent/models.rs): offered
     /// in the agent's picker as `local:<id>` and run on OpenCode.
     LocalModels,
+    /// The models Anthropic and OpenAI offer now, for the agent's picker
+    /// (host/offered.rs): the platform reads them with its own keys.
+    OfferedModels,
+    /// The models the person's own Amazon Bedrock offers.
+    BedrockModels,
     OpenAiConnect { key: String },
     OpenAiForget,
     CodexInstall,
@@ -732,6 +737,7 @@ impl Query {
                 | Query::AgentHistory { .. }
                 | Query::AgentThreads { .. }
                 | Query::AgentBusy { .. }
+                | Query::OfferedModels
                 | Query::ClaudeStatus
                 | Query::ClaudeConnect { .. }
                 | Query::ClaudeForget
@@ -3916,6 +3922,16 @@ pub struct LocalModelsView {
     /// Why the list is empty when the server did not answer.
     #[serde(default)]
     pub error: Option<String>,
+}
+
+/// Model ids as each provider lists them (Query::OfferedModels, BedrockModels);
+/// project/models.rs names and orders them. Empty: not read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfferedModels {
+    pub anthropic: Vec<String>,
+    pub openai: Vec<String>,
+    pub bedrock: Vec<String>,
 }
 
 /// Where the person's OpenAI stands for the agent (Query::OpenAiStatus).

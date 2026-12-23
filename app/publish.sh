@@ -108,3 +108,7 @@ printf '{"product":"cove","base":"%s","platforms":{%s}}\n' "$public" "$(IFS=,; e
 put "$manifest" "$bucket/manifest.json" --content-type application/json --cache-control no-cache
 rm -f "$manifest"
 echo "✓ $public/manifest.json"
+
+# The stack's `ml cove` builds from source: give it this release's (#832). A
+# failure is said, not fatal - the downloads above are already out.
+"$here/publish-source.sh" ${dry:+--dry-run} || echo "✗ Cove's source was not published; ml cove keeps the copy packed into ndexr" >&2

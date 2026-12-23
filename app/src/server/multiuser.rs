@@ -1605,6 +1605,9 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             };
             r.and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
         }
+        // Read here, where the platform's keys can be: a person's session
+        // cannot read them.
+        Query::OfferedModels => crate::host::offered::view().and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
         Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
         Query::SetStarterPolicy { allowed, unrestricted } => {
             if is_admin(ctx, owner) || ndexr_admin_cached(owner) {

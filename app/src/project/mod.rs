@@ -14,6 +14,7 @@ pub(crate) mod diff;
 pub(crate) mod find;
 pub(crate) mod library;
 pub(crate) mod manuscript;
+pub(crate) mod models;
 pub(crate) mod modes;
 pub(crate) mod outline;
 pub(crate) mod prose;

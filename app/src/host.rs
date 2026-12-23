@@ -12,6 +12,7 @@ pub(crate) mod brief;
 pub(crate) mod broadcast;
 pub(crate) mod envs;
 pub(crate) mod fileops;
+pub(crate) mod offered;
 pub(crate) mod registrar;
 pub(crate) mod git;
 pub(crate) mod kernel;
@@ -238,6 +239,8 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::ClaudeForget => serde_json::to_value(claude_as(&session_owner(), "forget", "")?),
         Query::OpenAiStatus => serde_json::to_value(localagent::codex::view()),
         Query::LocalModels => serde_json::to_value(localagent::models::view()),
+        Query::OfferedModels => serde_json::to_value(offered::view()?),
+        Query::BedrockModels => serde_json::to_value(offered::bedrock()),
         Query::OpenAiConnect { key } => {
             localagent::codex::connect(key)?;
             serde_json::to_value(localagent::codex::view())

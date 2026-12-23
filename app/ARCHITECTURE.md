@@ -22,6 +22,7 @@ src/
                    kernel runner envs stack apps record ledger storage limits patches
                    pkgflow boxes recap brief messages lsp boxcomplete zippack media fileops tree ignore registrar
                    vitals localagent account shares update git secrets messenger
+                   offered (the models Anthropic, OpenAI and Bedrock list now)
                    broadcast (record and stream Cove's own window: encode, fan, keys;
                    docs/broadcast.md)
                    slurm (a project's jobs on the machine's Slurm cluster)
@@ -40,6 +41,7 @@ src/
   project/       what a project is, both sides: dotcove (.cove/), starters, find,
                  appfile (the app a file starts: Shiny, Streamlit, Dash),
                  qmd (a Quarto/R Markdown document's chunks, read by panache)
+                 models (the agent picker's models, named and ordered from their ids)
     diff/          its diffs as data: patch (parse, write), words, model (rows,
                    hunks, folds, pairings)
   catalog/       what the stack holds, both sides: manifest, names, source

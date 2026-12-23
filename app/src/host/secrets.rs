@@ -773,6 +773,19 @@ pub(crate) fn converse(input: &Value, limit: Duration) -> Result<Value, String> 
     serde_json::from_str(&out).map_err(|_| "Bedrock gave no answer".to_owned())
 }
 
+/// The inference profiles this account can call (offered.rs). None: not
+/// signed in to AWS, or it would not say.
+pub(crate) fn inference_profiles() -> Option<Vec<String>> {
+    let s = setup();
+    if s.login == AwsLogin::None {
+        return None;
+    }
+    let k = keys(&s).ok()?;
+    let with = matches!(s.login, AwsLogin::Okta { .. }).then_some(&k);
+    let out = aws(&s, &["bedrock", "list-inference-profiles", "--query", "inferenceProfileSummaries[?status=='ACTIVE'].inferenceProfileId", "--output", "json"], with, Duration::from_secs(20)).ok()?;
+    serde_json::from_str(&out).ok()
+}
+
 /// The Bedrock model id Claude runs as, when it runs on Bedrock.
 pub fn bedrock_model() -> Option<String> {
     let s = setup();

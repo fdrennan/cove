@@ -20,52 +20,48 @@ use crate::api::{AgentChunk, AgentEvent, AgentTurn, DomainInfo, FileText, Lang, 
 use crate::backend::Backend;
 use crate::ui::kit::{bar, theme};
 
+use crate::project::models;
 use crate::project::modes::MODES;
 
 /// The Presenting mode's instruction, ahead of what was said or typed.
 const PRESENTING: &str = "(Presenting: a live talk is going on. Keep what is on screen in step with it - move to the slide or section being spoken about, or make the one small change asked for. Change nothing when it already matches. Reply in one line; never stop to explain.)";
 
-/// What a turn runs on: every Claude model the CLI knows (`claude --model`
-/// aliases), each on a subscription (`sub-`: the person's own connected
-/// Claude, or the shared seat) or on the API (operator, 2026-10-26: "all model
-/// options for claude for users to pick, subscription or api too"). The
-/// wrapper strips `sub-` and runs the alias on OAuth (ndexr-claude-run).
-/// The first two stay sub-opus and sub-sonnet: the agent's and file-ask's
-/// defaults are indexes into this list.
-const MODELS: [(&str, &str); 24] = [
-    ("sub-opus", "Opus 5.5 · subscription"),
-    ("sub-sonnet", "Sonnet 5.5 · subscription"),
-    ("sub-fable", "Fable 5.1 · subscription"),
-    ("sub-haiku", "Haiku 5.5 · subscription"),
-    ("sub-opus[1m]", "Opus 5.5, 1M context · subscription"),
-    ("sub-sonnet[1m]", "Sonnet 5.5, 1M context · subscription"),
-    ("sub-fable[1m]", "Fable 5.1, 1M context · subscription"),
-    ("sub-opusplan", "Opus plans, Sonnet builds · subscription"),
-    ("opus", "Opus 5.5 · API"),
-    ("sonnet", "Sonnet 5.5 · API"),
-    ("fable", "Fable 5.1 · API"),
-    ("haiku", "Haiku 5.5 · API"),
-    ("opus[1m]", "Opus 5.5, 1M context · API"),
-    ("sonnet[1m]", "Sonnet 5.5, 1M context · API"),
-    ("fable[1m]", "Fable 5.1, 1M context · API"),
-    ("opusplan", "Opus plans, Sonnet builds · API"),
-    // OpenAI, through the platform's LiteLLM proxy (src/litellm/config.yaml):
-    // ndexr-claude-run points the same agent - tools, files, thread - at it
-    // for any gpt-* model (operator, 2026-11-09: "openai as an option through
-    // the api ... anthropic and open support through chatbot dropdown").
-    ("gpt-5.5", "GPT-5.5 · OpenAI"),
-    ("gpt-5.4-mini", "GPT-5.4 mini · OpenAI"),
-    ("gpt-5.3-codex", "GPT-5.3 Codex · OpenAI"),
-    // The person's own Amazon Bedrock (host/secrets.rs, operator 2026-12-02:
-    // "I expected I would see bedrock in a drop down in my cove thread"):
-    // Bedrock's global inference profiles, run on their AWS sign-in.
-    ("bedrock:global.anthropic.claude-opus-5-5", "Opus 5.5 · your Bedrock"),
-    ("bedrock:global.anthropic.claude-sonnet-5-5", "Sonnet 5.5 · your Bedrock"),
-    ("bedrock:global.anthropic.claude-fable-5-2", "Fable 5.2 · your Bedrock"),
-    ("bedrock:global.anthropic.claude-haiku-5-5", "Haiku 5.5 · your Bedrock"),
-    // Amazon's open model, through Cove's own gateway (secrets/gateway.rs).
-    ("bedrock:us.amazon.ergo-1.0", "Ergo 1.0 (Amazon) · your Bedrock"),
-];
+/// What a turn runs on, as each provider lists it now: every Claude model, on
+/// a subscription (`sub-`: the person's own connected Claude, or the shared
+/// seat) or on the API (operator, 2026-10-26: "all model options for claude
+/// for users to pick, subscription or api too"); OpenAI's through the
+/// platform's proxy (2026-11-09); the person's own Bedrock (2026-12-02).
+/// Named and ordered by project/models.rs; the built-in list until read.
+static OFFERED: std::sync::Mutex<(f64, Option<crate::api::OfferedModels>)> = std::sync::Mutex::new((f64::NEG_INFINITY, None));
+
+fn offered() -> crate::api::OfferedModels {
+    models::or_built_in(OFFERED.lock().unwrap().1.clone().unwrap_or_default())
+}
+
+/// Ask for the lists again every ten minutes (the host keeps them an hour).
+fn refresh_offered(backend: &Backend, ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
+    {
+        let mut o = OFFERED.lock().unwrap();
+        if now - o.0 < 600.0 {
+            return;
+        }
+        o.0 = now;
+    }
+    // Each fills its own part; one that cannot be read leaves what is there.
+    backend.query(Query::OfferedModels, ctx, |r: Result<crate::api::OfferedModels, String>| {
+        if let Ok(v) = r {
+            let mut o = OFFERED.lock().unwrap();
+            let o = o.1.get_or_insert_default();
+            (o.anthropic, o.openai) = (v.anthropic, v.openai);
+        }
+    });
+    backend.query(Query::BedrockModels, ctx, |r: Result<crate::api::OfferedModels, String>| {
+        if let Ok(v) = r {
+            OFFERED.lock().unwrap().1.get_or_insert_default().bedrock = v.bedrock;
+        }
+    });
+}
 
 /// The deployment's model server and its models (host/localagent/models.rs),
 /// as the host last listed them, and when they were asked for (ui time).
@@ -119,16 +115,13 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
             ui.selectable_value(model, format!("local:{id}"), RichText::new(id));
         }
     }
-    let group = |m: &str| if m.starts_with("sub-") { 0 } else if m.starts_with("gpt-") { 2 } else if m.starts_with("bedrock:") { 3 } else { 1 };
-    let heads = ["Anthropic · subscription", "Anthropic · API", "OpenAI · API", "Amazon Bedrock · your AWS"];
-    for (g, head) in heads.into_iter().enumerate() {
-        if g > 0 || internal.is_some() {
+    for (i, (head, rows)) in models::menu(&offered()).into_iter().enumerate() {
+        if i > 0 || internal.is_some() {
             ui.separator();
         }
         ui.label(RichText::new(head).size(10.5).strong().color(theme::hush()));
-        for (m, l) in MODELS.iter().filter(|(m, _)| group(m) == g) {
-            let name = l.split(" · ").next().unwrap_or(l);
-            ui.selectable_value(model, (*m).to_owned(), RichText::new(name));
+        for (m, name) in rows {
+            ui.selectable_value(model, m, RichText::new(name));
         }
     }
     // Other coding agents, each on its own sign-in, over the Agent Client
@@ -595,9 +588,9 @@ fn with_attachments(prompt: &str, paths: &[String]) -> String {
 /// `default_model`'s order.
 static DEFAULTS: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
 
-/// A model the picker can name: one of MODELS, or one on the model server.
+/// A model the picker can name: a provider's, one on the model server, or an agent.
 fn known(model: &str) -> bool {
-    MODELS.iter().any(|(m, _)| *m == model) || (model.starts_with("local:") && model.len() > "local:".len()) || crate::project::agents::parse(model).is_some()
+    models::known(model) || (model.starts_with("local:") && model.len() > "local:".len()) || crate::project::agents::parse(model).is_some()
 }
 
 pub fn set_defaults(model: &str, mode: &str) {
@@ -615,7 +608,7 @@ pub fn set_defaults(model: &str, mode: &str) {
 /// setup - users can decide which is the standard default across sites"):
 ///   1. the default the person chose (setup, Settings), on every site;
 ///   2. the deployment's own model server, its first model;
-///   3. what they have connected: their Claude (MODELS[0]).
+///   3. what they have connected: their Claude (models::FIRST).
 /// Cove credit, the paid third step, was removed the same day ("we can
 /// remove cove credit from the codebase given we have a local model set up").
 pub(crate) fn default_model() -> String {
@@ -628,7 +621,7 @@ fn pick_default(chosen: &str, internal: Option<String>) -> String {
     if !chosen.is_empty() {
         return chosen.to_owned();
     }
-    internal.unwrap_or_else(|| MODELS[0].0.into())
+    internal.unwrap_or_else(|| models::FIRST.into())
 }
 
 /// What a person is told about the internal models (operator, 2026-12-11):
@@ -688,13 +681,14 @@ pub fn model_name(model: &str) -> String {
     if model.is_empty() {
         return "Automatic · internal models first".to_owned();
     }
-    MODELS.iter().find(|(m, _)| *m == model).map_or_else(|| local_label(model).unwrap_or_else(|| model.to_owned()), |(_, l)| (*l).to_owned())
+    models::label(model, &offered()).or_else(|| local_label(model)).unwrap_or_else(|| model.to_owned())
 }
 
 /// Ask for the model server's list from anywhere that draws (setup's default
 /// menu, the agent pane).
 pub fn want_local(backend: &Backend, ctx: &egui::Context) {
     refresh_local(backend, ctx);
+    refresh_offered(backend, ctx);
 }
 
 fn default_mode() -> &'static str {
@@ -1444,6 +1438,7 @@ impl AgentPane {
     /// run in a console: a ▶ clicked under a reply, or what auto-run took.
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, domain: Option<&DomainInfo>, console_tail: &str) -> Vec<(Lang, String)> {
         refresh_local(backend, ctx);
+        refresh_offered(backend, ctx);
         let Some(d) = domain else {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| ui.label(RichText::new("Open a domain in App - its agent works here, in that domain's thread.").color(theme::hush())));
@@ -2339,8 +2334,8 @@ impl AgentPane {
         let kept_id = egui::Id::new(("agent-model-for", site));
         let kept: Option<String> = ui.ctx().data_mut(|d| d.get_persisted(kept_id));
         self.model = kept.filter(|m| known(m)).unwrap_or_else(default_model);
-        let local = local_label(&self.model);
-        let model = MODELS.iter().find(|(m, _)| *m == self.model).map_or(local.as_deref().unwrap_or(self.model.as_str()), |(_, l)| l);
+        let named = model_name(&self.model);
+        let model = named.as_str();
         let model = if narrow { model.split(" · ").next().unwrap_or(model) } else { model }.to_owned();
         let model = model.as_str();
         let (_, mode, tip) = MODES.iter().find(|(m, _, _)| *m == self.mode).copied().unwrap_or(MODES[0]);
@@ -3282,7 +3277,7 @@ mod tests {
         let prefs = crate::ui::setup::Prefs { autonomy: "manual".into(), provider: "claude".into(), ..Default::default() };
         prefs.apply();
         let p = AgentPane::default();
-        assert_eq!((p.model.as_str(), p.mode), (MODELS[0].0, "plan"), "Manual proposes and changes nothing");
+        assert_eq!((p.model.as_str(), p.mode), (models::FIRST, "plan"), "Manual proposes and changes nothing");
         set_defaults("", "");
         assert!(known("local:qwen3.5-9b") && !known("local:"));
     }
@@ -3430,7 +3425,7 @@ mod default_order_tests {
     fn internal_then_their_own_and_a_choice_wins() {
         let q = || Some("local:qwen".to_owned());
         assert_eq!(pick_default("", q()), "local:qwen", "internal first");
-        assert_eq!(pick_default("", None), super::MODELS[0].0, "their own Claude");
+        assert_eq!(pick_default("", None), crate::project::models::FIRST, "their own Claude");
         assert_eq!(pick_default("gpt-5.5", q()), "gpt-5.5", "the person's default wins everywhere");
         assert!(!super::known("credit:haiku"), "Cove credit is gone: an old saved default falls back to Automatic");
     }
