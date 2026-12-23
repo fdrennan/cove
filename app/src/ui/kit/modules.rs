@@ -26,7 +26,7 @@ pub fn module_menu(ui: &mut egui::Ui, salt: &str, current: &mut String, modules:
     egui::ComboBox::from_id_salt(salt).width(width).height(420.0).selected_text(RichText::new(shown).monospace().size(12.0)).show_ui(ui, |ui| {
         match modules {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             Some(m) => {
                 let group = |ui: &mut egui::Ui, title: &str, names: Vec<&String>, pick: &mut String| {
@@ -95,7 +95,7 @@ pub fn extra_menu(ui: &mut egui::Ui, current: &mut String, modules: &Option<Modu
         }
         ui.separator();
         let Some(m) = modules else {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
             return;
         };
         let f = filter.to_ascii_lowercase();

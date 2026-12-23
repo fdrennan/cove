@@ -481,7 +481,7 @@ fn development(ui: &mut egui::Ui, data: Option<&Result<serde_json::Value, String
     ui.add_space(10.0);
     let v = match data {
         None => {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
             return;
         }
         Some(Err(e)) => {

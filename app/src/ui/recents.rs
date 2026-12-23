@@ -67,7 +67,7 @@ impl Recents {
             let list = self.list.lock().unwrap().clone();
             match list {
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).size(11.0).color(theme::warn()));

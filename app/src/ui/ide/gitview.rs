@@ -135,7 +135,7 @@ impl GitView {
         let list: &[Version] = match versions {
             None => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("reading its history…").size(13.0).color(theme::text()));
                 });
                 return act;
@@ -529,7 +529,7 @@ impl GitView {
         let files = self.files.lock().unwrap().clone();
         let files = match files {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 return;
             }
             Some(Err(e)) => {
@@ -562,7 +562,7 @@ impl GitView {
         let d = match guard.as_ref() {
             None => {
                 drop(guard);
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 return;
             }
             Some(Err(e)) => {

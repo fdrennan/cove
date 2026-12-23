@@ -395,7 +395,7 @@ impl Ide {
                     }
                 }
                 if t.busy.load(std::sync::atomic::Ordering::Relaxed) {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
             });
         });
@@ -404,7 +404,7 @@ impl Ide {
             None => {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("Reading the project's tree").color(theme::text()));
                 });
                 return;

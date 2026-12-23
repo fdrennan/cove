@@ -1065,7 +1065,7 @@ impl Setup {
         Self::title(ui, "The ndexr stack", "R, Python and every tool Cove runs come from the ndexr stack, built kernel to user and the same on every machine. Bring it to this one.");
         let Some(v) = env.settings.lock().unwrap().clone() else {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 ui.label("Looking for the stack on this machine");
             });
             return;
@@ -1178,7 +1178,7 @@ impl Setup {
                 ui.horizontal(|ui| {
                     match job.ok {
                         _ if job.running => {
-                            ui.spinner();
+                            ui.add(crate::ui::kit::spinner::Spinner::new());
                         }
                         Some(true) => {
                             ui.label(RichText::new("✓").color(theme::ok()));
@@ -1420,7 +1420,7 @@ impl Setup {
                         Err(e) => *self.note.lock().unwrap() = Some(Err(e)),
                     }
                 }
-                ui.label(RichText::new("No account yet? The same page signs you up - free.").size(12.0).color(theme::hush()));
+                ui.label(RichText::new("No account yet? The same page signs you up - free.").size(12.0).color(theme::text()));
             }
         }
         self.note_line(ui);
@@ -1439,7 +1439,7 @@ impl Setup {
         match &status {
             None => {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(14.0).color(theme::primary()));
                     ui.label(RichText::new("Checking your Claude…").color(theme::muted()));
                 });
             }
@@ -1576,7 +1576,7 @@ impl Setup {
         }
         if busy {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(13.0).color(theme::primary()));
                 ui.label(RichText::new("Checking with Anthropic…").size(12.0).color(theme::muted()));
             });
         }
@@ -1682,11 +1682,11 @@ impl Setup {
                     }
                     (None, false) => {
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(12.0).color(theme::primary()));
+                            ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0).color(theme::primary()));
                             ui.label(RichText::new("Watching the Terminal for the token…").size(12.0).color(theme::muted()));
                         });
                         if self.helper.link.is_none() && ctx.input(|i| i.time) - self.helper.started > 25.0 {
-                            ui.label(RichText::new("No sign-in link? claude may not be installed here - Paste a key instead.").size(11.5).color(theme::hush()));
+                            ui.label(RichText::new("No sign-in link? claude may not be installed here - Paste a key instead.").size(11.5).color(theme::text()));
                         }
                     }
                 }
@@ -2112,7 +2112,7 @@ fn checking_line(ui: &mut egui::Ui, ctx: &egui::Context, busy: bool, since: &mut
     let t0 = *since.get_or_insert(now);
     let s = (now - t0).floor() as u64;
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
+        ui.add(crate::ui::kit::spinner::Spinner::new().size(13.0).color(theme::primary()));
         ui.label(RichText::new(format!("Checking it with Anthropic · {s} s")).size(12.5).color(theme::text()));
     });
     if s >= 20 {

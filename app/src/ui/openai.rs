@@ -93,7 +93,7 @@ impl ConnectOpenAi {
                 }
                 let v = match self.view.lock().unwrap().clone() {
                     None => {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                         return;
                     }
                     Some(Err(e)) => {

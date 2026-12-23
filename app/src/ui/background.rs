@@ -125,7 +125,7 @@ impl Background {
         ui.scope(|ui| {
             let jobs = match list {
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     return;
                 }
                 Some(Err(e)) => {

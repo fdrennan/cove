@@ -150,12 +150,12 @@ impl SoftwarePane {
         }
 
         let mut pick: Option<String> = None;
-        theme::strip(ui, 24.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
             if lg.list.is_empty() && lg.err.is_none() {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             for l in &lg.list {
                 let on = lg.key.as_deref() == Some(&l.key);
@@ -205,7 +205,7 @@ impl SoftwarePane {
 
         // What the picked machine is doing, in a line.
         if let Some(l) = lg.key.as_deref().and_then(|k| lg.list.iter().find(|l| l.key == k)) {
-            theme::strip(ui, 20.0, theme::surface(), |ui| {
+            theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
                 ui.add_space(8.0);
                 let (word, c) = match l.state.as_deref() {
                     Some("running") => ("building", theme::amber()),

@@ -129,7 +129,7 @@ impl Ide {
             };
             ui.horizontal_wrapped(|ui| {
                 if mark == "…" {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 } else {
                     ui.label(RichText::new(mark).size(15.0).strong().color(theme::text_strong()));
                 }

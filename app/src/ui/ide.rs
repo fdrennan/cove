@@ -4023,7 +4023,7 @@ impl Ide {
                 ui.toggle_value(&mut self.grep.regex, RichText::new(".*").monospace().size(11.5)).on_hover_text("regular expression");
                 ask |= ui.add_enabled(!busy && !self.grep.query.is_empty(), theme::primary_button("Find")).clicked();
                 if busy {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
             });
             ui.label(RichText::new(if root.is_empty() { "open a domain, or a folder in Files, to search it".to_owned() } else { format!("in {root}") }).size(11.0).color(theme::hush()));
@@ -4035,7 +4035,7 @@ impl Ide {
                 }
                 Some(Ok(v)) => {
                     let files: std::collections::BTreeSet<&str> = v.hits.iter().map(|h| h.path.as_str()).collect();
-                    ui.label(RichText::new(format!("{} lines in {} files · {} files read{}", v.hits.len(), files.len(), v.files, if v.truncated { " · stopped at the limit" } else { "" })).size(11.0).color(theme::muted()));
+                    ui.label(RichText::new(format!("{} lines in {} files · {} files read{}", v.hits.len(), files.len(), v.files, if v.truncated { " · stopped at the limit" } else { "" })).size(11.0).color(theme::text()));
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let mut last = "";
                         for h in &v.hits {
@@ -4336,11 +4336,7 @@ impl Ide {
             self.explorer_act(a, ctx);
         }
         if self.docs.is_empty() {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                let hint = if self.domain.is_some() { "No file open — open one from Files, or File › New File." } else { "Pick your domain in App (bottom right) — its files open here." };
-                ui.label(RichText::new(hint).color(theme::hush()))
-            });
+            theme::empty(ui, "No file open", "Open one from Files, or make one with +.");
             return zoom;
         }
 
@@ -4585,7 +4581,7 @@ impl Ide {
         if let Some(typed) = &mut self.line_ask {
             let (mut go, mut cancel) = (false, false);
             let lines = self.docs[self.cur].text.lines().count().max(1);
-            theme::strip(ui, theme::TOOL_H + 4.0, theme::pane_hdr(), |ui| {
+            theme::strip(ui, theme::TOOL_H, theme::pane_hdr(), |ui| {
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("Go to line (1-{lines})")).size(11.5).color(theme::text()));
                 let r = ui.add(egui::TextEdit::singleline(typed).font(egui::TextStyle::Monospace).desired_width(90.0));
@@ -4607,7 +4603,7 @@ impl Ide {
         }
         if let Some(path) = &mut self.save_as {
             let (mut go, mut cancel) = (false, false);
-            theme::strip(ui, theme::TOOL_H + 4.0, theme::pane_hdr(), |ui| {
+            theme::strip(ui, theme::TOOL_H, theme::pane_hdr(), |ui| {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Save as").size(11.5).color(theme::muted()));
                 let r = ui.add(egui::TextEdit::singleline(path).font(egui::TextStyle::Monospace).desired_width(ui.available_width() - 110.0));
@@ -4990,7 +4986,7 @@ impl Ide {
     fn disk_bar(&mut self, ui: &mut egui::Ui) {
         let Some(disk) = self.docs[self.cur].disk.clone() else { return };
         let (mut theirs, mut mine) = (false, false);
-        theme::strip(ui, theme::TOOL_H + 6.0, theme::amber().gamma_multiply(0.18), |ui| {
+        theme::strip(ui, theme::TOOL_H + 2.0, theme::amber().gamma_multiply(0.18), |ui| {
             ui.add_space(8.0);
             ui.label(RichText::new("This file changed on disk while you were editing it.").size(13.0).color(theme::text_strong()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5420,7 +5416,7 @@ impl Ide {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("{kind} - shown in place in the browser build (cove.ndexr.io).")).color(theme::muted()));
+                    ui.label(RichText::new(format!("{kind} - shown in place in the browser build (cove.ndexr.io).")).color(theme::text()));
                     if ui.add(theme::primary_button("Open it")).clicked() {
                         crate::ui::kit::links::new_tab(ctx, url);
                     }
@@ -5454,7 +5450,7 @@ impl Ide {
                     return;
                 }
                 None => {
-                    ui.put(rect, egui::Spinner::new());
+                    ui.put(rect, crate::ui::kit::spinner::Spinner::new());
                     return;
                 }
             }
@@ -6907,7 +6903,7 @@ impl Ide {
                     if busy && waiting.is_none() {
                         // the prompt's height: the default spinner is taller and
                         // nudged the row (and the pane) on every busy/idle switch
-                        ui.add(egui::Spinner::new().size(row_h));
+                        ui.add(crate::ui::kit::spinner::Spinner::new().size(row_h));
                     } else {
                         let (word, color) = match &waiting {
                             Some((p, _)) => (p.clone(), theme::amber()),
@@ -7540,7 +7536,7 @@ impl Ide {
                         .on_hover_text("build the work branch in this session's environment into a candidate of its own - the published environment does not change")
                         .clicked();
                 } else {
-                    ui.label(RichText::new("its build adapter comes next - read and change it here").size(11.0).color(theme::hush()));
+                    ui.label(RichText::new("its build adapter comes next - read and change it here").size(11.0).color(theme::text()));
                 }
             });
             for c in st.candidates.iter().take(3) {
@@ -7733,7 +7729,7 @@ impl Ide {
                 // account that sat here is a mode of its own (app.rs, #167).
                 let asking = matches!(&*self.glimpse.lock().unwrap(), Some((p, Err(e))) if p == &path && e.is_empty());
                 if asking {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 } else if bar::button(ui, &ctl::GLIMPSE, bar::Weight::Icon).clicked() {
                     *self.glimpse.lock().unwrap() = Some((path.clone(), Err(String::new())));
                     let slot = self.glimpse.clone();
@@ -7823,7 +7819,7 @@ impl Ide {
         let mut new_sort = None;
         egui::ScrollArea::both().id_salt("files").auto_shrink([false, false]).show(ui, |ui| match &current {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             Some(Err(e)) => {
                 ui.label(RichText::new(e).color(theme::alt()));
@@ -8136,7 +8132,7 @@ impl Ide {
                 });
             }
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 if !self.plot_asked.contains_key(&key) {
                     self.plot_asked.insert(key, true);
                     let img = self.plot_img.clone();
@@ -8237,7 +8233,7 @@ impl Ide {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("finding your domains…").color(theme::muted()));
                 });
             }
@@ -9575,7 +9571,7 @@ impl Ide {
                 match state {
                     Some(true) => ui.label(RichText::new("✓").size(15.0).color(theme::ok())),
                     Some(false) => ui.label(RichText::new("✕").size(15.0).color(theme::alt())),
-                    None => ui.add(egui::Spinner::new().size(14.0)),
+                    None => ui.add(crate::ui::kit::spinner::Spinner::new().size(14.0)),
                 };
                 ui.vertical(|ui| {
                     ui.label(RichText::new(text).size(13.5).color(theme::text_strong()));
@@ -9600,7 +9596,7 @@ impl Ide {
                 egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-50.0, 7.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                     egui::Frame::new().fill(theme::surface_hi()).corner_radius(13).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
                         let r = ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(11.0));
+                            ui.add(crate::ui::kit::spinner::Spinner::new().size(11.0));
                             ui.label(RichText::new(format!("going live · {secs} s")).size(12.5).color(theme::text_strong()));
                         });
                         open = r.response.interact(egui::Sense::click()).clicked();
@@ -9615,7 +9611,7 @@ impl Ide {
             egui::Area::new(egui::Id::new("launch-note")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -lift)).order(egui::Order::Foreground).show(ctx, |ui| {
                 egui::Frame::window(&ctx.global_style()).fill(theme::surface_hi().gamma_multiply(0.9)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     let r = ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                         ui.label(RichText::new(format!("https://{host}/ in the background")).size(12.5).color(theme::text_strong()));
                         ui.label(RichText::new(format!("DNS, certificate · {secs} s")).size(11.5).color(theme::text()));
                     });
@@ -9948,7 +9944,9 @@ impl Ide {
                 });
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(ring.len() > 1, egui::Button::new(RichText::new("‹").size(16.0)).min_size(egui::vec2(32.0, 36.0))).on_hover_text("the previous project (← in an empty field)").clicked() {
+                // The field and the two steps beside it, one height.
+                let h = if desk { 40.0 } else { 36.0 };
+                if ui.add_enabled(ring.len() > 1, egui::Button::new(RichText::new("‹").size(16.0)).min_size(egui::vec2(32.0, h))).on_hover_text("the previous project (← in an empty field)").clicked() {
                     step = Some(-1);
                 }
                 let fw = (ui.available_width() - 40.0).max(120.0);
@@ -9956,14 +9954,15 @@ impl Ide {
                     egui::TextEdit::singleline(&mut name)
                         .hint_text("type a name: go to it, or create it")
                         .font(egui::FontId::monospace(if desk { 17.0 } else { 14.0 }))
-                        .margin(egui::Margin::symmetric(10, if desk { 10 } else { 6 }))
+                        .margin(egui::Margin::symmetric(10, 4))
+                        .vertical_align(egui::Align::Center)
                         .desired_width(fw)
-                        .min_size(egui::vec2(0.0, if desk { 46.0 } else { 36.0 })),
+                        .min_size(egui::vec2(0.0, h)),
                 );
                 if focus {
                     r.request_focus();
                 }
-                if ui.add_enabled(ring.len() > 1, egui::Button::new(RichText::new("›").size(16.0)).min_size(egui::vec2(32.0, 36.0))).on_hover_text("the next project (→ in an empty field)").clicked() {
+                if ui.add_enabled(ring.len() > 1, egui::Button::new(RichText::new("›").size(16.0)).min_size(egui::vec2(32.0, h))).on_hover_text("the next project (→ in an empty field)").clicked() {
                     step = Some(1);
                 }
             });
@@ -10043,7 +10042,7 @@ impl Ide {
                     }
                     let recent = recent_projects(&self.recent_hosts, &all);
                     if have.is_none() {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                     } else if let Some(Err(e)) = &have {
                         ui.label(RichText::new(e).size(12.5).color(theme::warn()));
                     } else if recent.is_empty() {
@@ -10585,7 +10584,7 @@ impl Ide {
                             go = picked.and_then(|w| w.starter);
                         }
                         if c.creating {
-                            ui.spinner();
+                            ui.add(crate::ui::kit::spinner::Spinner::new());
                         }
                         if ui.add(egui::Button::new("Cancel").min_size(egui::vec2(0.0, 40.0))).clicked() {
                             cancel = true;
@@ -10785,7 +10784,7 @@ impl Ide {
                 let none = e.limit && e.picked.is_empty();
                 save = ui.add_enabled(!e.saving && !none, theme::primary_button("Save")).clicked();
                 if e.saving {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
                 if none {
                     ui.label(RichText::new("Check at least one").size(13.5).color(theme::text()));
@@ -10943,7 +10942,7 @@ impl Ide {
         }
         match &job {
             Some(j) if j.running => {
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                 if theme::tool(ui, "saving…", "commit + push of every repo in your domains folder - click for the log").clicked() {
                     self.push_log = true;
                 }
@@ -10960,7 +10959,7 @@ impl Ide {
                     self.push_all(ctx);
                     self.push_log = true;
                 } else {
-                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                     ui.label(RichText::new("keeping the thread…").size(12.0).color(theme::text()));
                     ctx.request_repaint_after(std::time::Duration::from_millis(300));
                 }
@@ -11177,7 +11176,7 @@ impl Ide {
         match got {
             None => {
                 ui.add_space(12.0);
-                ui.vertical_centered(|ui| ui.spinner());
+                ui.vertical_centered(|ui| ui.add(crate::ui::kit::spinner::Spinner::new()));
             }
             Some(Err(e)) => {
                 ui.label(RichText::new(e).color(theme::warn()));
@@ -11437,7 +11436,7 @@ impl Ide {
                         _ => ("Giving up the name: registry, ownership, site", String::new()),
                     };
                     ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0));
+                        ui.add(crate::ui::kit::spinner::Spinner::new().size(14.0));
                         ui.label(RichText::new(step).size(14.0).color(theme::text_strong()));
                     });
                     if !note.is_empty() {
@@ -11755,7 +11754,7 @@ impl Ide {
         if self.app_host != d.host || self.app_status.lock().unwrap().is_none() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.add(egui::Spinner::new().size(22.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(22.0));
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Opening {}", d.host)).size(15.0).color(theme::text_strong()));
             });
@@ -11769,7 +11768,7 @@ impl Ide {
         if !local && self.launch.as_ref().is_some_and(|l| l.quiet && l.host == d.host) {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.add(egui::Spinner::new().size(22.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(22.0));
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Starting {}", d.host)).size(16.0).color(theme::text_strong()));
             });
@@ -11825,7 +11824,7 @@ impl Ide {
             self.site_waiting = true;
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.add(egui::Spinner::new().size(22.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(22.0));
                 ui.add_space(8.0);
                 ui.label(RichText::new(title).size(16.0).strong().color(theme::text_strong()));
                 ui.add_space(4.0);
@@ -11856,7 +11855,7 @@ impl Ide {
                 let now = ctx.input(|i| i.time);
                 match started {
                     Some(t) if now - t < 300.0 => {
-                        ui.label(RichText::new("Publishing - DNS, certificate and site. It answers in a minute or two.").size(11.5).color(theme::muted()));
+                        ui.label(RichText::new("Publishing - DNS, certificate and site. It answers in a minute or two.").size(11.5).color(theme::text()));
                         // Ask again every 20 s until it answers.
                         if now - t > 20.0 && self.gate_asked == d.host && (now - t) % 20.0 < 0.2 {
                             self.gate_asked.clear();
@@ -11864,7 +11863,7 @@ impl Ide {
                         ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     }
                     _ => {
-                        ui.label(RichText::new("It is served once it is published: a DNS name, a certificate and the site.").size(11.5).color(theme::muted()));
+                        ui.label(RichText::new("It is served once it is published: a DNS name, a certificate and the site.").size(11.5).color(theme::text()));
                         if ui.add(theme::primary_button("Publish it now")).on_hover_text("the platform's provisioner, as route.ndexr.io runs it - your module.r is kept as it is").clicked() {
                             self.publish_domain(d.host.clone(), ctx);
                         }
@@ -11916,7 +11915,7 @@ impl Ide {
         // frame - the form simply shows there.
         if gate == "password" && cfg!(target_arch = "wasm32") {
             let (mut unlock, mut again) = (false, false);
-            theme::strip(ui, theme::TOOL_H + 4.0, theme::surface(), |ui| {
+            theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
                 ui.add_space(6.0);
                 ui.label(RichText::new("This site has a page password - unlock it once, then ⟳.").size(11.5).color(theme::warn()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -12134,7 +12133,7 @@ impl Ide {
                     _ => ("", theme::hush()),
                 };
                 if job.running {
-                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                 }
                 let tip = if show_log { "show the page" } else { "show the render's log" };
                 if ui.add(egui::Button::new(RichText::new(format!("{} {state}", job.what)).size(11.5).color(color)).frame(false)).on_hover_text(tip).clicked() {
@@ -12236,7 +12235,7 @@ impl Ide {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Nothing to view yet.").color(theme::muted()));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Render a .qmd, .Rmd, .ipynb, .md, a Quarto project, a Jupyter Book or MkDocs (Ctrl+Shift+K); print an htmlwidget; run a Shiny app; or start a server - quarto preview, mkdocs serve, python -m http.server - in the Terminal. It shows here.").size(11.5).color(theme::hush()));
+                ui.label(RichText::new("Render a .qmd, .Rmd, .ipynb, .md, a Quarto project, a Jupyter Book or MkDocs (Ctrl+Shift+K); print an htmlwidget; run a Shiny app; or start a server - quarto preview, mkdocs serve, python -m http.server - in the Terminal. It shows here.").size(11.5).color(theme::text()));
             });
             return;
         }
@@ -14142,10 +14141,7 @@ fn library_controls(ui: &mut egui::Ui, lib: &mut crate::project::library::Librar
     use crate::project::library::{GroupBy, Sort, Status, View};
     ui.horizontal_wrapped(|ui| {
         for (v, word) in [(View::List, "List"), (View::Gallery, "Gallery")] {
-            // Picked: bold with a tick, not only a fill (colour blind).
-            let on = lib.view == v;
-            let t = if on { RichText::new(format!("✓ {word}")).strong() } else { RichText::new(word) };
-            if ui.add(egui::Button::selectable(on, t.size(12.5)).min_size(egui::vec2(0.0, 30.0))).clicked() {
+            if theme::segment(ui, word, lib.view == v, true, 13.0).clicked() {
                 lib.view = v;
             }
         }

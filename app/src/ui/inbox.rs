@@ -323,7 +323,7 @@ impl Inbox {
         window = if phone { window.resizable(false).fixed_size([w, h]).anchor(egui::Align2::CENTER_TOP, [0.0, 40.0]) } else { window.resizable(true).default_size([w, h]).min_size([640.0f32.min(w), 420.0f32.min(h)]) };
         window.show(ctx, |ui| {
             let Some(view) = view else {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 return;
             };
             let v = match view {
@@ -569,7 +569,7 @@ impl Inbox {
                     }
                 }
                 Some(None) => {
-                    ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(13.0).color(theme::primary()));
                     ui.label(RichText::new(format!("Setting up {} - the platform's provisioner takes over", r.domain)).size(12.5).color(theme::text()));
                 }
                 Some(Some(Ok(h))) => {
@@ -592,7 +592,7 @@ impl Inbox {
                         }
                     }
                     Some((false, _)) => {
-                        ui.add(egui::Spinner::new().size(13.0).color(theme::primary()));
+                        ui.add(crate::ui::kit::spinner::Spinner::new().size(13.0).color(theme::primary()));
                         ui.label(RichText::new("Exec is on it - follow it in Agents · Exec").size(12.0).color(theme::text()));
                     }
                     Some((true, Some(_))) => {
@@ -831,7 +831,7 @@ impl Inbox {
                 }
             }
             if people.is_empty() && v.groups.is_empty() {
-                ui.label(RichText::new("No conversations yet - find someone above.").size(11.5).color(theme::muted()));
+                ui.label(RichText::new("No conversations yet - find someone above.").size(11.5).color(theme::text()));
             }
             for p in &people {
                 let on = self.chat_with.eq_ignore_ascii_case(&p.username);
@@ -907,8 +907,8 @@ impl Inbox {
         if self.chat_with.trim().is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label(RichText::new("Pick a conversation, or find anyone on ndexr.").color(theme::muted()));
-                ui.label(RichText::new("Send messages, files, and the sites you're building.").size(11.5).color(theme::hush()));
+                ui.label(RichText::new("Pick a conversation, or find anyone on ndexr.").color(theme::text()));
+                ui.label(RichText::new("Send messages, files, and the sites you're building.").size(11.5).color(theme::text()));
             });
             return;
         }
@@ -953,7 +953,7 @@ impl Inbox {
         ui.horizontal(|ui| {
             if team {
                 ui.label(RichText::new("ndexr team").size(15.0).strong().color(theme::text_strong()));
-                ui.label(RichText::new("your requests and the answers - write to ask for anything").size(11.0).color(theme::muted()));
+                ui.label(RichText::new("your requests and the answers - write to ask for anything").size(11.0).color(theme::text()));
             } else if let Some(g) = group {
                 ui.label(RichText::new(format!("⊞ {}", g.name)).size(15.0).strong().color(theme::text_strong()));
                 let mut who_in = g.members.join(", ");
@@ -1062,7 +1062,7 @@ impl Inbox {
                                             }
                                         }
                                         Some(x) if !x.done => {
-                                            ui.add(egui::Spinner::new().size(12.0).color(theme::primary()));
+                                            ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0).color(theme::primary()));
                                             ui.label(RichText::new("Exec is on it").size(11.0).color(theme::text()));
                                         }
                                         Some(_) => {}
@@ -1243,7 +1243,7 @@ impl Inbox {
                         .collect();
                     ui.menu_button("✚ Invite", |ui| {
                         if can.is_empty() {
-                            ui.label(RichText::new("Everyone you are connected with is in it - connect with more people first.").size(11.0).color(theme::hush()));
+                            ui.label(RichText::new("Everyone you are connected with is in it - connect with more people first.").size(11.0).color(theme::text()));
                         }
                         for c in &can {
                             if ui.button(*c).clicked() {

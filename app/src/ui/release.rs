@@ -196,7 +196,7 @@ impl ReleaseBar {
         };
         if let Some(msg) = busy {
             strip(root, |ui| {
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                 ui.label(RichText::new(msg).color(theme::text()));
             });
             ctx.request_repaint_after(std::time::Duration::from_millis(400));
@@ -341,7 +341,7 @@ impl ReleaseBar {
             }
             if self.updating.is_some() {
                 strip(root, |ui| {
-                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                     ui.label(RichText::new(format!("Starting your session on the new Cove… {}s", (now - since) as u32)).color(theme::text()));
                 });
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -359,7 +359,7 @@ impl ReleaseBar {
                     self.note = Some((now + 6.0, "Cove's server did not answer - try again in a moment.".into(), false));
                 } else {
                     strip(root, |ui| {
-                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                         ui.label(RichText::new("Checking for a newer Cove…").color(theme::text()));
                     });
                     ctx.request_repaint_after(std::time::Duration::from_millis(300));

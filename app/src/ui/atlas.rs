@@ -2295,7 +2295,7 @@ impl Atlas {
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(rect.height() * 0.4);
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                         ui.label(RichText::new("reading the stack's catalog…").color(theme::muted()));
                     });
                 });
@@ -3718,7 +3718,7 @@ impl Atlas {
                 if !fates.is_empty() {
                     ui.add_space(8.0);
                     let n = |f: &str| fates.iter().filter(|x| x.1 == f).count();
-                    ui.label(RichText::new(format!("DOWNLOADED BINARIES · NEXT RELEASE · {}", fates.len())).size(10.0).color(theme::hush()))
+                    ui.label(RichText::new(format!("DOWNLOADED BINARIES · NEXT RELEASE · {}", fates.len())).size(10.0).color(theme::text()))
                         .on_hover_text("machine code built somewhere else and downloaded, not compiled in this stack - and what the next release of the stack does about each (ndexr.ndexr.io's stack kit, manifest/binary-plan.tsv)");
                     for (f, title, color, tip) in [
                         ("", "undecided", theme::amber(), "downloaded, and no release has decided yet: build it from source, remove it, or keep it with a reason"),
@@ -3921,7 +3921,7 @@ impl Atlas {
                         // One star per package, shared by every set that holds
                         // it; which of these each set has is not in the catalog.
                         if s.versions.len() > 1 && matches!(nd.layer, Layer::R | Layer::Python | Layer::Rust) {
-                            ui.label(RichText::new("one record for every set that holds it - the catalog does not say which version each set has").size(10.5).color(theme::hush()));
+                            ui.label(RichText::new("one record for every set that holds it - the catalog does not say which version each set has").size(10.5).color(theme::text()));
                         }
                         if !s.module.is_empty() {
                             ui.label(RichText::new(format!("ml {}", s.module)).monospace().size(11.5).color(theme::primary()));
@@ -4029,12 +4029,12 @@ impl Atlas {
                             }
                         }
                         None => {
-                            ui.label(RichText::new("Every build stands on the host's Linux through Gentoo Prefix: these are the Prefix packages that need nothing else.").size(12.0).color(theme::muted()));
+                            ui.label(RichText::new("Every build stands on the host's Linux through Gentoo Prefix: these are the Prefix packages that need nothing else.").size(12.0).color(theme::text()));
                         }
                     }
                 }
                 (Layer::You, _, _) => {
-                    ui.label(RichText::new(format!("{} domains. Lit below: every env they work in, down through EasyBuild and Prefix to the kernel.", sc.domains.len())).size(12.0).color(theme::muted()));
+                    ui.label(RichText::new(format!("{} domains. Lit below: every env they work in, down through EasyBuild and Prefix to the kernel.", sc.domains.len())).size(12.0).color(theme::text()));
                 }
                 _ => {}
             }

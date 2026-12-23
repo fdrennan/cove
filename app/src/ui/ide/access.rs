@@ -182,7 +182,7 @@ impl Access {
                         String::new()
                     }
                     None => {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                         return;
                     }
                 };
@@ -223,7 +223,7 @@ impl Access {
                 ui.add_space(14.0);
                 section(ui, "People");
                 let Some(p) = people else {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     return;
                 };
                 if now == "public" || now == "login" {

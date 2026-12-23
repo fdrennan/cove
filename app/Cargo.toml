@@ -99,6 +99,13 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# The browser's module (build-web.sh), built for size: 14.2 MB for 20.5, 4.6
+# MB on the wire for 7.0. Side by side in Chrome a frame took as long either
+# way: 35 ms to 40 in the workspace, 29 to 26 in the Atlas (2026-12-23).
+[profile.web]
+inherits = "release"
+opt-level = "s"
+
 # On-prem cove.ndexr.io rebuilds on every source change (onprem/run.sh):
 # release speed without fat LTO, so a change is live in seconds, not minutes.
 [profile.onprem]

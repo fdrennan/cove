@@ -115,7 +115,7 @@ impl Requests {
             }
             None => {
                 ui.add_space(40.0);
-                ui.vertical_centered(|ui| ui.spinner());
+                ui.vertical_centered(|ui| ui.add(crate::ui::kit::spinner::Spinner::new()));
                 return;
             }
         };

@@ -213,7 +213,7 @@ impl Man {
             }
             match &listing {
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).size(11.0).color(theme::alt()));
@@ -254,7 +254,7 @@ impl Man {
         .on_hover_text(tip);
         self.show_all = show_all;
         if loading {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
         }
     }
 }
@@ -313,7 +313,7 @@ impl SoftwarePane {
         self.man.load(backend, ctx);
         self.man.follow_busy(backend, ctx);
         let mut reload = false;
-        theme::strip(ui, 24.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             for (v, name) in [(0u8, "all records"), (1, "R"), (2, "Python"), (3, "Rust"), (4, "Julia")] {
@@ -340,8 +340,8 @@ impl SoftwarePane {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.spinner();
-                    ui.label(RichText::new("asking the ndexr CLI for its manifests…").color(theme::muted()));
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
+                    ui.label(RichText::new("asking the ndexr CLI for its manifests…").color(theme::text()));
                 });
                 return;
             }
@@ -385,7 +385,7 @@ impl SoftwarePane {
 
     fn manifest_list(&mut self, ui: &mut egui::Ui, l: &Listing, q: &str) {
         let shown: Vec<Summary> = self.man.shown(l).into_iter().filter(|s| q.is_empty() || s.name.to_lowercase().contains(q) || s.env_module.to_lowercase().contains(q)).cloned().collect();
-        theme::strip(ui, 20.0, theme::surface(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
             ui.add_space(8.0);
             let words = format!("{} manifests · ndexr {} · {}", shown.len(), if l.cli.is_empty() { "?" } else { &l.cli }, l.triple);
             ui.label(RichText::new(words).size(10.5).color(theme::hush()));
@@ -503,7 +503,7 @@ impl SoftwarePane {
             None => {
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("reading its records…").color(theme::muted()));
                 });
                 return;
@@ -530,7 +530,7 @@ impl SoftwarePane {
                     ui.label(RichText::new(e).color(theme::alt()));
                 }
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
             }
             return;
@@ -546,7 +546,7 @@ impl SoftwarePane {
         let ra: Vec<Record> = a.records.iter().filter(|r| record_matches(r, q, lang)).cloned().collect();
         let rb: Vec<Record> = b.records.iter().filter(|r| record_matches(r, q, lang)).cloned().collect();
         let d = manifest::diff(&ra, &rb);
-        theme::strip(ui, 22.0, theme::surface(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
             ui.add_space(10.0);
             ui.label(RichText::new(format!("{} → {}", a.name, b.name)).monospace().size(11.5).color(theme::text()));
             theme::tool_sep(ui);
@@ -605,7 +605,7 @@ fn record_table(ui: &mut egui::Ui, salt: &str, recs: &[&Record], cat: Option<&Ca
     let w = ui.available_width();
     let cols = [0.0, 0.30, 0.41, 0.55, 0.69, 0.80];
     let x = |c: usize, left: f32| left + 10.0 + (w - 20.0) * cols[c];
-    theme::strip(ui, 20.0, theme::surface(), |ui| {
+    theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
         let r = ui.max_rect();
         let p = ui.painter();
         for (c, h) in ["Package", "Language", "Source", "Version", "Where", "Group"].iter().enumerate() {

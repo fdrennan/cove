@@ -734,7 +734,7 @@ impl Showcase {
                         ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(h * sz.x / sz.y.max(1.0), h)).corner_radius(4));
                     }
                     None => {
-                        ui.add_sized([w, w * 0.56], egui::Spinner::new());
+                        ui.add_sized([w, w * 0.56], crate::ui::kit::spinner::Spinner::new());
                     }
                 }
                 if !s.caption.is_empty() {
@@ -762,7 +762,7 @@ impl Showcase {
                     let eb: Vec<crate::ui::software::Sw> = (0..c.len()).map(|i| c.sw(i)).filter(|s| s.kind == crate::ui::software::Kind::EasyBuild).collect();
                     let sets = (0..c.len()).filter(|&i| c.sw(i).kind == crate::ui::software::Kind::Env).count();
                     let langs = eb.iter().filter(|s| crate::ui::atlas::language(s.name).is_some()).count();
-                    ui.label(RichText::new(format!("EasyBuild: {} software · {langs} languages · and {sets} environments, a layer of their own", thousands(eb.len() - langs))).size(11.0).color(theme::hush()));
+                    ui.label(RichText::new(format!("EasyBuild: {} software · {langs} languages · and {sets} environments, a layer of their own", thousands(eb.len() - langs))).size(11.0).color(theme::text()));
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(format!(
@@ -800,7 +800,7 @@ impl Showcase {
                     if let Some(t) = tip {
                         resp.on_hover_text(t);
                     }
-                    ui.label(RichText::new("builds finished per day, last 30 days - failures in amber").size(11.0).color(theme::hush()));
+                    ui.label(RichText::new("builds finished per day, last 30 days - failures in amber").size(11.0).color(theme::text()));
                 }
                 let live = self.live.lock().unwrap().clone();
                 // Only the machines that are on: one switched off keeps its
@@ -832,7 +832,7 @@ impl Showcase {
                     }
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new("Packages and Builds, above, have all of it - search any of it.").size(11.5).color(theme::hush()));
+                ui.label(RichText::new("Packages and Builds, above, have all of it - search any of it.").size(11.5).color(theme::text()));
             }
             "log" => {
                 title(ui, if s.title.is_empty() { "The build machine" } else { &s.title });
@@ -880,11 +880,11 @@ impl Showcase {
                             }
                         });
                         ui.add_space(4.0);
-                        ui.label(RichText::new("Builds › Logs, above, has every machine's whole log.").size(11.5).color(theme::hush()));
+                        ui.label(RichText::new("Builds › Logs, above, has every machine's whole log.").size(11.5).color(theme::text()));
                     }
                     // No log has come: no machine has written one to show.
                     None => {
-                        ui.label(RichText::new("No build machine is running. When one starts, its log shows here.").size(12.5).color(theme::muted()));
+                        ui.label(RichText::new("No build machine is running. When one starts, its log shows here.").size(12.5).color(theme::text()));
                     }
                 }
             }

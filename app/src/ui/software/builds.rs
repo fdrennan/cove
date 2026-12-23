@@ -541,7 +541,7 @@ impl SoftwarePane {
         let live = self.live.lock().unwrap();
         let Some(Ok(live)) = live.as_ref() else {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 ui.label(RichText::new("asking the build machines…").size(13.0).color(theme::text()));
             });
             return;
@@ -772,7 +772,7 @@ impl SoftwarePane {
     pub(super) fn curves_view(&mut self, ui: &mut egui::Ui, cat: &Catalog) {
         let dims = self.br.dims_for(cat);
         branches::branch_strip(ui, &dims, &mut self.br.branch);
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(RichText::new("a line per").size(12.0).color(theme::text()));
@@ -802,7 +802,7 @@ impl SoftwarePane {
         let (x0, x1) = self.cwin.unwrap_or(full);
         let mut fit = false;
         let mut window: Option<(f64, f64)> = None;
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip_wrapping(ui, theme::TOOL_H, theme::bg(), 980.0, |ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 3.0;
             for (m, name, tip) in Measure::ALL {
@@ -1312,7 +1312,7 @@ impl SoftwarePane {
             let secs = (ui.input(|i| i.time) - self.box_job_since).max(0.0) as u64;
             ui.horizontal(|ui| {
                 if !done {
-                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                 }
                 let who = self.box_job_server.as_deref().unwrap_or("");
                 ui.label(RichText::new(format!("{who} · {what}")).size(11.5).strong().color(c));
@@ -1332,8 +1332,8 @@ impl SoftwarePane {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
-                ui.spinner();
-                ui.label(RichText::new("asking the machines what they are building…").color(theme::muted()));
+                ui.add(crate::ui::kit::spinner::Spinner::new());
+                ui.label(RichText::new("asking the machines what they are building…").color(theme::text()));
             });
             return;
         };
@@ -1347,7 +1347,7 @@ impl SoftwarePane {
             Ok(l) => {
                 let (ms, off): (Vec<&Machine>, Vec<&Machine>) = l.eta.as_ref().map(|e| e.machines.iter().partition(|m| l.machine_live(m))).unwrap_or_default();
                 let (busy, idle): (Vec<&Machine>, Vec<&Machine>) = ms.into_iter().partition(|m| m.running.is_some() || !m.pending.is_empty());
-                theme::strip(ui, 22.0, theme::bg(), |ui| {
+                theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
                     ui.add_space(8.0);
                     let at = l.eta_at.unwrap_or(l.generated);
                     ui.label(RichText::new(format!("{} building · {} idle", busy.len(), idle.len())).size(11.5).color(theme::text()));
@@ -1358,7 +1358,7 @@ impl SoftwarePane {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
                         self.machines_panel(ui);
                         if busy.is_empty() {
-                            ui.label(RichText::new("Nothing is building or queued right now.").color(theme::hush()));
+                            ui.label(RichText::new("Nothing is building or queued right now.").color(theme::text()));
                         }
                         for m in &busy {
                             machine_card(ui, cat, m, l.lane(&m.id), &mut open);
@@ -1466,7 +1466,7 @@ fn machines_table(ui: &mut egui::Ui, cat: &Catalog, cv: &Curves) -> Option<u16> 
     });
     if !cv.priced && machines {
         ui.add_space(4.0);
-        ui.label(RichText::new("Spend and $ / package light up once the instance prices arrive (builds.json).").size(10.5).color(theme::hush()));
+        ui.label(RichText::new("Spend and $ / package light up once the instance prices arrive (builds.json).").size(10.5).color(theme::text()));
     }
     focus
 }

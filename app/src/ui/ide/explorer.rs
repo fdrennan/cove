@@ -274,7 +274,7 @@ impl Ide {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if a.busy {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 } else if ui.add_enabled(target.is_ok(), theme::primary_button(button)).clicked() {
                     go = target.clone().ok();
                 }

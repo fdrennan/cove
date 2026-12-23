@@ -168,11 +168,11 @@ impl SoftwarePane {
 
         // ── where it builds, and who it reports to ─────────────────────────
         let can = matches!(&info, Some(Ok(i)) if i.unsupported.is_empty());
-        theme::strip(ui, 22.0, theme::surface(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
             ui.add_space(10.0);
             match &info {
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("asking this machine…").size(11.0).color(theme::muted()));
                 }
                 Some(Err(e)) => {
@@ -208,7 +208,7 @@ impl SoftwarePane {
                     ui.add_space(4.0);
                     ui.label(RichText::new(&i.unsupported).color(theme::text()));
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Packages › Manifests shows what each environment holds.").size(11.5).color(theme::hush()));
+                    ui.label(RichText::new("Packages › Manifests shows what each environment holds.").size(11.5).color(theme::text()));
                 });
                 if let Some(Ok(b)) = &builds {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4)).show(ui, |ui| reported(ui, b));
@@ -243,7 +243,7 @@ impl SoftwarePane {
                             ui.label(RichText::new(e).color(theme::alt()));
                         }
                         _ => {
-                            ui.spinner();
+                            ui.add(crate::ui::kit::spinner::Spinner::new());
                         }
                     }
                     return;
@@ -363,7 +363,7 @@ impl SoftwarePane {
                 let p = self.inst.progress().clone();
                 section(ui, if job.what.is_empty() { "Progress" } else { &job.what });
                 if job.what.is_empty() {
-                    ui.label(RichText::new("Nothing installed from here yet. Pick environments and Install - the steps and the log show here.").size(11.5).color(theme::hush()));
+                    ui.label(RichText::new("Nothing installed from here yet. Pick environments and Install - the steps and the log show here.").size(11.5).color(theme::text()));
                 } else {
                     ui.horizontal(|ui| {
                         let (word, c) = match (job.running, job.ok) {
@@ -407,7 +407,7 @@ impl SoftwarePane {
                 ui.add_space(8.0);
                 match &builds {
                     None => {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                     }
                     Some(Err(e)) => {
                         ui.label(RichText::new(e).size(11.0).color(theme::alt()));
@@ -427,7 +427,7 @@ fn reported(ui: &mut egui::Ui, b: &MyBuilds) {
         return;
     }
     if b.machines.is_empty() {
-        ui.label(RichText::new(format!("No builds reported to {} yet - an install here sends its steps as it goes.", if b.owner.is_empty() { "your account" } else { &b.owner })).size(11.0).color(theme::hush()));
+        ui.label(RichText::new(format!("No builds reported to {} yet - an install here sends its steps as it goes.", if b.owner.is_empty() { "your account" } else { &b.owner })).size(11.0).color(theme::text()));
         return;
     }
     let now = now_secs();

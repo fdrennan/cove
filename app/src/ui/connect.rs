@@ -96,7 +96,7 @@ impl Connect {
                 ui.label(RichText::new("CONNECTED").size(10.5).color(theme::hush()));
                 match self.grants.lock().unwrap().clone() {
                     None => {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                     }
                     Some(Err(e)) => {
                         ui.label(RichText::new(e).size(12.5).color(theme::warn()));

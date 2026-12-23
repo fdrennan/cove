@@ -131,7 +131,7 @@ impl PublishPosit {
         ui.add_space(8.0);
         let v = match self.view.lock().unwrap().clone() {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 return;
             }
             Some(Err(e)) => {

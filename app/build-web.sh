@@ -18,14 +18,14 @@ have="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')"
 rustup target add wasm32-unknown-unknown >/dev/null
 
 echo "▸ building the UI for wasm32"
-cargo build --release --target wasm32-unknown-unknown --manifest-path "$here/Cargo.toml"
+cargo build --profile web --target wasm32-unknown-unknown --manifest-path "$here/Cargo.toml"
 # The last build's module, to tell whether this one is the same bytes (below).
 last="$here/target/last-web"
 rm -rf "$last"
 [[ -d "$out" ]] && mv "$out" "$last"
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
-  "$here/target/wasm32-unknown-unknown/release/cove.wasm"
+  "$here/target/wasm32-unknown-unknown/web/cove.wasm"
 if command -v wasm-opt >/dev/null; then
   wasm-opt -O3 -o "$out/cove_bg.wasm" "$out/cove_bg.wasm"
 fi

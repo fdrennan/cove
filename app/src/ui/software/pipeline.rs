@@ -233,7 +233,7 @@ impl Pipeline {
             }
             None => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("Reading the manifests, the build machines, S3 and this machine's library…").size(13.0).color(theme::text()));
                 });
                 return;
@@ -251,7 +251,7 @@ impl Pipeline {
             };
             if stale {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new(format!("Reading {}…", self.set)).size(13.0).color(theme::text()));
                 });
                 return;

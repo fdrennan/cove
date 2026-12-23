@@ -177,7 +177,7 @@ impl JobsPane {
         let v = match got {
             None => {
                 ui.add_space(12.0);
-                ui.vertical_centered(|ui| ui.spinner());
+                ui.vertical_centered(|ui| ui.add(crate::ui::kit::spinner::Spinner::new()));
                 return;
             }
             Some(Err(e)) => {
@@ -274,7 +274,7 @@ impl JobsPane {
                     backend.query(Query::SlurmSubmit { path: path.to_owned(), spec: self.form.clone() }, ctx, move |r: Result<Submitted, String>| *slot.lock().unwrap() = Some(r));
                 }
                 if self.sending {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
                 let sent = self.sent.lock().unwrap().clone();
                 if let Some(r) = sent {
@@ -422,7 +422,7 @@ impl JobsPane {
             }
             match got {
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
                 Some(Err(e)) => {
                     theme::state_mark(ui, State::Failed, &e);

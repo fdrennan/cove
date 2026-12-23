@@ -307,7 +307,7 @@ impl SettingsPane {
                 ui.label(RichText::new(e).size(13.5).color(theme::warn()));
             }
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
         }
         ui.add_space(12.0);
@@ -327,7 +327,7 @@ impl SettingsPane {
         let listed = self.viewer.lock().unwrap().clone();
         match listed {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             Some(Err(e)) => {
                 ui.label(RichText::new(e).size(13.5).color(theme::warn()));
@@ -365,7 +365,7 @@ impl SettingsPane {
             return;
         }
         if !self.loaded {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
             return;
         }
         let saved: Vec<(String, String)> = self.vars.lock().unwrap().clone().unwrap_or_default();
@@ -523,7 +523,7 @@ impl SettingsPane {
         ui.horizontal(|ui| {
             capture = ui.add(theme::primary_button("Record now").min_size(egui::vec2(104.0, 30.0))).on_hover_text("read it off the running app and save .cove/record.json (Up does this too)").clicked();
             if view.is_none() {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
         });
         if capture {
@@ -656,7 +656,7 @@ impl SettingsPane {
         let s = match status {
             None => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("asking ndexr…").size(13.5).color(theme::text()));
                 });
                 return;
@@ -985,7 +985,7 @@ fn info_section(ui: &mut egui::Ui, d: &DomainInfo, app: Option<&AppStatus>) -> O
 fn runtime_section(ui: &mut egui::Ui, app: Option<&AppStatus>) -> Option<Act> {
     heading(ui, "Runtime", "What runs the app, and starting or stopping it.");
     let Some(a) = app else {
-        ui.spinner();
+        ui.add(crate::ui::kit::spinner::Spinner::new());
         return None;
     };
     let mut act = None;

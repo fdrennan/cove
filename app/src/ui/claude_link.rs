@@ -82,7 +82,7 @@ impl ClaudeLink {
         }
         match got {
             None => {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             Some(Err(e)) => note(ui, false, &format!("Could not ask auth.ndexr.io: {e}")),
             Some(Ok(v)) if !v.signed_in => note(ui, false, "Sign in to ndexr first, then link your organization."),

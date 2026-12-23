@@ -694,7 +694,7 @@ impl DataPane {
                         ui.add_space(10.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(8.0);
-                            ui.label(RichText::new("No tables yet. Write some from R (DBI::dbWriteTable) or Python (sqlite3) - the path is above.").size(11.5).color(theme::muted()));
+                            ui.label(RichText::new("No tables yet. Write some from R (DBI::dbWriteTable) or Python (sqlite3) - the path is above.").size(11.5).color(theme::text()));
                         });
                     }
                 });
@@ -775,7 +775,7 @@ impl DataPane {
                     go = Some(self.offset.saturating_sub(PAGE));
                 }
                 if loading {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 } else if let Some(ms) = ms {
                     ui.label(RichText::new(format!("{ms:.1} ms")).size(10.5).color(theme::hush()));
                 }
@@ -814,12 +814,12 @@ impl DataPane {
             ui.horizontal(|ui| {
                 run |= ui.add(theme::primary_button("Run")).on_hover_text("Ctrl+Enter").clicked();
                 if loading {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 } else if let (Some(ms), Some(n)) = (ms, n) {
                     let more = if more { format!(" (the first {})", group(DbPage::SQL_MAX as i64)) } else { String::new() };
                     ui.label(RichText::new(format!("{} row{}{more} · {ms:.1} ms", group(n as i64), if n == 1 { "" } else { "s" })).size(11.5).color(theme::muted()));
                 }
-                ui.label(RichText::new("read only - nothing here can change the database").size(10.5).color(theme::hush()));
+                ui.label(RichText::new("read only - nothing here can change the database").size(10.5).color(theme::text()));
             });
         });
         if run && !self.sql.trim().is_empty() {

@@ -53,7 +53,7 @@ impl LocalPane {
         self.poll(backend, ctx);
         let Some(got) = self.data.lock().unwrap().clone() else {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 ui.label("Reading this computer's stack");
             });
             return;

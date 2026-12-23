@@ -1678,7 +1678,7 @@ impl AgentPane {
                 let s = self.st.lock().unwrap();
                 if loading {
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        ui.add(crate::ui::kit::spinner::Spinner::new());
                         ui.label(RichText::new("loading the thread…").color(theme::muted()));
                     });
                 }
@@ -1895,7 +1895,7 @@ impl AgentPane {
                                 if !t.id.starts_with('+') && crate::ui::kit::icons::button(ui, crate::ui::kit::icons::Icon::Stop, 22.0, theme::surface_hi(), theme::alt(), true).on_hover_text("stop this run").clicked() {
                                     stop = Some(t.id.clone());
                                 }
-                                ui.spinner();
+                                ui.add(crate::ui::kit::spinner::Spinner::new());
                                 let now = if t.id.starts_with('+') { "starting…".to_owned() } else { ev.iter().rev().find(|e| e.kind == "tool").map_or("thinking…".to_owned(), |e| match edit_target(&e.text) {
                                     // The file it is on, with its folder (request #165).
                                     Some(f) => format!("editing · {}", f.rsplitn(3, '/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/")),
@@ -1927,7 +1927,7 @@ impl AgentPane {
                                     let mine = s.reading.as_ref().filter(|(id, _)| *id == t.id).map(|(_, st)| st.clone());
                                     match mine {
                                         Some(Ok(false)) => {
-                                            ui.spinner();
+                                            ui.add(crate::ui::kit::spinner::Spinner::new());
                                             ui.label(RichText::new("preparing to read…").size(11.5).color(theme::text()));
                                         }
                                         Some(Ok(true)) if crate::ui::agent::voice::play::playing() => {
@@ -2617,7 +2617,7 @@ impl AgentPane {
                             ui.add(egui::Image::new((tex.id(), thumb_size(tex, 72.0, 48.0))).corner_radius(4));
                         }
                         if a.path.is_none() && a.error.is_none() {
-                            ui.add(egui::Spinner::new().size(11.0));
+                            ui.add(crate::ui::kit::spinner::Spinner::new().size(11.0));
                         }
                         let c = if a.error.is_some() { theme::alt() } else { theme::text() };
                         // Shortened here, not by the label: a truncating label
@@ -2893,7 +2893,7 @@ fn trust_legend(ui: &mut egui::Ui) {
             ui.label(RichText::new(tip).size(11.5).color(theme::muted()));
         });
     }
-    ui.label(RichText::new("No marker: it answered without using a tool.").size(11.5).color(theme::muted()));
+    ui.label(RichText::new("No marker: it answered without using a tool.").size(11.5).color(theme::text()));
 }
 
 /// Where to start, on an empty thread: a click sends it.
@@ -2966,7 +2966,7 @@ fn know_panel(ui: &mut egui::Ui, k: &Know, open: bool, toggle: &mut bool, opens:
         }
         ui.add_space(2.0);
         if k.docs.is_empty() {
-            ui.label(RichText::new("No CLAUDE.md, CONTEXT.md or docs/ here yet - the agent works from the code alone. Ask it to write a CONTEXT.md.").size(11.5).color(theme::hush()));
+            ui.label(RichText::new("No CLAUDE.md, CONTEXT.md or docs/ here yet - the agent works from the code alone. Ask it to write a CONTEXT.md.").size(11.5).color(theme::text()));
         }
         ui.horizontal_wrapped(|ui| {
             for p in &k.docs {

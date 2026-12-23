@@ -264,7 +264,7 @@ impl Mic {
                 r
             }
             Phase::Packing | Phase::Transcribing => {
-                ui.add_sized([d, d], egui::Spinner::new().size(d / 2.0));
+                ui.add_sized([d, d], crate::ui::kit::spinner::Spinner::new().size(d / 2.0));
                 ui.label(RichText::new("transcribing…").size(11.0).color(theme::muted()))
             }
         };

@@ -83,7 +83,7 @@ impl Referrals {
                     ui.add_space(14.0);
                     let list = match &list {
                         None => {
-                            ui.spinner();
+                            ui.add(crate::ui::kit::spinner::Spinner::new());
                             return;
                         }
                         Some(Err(e)) => {

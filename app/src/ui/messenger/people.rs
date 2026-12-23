@@ -47,7 +47,7 @@ impl People {
                                 ui.colored_label(look::bad(), e);
                             }
                             None => {
-                                ui.spinner();
+                                ui.add(crate::ui::kit::spinner::Spinner::new());
                             }
                         }
                         ui.add_space(22.0);

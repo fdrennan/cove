@@ -265,13 +265,14 @@ pub fn pane_brd() -> Color32 {
 }
 /// Height of a pane's tab strip, and of its toolbar row.
 pub const TAB_H: f32 = 26.0;
-pub const TOOL_H: f32 = 24.0;
+pub const TOOL_H: f32 = 28.0;
 
 /// The corner of every control: a button, a field, a checkbox, a tab, a menu
 /// row. One number (2026-12-23): buttons and fields were square, the bars'
-/// controls 6, and menus 6, side by side in one pane. Panes take WIN_RADIUS,
-/// dialogs DIALOG_RADIUS.
-pub const RADIUS: u8 = 5;
+/// controls 6, and menus 6, side by side in one pane. No rounder: a checkbox
+/// takes it too, and at 5 an empty one looked like a radio button. Panes take
+/// WIN_RADIUS, dialogs DIALOG_RADIUS.
+pub const RADIUS: u8 = 4;
 pub const DIALOG_RADIUS: u8 = 12;
 
 /// The line round what can be pressed or typed in, seen at rest: without it
@@ -418,7 +419,9 @@ pub fn set_palette(ctx: &egui::Context, i: usize) {
     // RStudio's density: a toolbar row is 24 px, not a web form.
     style.spacing.item_spacing = egui::vec2(6.0, 4.0);
     style.spacing.button_padding = egui::vec2(8.0, 3.0);
-    style.spacing.interact_size.y = 22.0;
+    // The bars' own height (bar.rs metrics), so a button in a dialog, a field
+    // and a control in a bar line up.
+    style.spacing.interact_size.y = 24.0;
     style.spacing.menu_margin = egui::Margin::symmetric(6, 8);
     style.spacing.window_margin = egui::Margin::same(14);
     // Gentle motion: panels and collapsibles ease, they do not snap.
@@ -534,6 +537,19 @@ pub fn chrome_menu(ui: &mut egui::Ui, min_width: f32) {
     w.active.weak_bg_fill = moss();
     w.active.fg_stroke = Stroke::new(1.0, text_strong());
     s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, moss());
+}
+
+/// A list of things to press in a panel: rows across it, drawn as a menu's
+/// are - no box round each, a soft fill under the pointer.
+pub fn rows<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let w = ui.available_width();
+        chrome_menu(ui, w);
+        ui.set_max_width(w);
+        ui.spacing_mut().button_padding.x = 8.0;
+        ui.with_layout(Layout::top_down_justified(Align::Min), add).inner
+    })
+    .inner
 }
 
 /// A separator with Chrome's breathing room.
@@ -745,7 +761,7 @@ pub fn menu_sep(ui: &mut egui::Ui) {
 
 /// A filled call-to-action in the brand signal, like .btn-primary.
 pub fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(text.to_owned()).color(bg()).font(display(13.0))).fill(primary()).stroke(Stroke::NONE).corner_radius(RADIUS).min_size(egui::vec2(0.0, 26.0))
+    egui::Button::new(egui::RichText::new(text.to_owned()).color(bg()).font(display(13.0))).fill(primary()).stroke(Stroke::NONE).corner_radius(RADIUS).min_size(egui::vec2(0.0, 24.0))
 }
 
 /// A view with nothing in it yet: what is missing, then what to do about it,
@@ -827,6 +843,11 @@ pub fn pane<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// A full-width row of height `h` on `fill`, ruled underneath, laid out left
 /// to right: a pane's tab strip (`TAB_H`, `pane_hdr()`) or toolbar (`TOOL_H`, `bg()`).
 pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    strip_wrapping(ui, h, fill, 560.0, add)
+}
+
+/// `strip` for a row that needs `needs` points: narrower, it wraps.
+pub fn strip_wrapping<R>(ui: &mut egui::Ui, h: f32, fill: Color32, needs: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     // A toolbar on a phone wraps onto more lines (operator, 2026-10-24:
     // "could be smoother management on mobile", IMG_8268: Builds' views ran
     // to "Que" at the edge and the hidden sideways scroll gave no sign there
@@ -838,7 +859,7 @@ pub fn strip<R>(ui: &mut egui::Ui, h: f32, fill: Color32, add: impl FnOnce(&mut 
     // grows by the same amount, so panes stay level with each other.
     let is_tab = h == TAB_H;
     let h = if crate::ui::kit::device::coarse() { h + 12.0 } else { h };
-    if w < 560.0 && !is_tab {
+    if w < needs && !is_tab {
         let top = ui.cursor().min;
         let bg = ui.painter().add(egui::Shape::Noop);
         // One row's height: further rows wrap below it, and a widget sized to
@@ -979,8 +1000,8 @@ fn tool_glyph(text: &str) -> Option<(crate::ui::kit::icons::Glyph, &'static str)
     })
 }
 
-/// A frameless toolbar button: a registered glyph (bar.rs) when `text` is one
-/// of the labels above, named in its tip, else the word, at the bar's height.
+/// A toolbar button: a registered glyph (bar.rs) when `text` is one of the
+/// labels above, named in its tip, else the word, both as the bar draws them.
 pub fn tool(ui: &mut egui::Ui, text: &str, tip: &str) -> Response {
     tool_if(ui, true, text, tip)
 }
@@ -997,8 +1018,7 @@ pub fn tool_if(ui: &mut egui::Ui, on: bool, text: &str, tip: &str) -> Response {
     if let Some((g, word)) = tool_glyph(text) {
         return crate::ui::kit::bar::glyph_named(ui, g, word, tip, on);
     }
-    let h = crate::ui::kit::bar::metrics(ui.ctx()).h;
-    ui.add_enabled(on, egui::Button::new(egui::RichText::new(text).size(12.5)).frame(false).min_size(egui::vec2(0.0, h))).on_hover_text(tip)
+    crate::ui::kit::bar::word(ui, text, tip, on)
 }
 
 /// A thin upright rule between groups of toolbar buttons.
@@ -1047,6 +1067,41 @@ mod tests {
     /// Every symbol a string in the UI uses can be drawn by the fonts we
     /// ship - else it is an empty box on screen (operator screenshot,
     /// 2026-10-18: "we're missing icons": ＋ and ◐ were boxes).
+    /// One spinner, one dialog frame: egui's own redraw the window without
+    /// pause and open with a menu's margins. (The session-ended card is its
+    /// own: a photograph runs to its edges; New from a framework sizes its own.)
+    #[test]
+    fn dialogs_and_spinners_come_from_the_kit() {
+        fn walk(d: &std::path::Path, bad: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, bad);
+                } else if !p.ends_with("kit/theme.rs") && !p.ends_with("kit/spinner.rs") {
+                    let t = std::fs::read_to_string(&p).unwrap_or_default();
+                    for (n, l) in t.lines().enumerate() {
+                        let own = l.contains("\"session-ended\"") || l.contains("egui::Modal::new(id).area(area)");
+                        if l.contains("ui.spinner()") || l.contains("egui::Spinner") || (l.contains("Modal::new(") && !own) {
+                            bad.push(format!("{}:{}: {}", p.display(), n + 1, l.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        let mut bad = Vec::new();
+        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui")), &mut bad);
+        assert!(bad.is_empty(), "use theme::dialog and kit::spinner::Spinner:\n{}", bad.join("\n"));
+    }
+
+    /// Bold text takes the pressed widget's ink (egui strong_text_color): it
+    /// must read on a pane, so it is the strongest one.
+    #[test]
+    fn bold_text_takes_the_strongest_ink() {
+        let ctx = egui::Context::default();
+        set_palette(&ctx, current());
+        assert_eq!(ctx.global_style().visuals.strong_text_color(), text_strong());
+    }
+
     #[test]
     fn every_symbol_in_the_ui_has_a_glyph() {
         use eframe::egui::{epaint::text::{Fonts, TextOptions}, FontFamily, FontId};

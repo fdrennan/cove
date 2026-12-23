@@ -1899,12 +1899,11 @@ impl App {
         if !self.help_open {
             return;
         }
-        let item = |ui: &mut egui::Ui, label: &str| ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 30.0))).clicked();
         egui::Panel::right("rs-help").resizable(false).exact_size(320.0).frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::same(12))).show(root, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Help").size(16.0).strong().color(theme::text_strong()));
+                ui.label(RichText::new("Help").font(theme::display(16.0)).color(theme::text_strong()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new("✕").min_size(egui::vec2(32.0, 32.0))).on_hover_text("close help (Esc, F1)").clicked() {
+                    if theme::tool(ui, "✕", "close help (Esc, F1)").clicked() {
                         self.help_open = false;
                     }
                 });
@@ -1916,20 +1915,11 @@ impl App {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 self.help_items(ui);
-                ui.separator();
                 // Help is documentation only: updates, setup, credentials and
                 // connections change settings, and are in the Cove menu at the
                 // top right (operator, 2026-12-04 and 2026-12-16: "update
                 // without asking shouldnt be in help ... help is documentation
                 // only").
-                // The install instructions for every environment set the
-                // Builds view shows the status of (repo.ndexr.io, 2026-10-28).
-                if item(ui, "How to use the environments ↗") {
-                    crate::ui::kit::links::new_tab(ctx, "https://repo.ndexr.io");
-                }
-                if item(ui, "About Cove") {
-                    self.about = true;
-                }
             });
         });
     }
@@ -2368,7 +2358,7 @@ impl App {
                     row(ui, "Home", &p.home);
                 }
                 None => {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
             }
             // The person's share of the machine (their cgroup).
@@ -2519,7 +2509,7 @@ impl App {
             ui.set_width(theme::dialog_width(ctx, 560.0));
             theme::dialog_title(ui, "Your storage");
             let plan = if s.plan.is_empty() { "unknown".to_owned() } else { s.plan.clone() };
-            ui.label(RichText::new(format!("{} of {} on the {plan} plan - your home on ndexr and your domains.", api::gb(s.used), api::gb(s.cap))).size(12.0).color(theme::muted()));
+            ui.label(RichText::new(format!("{} of {} on the {plan} plan - your home on ndexr and your domains.", api::gb(s.used), api::gb(s.cap))).size(12.0).color(theme::text()));
             ui.add(egui::ProgressBar::new((s.used as f32 / s.cap.max(1) as f32).min(1.0)).fill(if s.exceeded() { theme::alt() } else { theme::primary() }));
             if s.exceeded() {
                 let when = match self.storage_grace(&s, ctx) {
@@ -2529,7 +2519,7 @@ impl App {
                 ui.label(RichText::new(format!("{} over. {when} until you are under or upgrade.", api::gb(s.used - s.cap))).size(12.0).color(theme::warn()));
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("Biggest, two levels down (a folder includes what is inside it)").size(11.0).color(theme::hush()));
+            ui.label(RichText::new("Biggest, two levels down (a folder includes what is inside it)").size(11.0).color(theme::text()));
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 egui::Grid::new("storage-top").num_columns(2).striped(true).show(ui, |ui| {
                     for i in &s.top {
@@ -3259,8 +3249,9 @@ impl App {
                     ui.set_width(side_w);
                     ui.set_height(body_h);
                     for (i, (name, about)) in OPTION_PAGES.iter().enumerate() {
-                        let text = RichText::new(*name).size(13.0).color(if page == i { theme::text_strong() } else { theme::muted() });
-                        if ui.add(egui::Button::selectable(page == i, text).min_size(egui::vec2(side_w, 28.0))).on_hover_text(*about).clicked() {
+                        let on = page == i;
+                        let text = RichText::new(*name).font(if on { theme::display(13.0) } else { egui::FontId::proportional(13.0) }).color(if on { theme::text_strong() } else { theme::text() });
+                        if ui.add(egui::Button::selectable(on, text).min_size(egui::vec2(side_w, 28.0))).on_hover_text(*about).clicked() {
                             page = i;
                         }
                     }
@@ -3273,7 +3264,7 @@ impl App {
                         match page {
                             0 => {
                                 heading(ui, "Environment");
-                                ui.label(RichText::new("One module for the whole IDE: R, Python and the shell all start in it, and a render uses it. An env/ module brings an R, a Python and a site library together: R starts in it, with that Python inside it through reticulate. The same switch is in the toolbar.").size(12.0).color(theme::muted()));
+                                ui.label(RichText::new("One module for the whole IDE: R, Python and the shell all start in it, and a render uses it. An env/ module brings an R, a Python and a site library together: R starts in it, with that Python inside it through reticulate. The same switch is in the toolbar.").size(12.0).color(theme::text()));
                                 ui.add_space(8.0);
                                 let field_w = (ui.available_width() - 150.0).clamp(240.0, 560.0);
                                 egui::Grid::new("options-grid").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
@@ -3288,7 +3279,7 @@ impl App {
                                 }
                                 ui.add_space(14.0);
                                 heading(ui, "Project");
-                                ui.label(RichText::new("Where R, Python and the shell start, and where Files opens.").size(12.0).color(theme::muted()));
+                                ui.label(RichText::new("Where R, Python and the shell start, and where Files opens.").size(12.0).color(theme::text()));
                                 ui.add_space(4.0);
                                 egui::Grid::new("options-project").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
                                     ui.label("Project folder");
@@ -3329,7 +3320,7 @@ impl App {
                                 });
                                 ui.add_space(14.0);
                                 heading(ui, "Stack");
-                                ui.label(RichText::new("Where modules come from. Empty: the CVMFS mount at /opt/ndexr/stack, else a local build at ~/.ndexr/stack. With neither, the consoles do not start: they run on the stack only.").size(12.0).color(theme::muted()));
+                                ui.label(RichText::new("Where modules come from. Empty: the CVMFS mount at /opt/ndexr/stack, else a local build at ~/.ndexr/stack. With neither, the consoles do not start: they run on the stack only.").size(12.0).color(theme::text()));
                                 ui.add_space(4.0);
                                 egui::Grid::new("options-stack").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
                                     // The ndexr stack, EESSI or Compute Canada's (operator,
@@ -3384,7 +3375,7 @@ impl App {
                             1 => match &view {
                                 Some(v) => environment(ui, &v.stack, &mut draft.cvmfs, &job, &test, self.testing, &mut setup, &mut run_test),
                                 None => {
-                                    ui.spinner();
+                                    ui.add(crate::ui::kit::spinner::Spinner::new());
                                 }
                             },
                             2 => {
@@ -3428,7 +3419,7 @@ impl App {
                 ui.label(RichText::new(e).size(11.5).color(theme::warn()));
             }
             ui.horizontal(|ui| {
-                ui.label(RichText::new("OK restarts any session whose module or project changed, and hands changed CVMFS settings to this machine's client.").size(11.0).color(theme::hush()));
+                ui.label(RichText::new("OK restarts any session whose module or project changed, and hands changed CVMFS settings to this machine's client.").size(11.0).color(theme::text()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     keep = !ui.button("Cancel").clicked();
                     // The look saves itself as it changes (sync_look): not a reason for OK.
@@ -3468,7 +3459,7 @@ impl App {
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
             if job.running {
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0));
                 let last = job.lines.last().cloned().unwrap_or_default();
                 ui.add(egui::Label::new(RichText::new(format!("{} — {last}", job.what)).size(11.5).color(theme::muted())).truncate());
             } else if job.ok == Some(false) {
@@ -3561,14 +3552,14 @@ impl App {
                 ui.set_width(w - 48.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.label(RichText::new("We just updated Cove").size(22.0).strong().color(theme::text_strong()));
-                ui.label(RichText::new("Cove is in beta and changes often. Updating restarts it, so your session ended with it. What you saved, a message you were typing and one you had just sent all come back.").size(13.5).color(theme::muted()));
+                ui.label(RichText::new("Cove is in beta and changes often. Updating restarts it, so your session ended with it. What you saved, a message you were typing and one you had just sent all come back.").size(13.5).color(theme::text()));
                 // A spinner and one thing the atlas says, no countdown or button
                 // (operator, 2026-10-18: the timer was "consistently incorrect",
                 // and it is fast enough that coming back is assumed).
                 let (layer, what) = crate::ui::atlas::fact((since * 1000.0) as usize);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                    ui.add(crate::ui::kit::spinner::Spinner::new().size(14.0).color(theme::primary()));
                     ui.label(RichText::new(layer).size(13.0).strong().color(theme::text_strong()));
                 });
                 ui.label(RichText::new(format!("{}{}.", what[..1].to_uppercase(), &what[1..])).size(13.0).color(theme::text()));
@@ -3680,7 +3671,7 @@ impl App {
                 // request to requests ... should also be able to send verbal
                 // request so to record".
                 ui.label(RichText::new("Add software").font(theme::display(20.0)).color(theme::text_strong()));
-                ui.label(RichText::new(format!("The ndexr team builds it into the stack - filed with {domain}, where the stack is built.")).size(12.0).color(theme::muted()));
+                ui.label(RichText::new(format!("The ndexr team builds it into the stack - filed with {domain}, where the stack is built.")).size(12.0).color(theme::text()));
                 field(ui, "Software");
                 ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("data.table, PyTorch, GDAL, samtools…").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
                 ui.columns(2, |c| {
@@ -3697,7 +3688,7 @@ impl App {
                 field(ui, "What is it for? Type, or tap the mic and say it.");
             } else {
                 ui.label(RichText::new("Send a request").font(theme::display(20.0)).color(theme::text_strong()));
-                ui.label(RichText::new(format!("To the ndexr team, about {domain}. The answer shows in this domain's thread.")).size(12.0).color(theme::muted()));
+                ui.label(RichText::new(format!("To the ndexr team, about {domain}. The answer shows in this domain's thread.")).size(12.0).color(theme::text()));
                 field(ui, "What do you need, or what is broken?");
             }
             ui.horizontal_top(|ui| {
@@ -3717,7 +3708,7 @@ impl App {
                 if ui.button("+ Attach files…").on_hover_text("pick files from this computer: images, audio, video, PDFs").clicked() {
                     crate::ui::kit::shots::pick();
                 }
-                ui.label(RichText::new("or paste a screenshot (Ctrl+V), or drop files here").size(11.5).color(theme::muted()));
+                ui.label(RichText::new("or paste a screenshot (Ctrl+V), or drop files here").size(11.5).color(theme::text()));
             });
             let mut gone = None;
             for (i, f) in d.files.iter().enumerate() {
@@ -3846,7 +3837,7 @@ impl App {
         let r = theme::dialog(ctx, "about").show(ctx, |ui| {
             ui.set_width(theme::dialog_width(ctx, 520.0));
             theme::dialog_title(ui, "Cove");
-            ui.label(RichText::new("Scientific software, from the kernel to the application: one R session, with Python inside it through reticulate.").color(theme::muted()));
+            ui.label(RichText::new("Scientific software, from the kernel to the application: one R session, with Python inside it through reticulate.").color(theme::text()));
             #[cfg(not(target_arch = "wasm32"))]
             ui.label(RichText::new(format!("v{} · {}", update::VERSION, update::platform())).monospace().size(11.5));
             for lang in Lang::CONSOLES {
@@ -4115,7 +4106,7 @@ fn pimped(ui: &mut egui::Ui) {
     // Cove is its own program: no RStudio code is in it (checked 2026-10-28,
     // every literal against rstudio/rstudio v2026.04.0+526), so RStudio's
     // AGPL does not reach it, and RStudio's name is Posit's, not ours to use.
-    ui.label(RichText::new("Cove is MIT-licensed and contains no RStudio code. RStudio and Positron are trademarks of Posit Software, PBC; Cove is not affiliated with Posit.").size(10.5).color(theme::hush()));
+    ui.label(RichText::new("Cove is MIT-licensed and contains no RStudio code. RStudio and Positron are trademarks of Posit Software, PBC; Cove is not affiliated with Posit.").size(10.5).color(theme::text()));
     // The notices of the 469 crates Cove is built from (Cargo.lock), which their
     // licences ask to travel with every copy of Cove.
     ui.horizontal_wrapped(|ui| {
@@ -4174,13 +4165,13 @@ fn start_stack_job(backend: &Backend, ctx: &egui::Context, q: Query, job: Arc<Mu
 /// that brings it, and the person's proxy and cache for that client.
 #[allow(clippy::too_many_arguments)]
 fn environment(ui: &mut egui::Ui, s: &api::StackView, c: &mut CvmfsSettings, job: &JobView, test: &Option<Result<Vec<ProxyCheck>, String>>, testing: bool, setup: &mut bool, run_test: &mut bool) {
-    ui.label(RichText::new("R, Python and every module come from the ndexr stack: stack.ndexr.io on CernVM-FS, read-only, at the path it was built for. The repository is ours; the proxy and cache are yours.").size(12.0).color(theme::muted()));
+    ui.label(RichText::new("R, Python and every module come from the ndexr stack: stack.ndexr.io on CernVM-FS, read-only, at the path it was built for. The repository is ours; the proxy and cache are yours.").size(12.0).color(theme::text()));
     ui.add_space(4.0);
     if !s.unsupported.is_empty() {
         ui.label(RichText::new(&s.unsupported).size(12.0).color(theme::warn()));
         return;
     }
-    ui.label(RichText::new(format!("This is Linux on {}, a platform the stack is built for: besides mounting it, you can build the environments on this machine from source (Software › Install).", std::env::consts::ARCH)).size(11.5).color(theme::muted()));
+    ui.label(RichText::new(format!("This is Linux on {}, a platform the stack is built for: besides mounting it, you can build the environments on this machine from source (Software › Install).", std::env::consts::ARCH)).size(11.5).color(theme::text()));
     ui.add_space(4.0);
     egui::Grid::new("stack-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
         ui.label("Stack");
@@ -4260,7 +4251,7 @@ fn environment(ui: &mut egui::Ui, s: &api::StackView, c: &mut CvmfsSettings, job
     });
     if testing {
         ui.horizontal(|ui| {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
             ui.label(RichText::new("trying our servers…").size(11.5).color(theme::muted()));
         });
     }
@@ -4529,35 +4520,44 @@ impl App {
 
     /// Help's entries: in the header, and in the Cove menu on a phone.
     fn help_items(&mut self, ui: &mut egui::Ui) {
-        if ui.add(egui::Button::new(RichText::new("Send a request - what you need or what is broken").size(13.0))).clicked() && self.request.is_none() {
+        if ui.add(theme::primary_button("Send a request")).on_hover_text("say what you need or what is broken").clicked() && self.request.is_none() {
             self.request = Some(Default::default());
             ui.close();
         }
-        ui.separator();
-        ui.label(RichText::new("Show me how").size(12.0).strong().color(theme::text()));
+        ui.add_space(8.0);
+        ui.label(RichText::new("Show me how").font(theme::display(13.0)).color(theme::text_strong()));
         let find = ui.add(egui::TextEdit::singleline(&mut self.walk.find).hint_text("a task: run my app, share it, add a package…").desired_width(f32::INFINITY));
         crate::ui::tour::mark(ui, "help.show_me_how", find.rect);
         let hits = crate::ui::tour::search(&self.walk.find);
-        let mut start = None;
-        for t in hits {
-            if ui.add(egui::Button::new(RichText::new(format!("▶ {}", t.title)).size(13.0)).min_size(egui::vec2(0.0, 26.0))).clicked() {
-                start = Some(t.id);
+        let (mut start, mut page) = (None, None);
+        if self.walk.find.trim().len() > 1 && hits.is_empty() {
+            ui.label(RichText::new("No walkthrough for that yet. Send a request asks us for one.").size(12.5).color(theme::text()));
+        }
+        theme::rows(ui, |ui| {
+            for t in hits {
+                if ui.button(t.title).clicked() {
+                    start = Some(t.id);
+                }
             }
-        }
-        if self.walk.find.trim().len() > 1 && crate::ui::tour::search(&self.walk.find).is_empty() {
-            ui.label(RichText::new("No walkthrough for that yet - Send a request asks us.").size(12.0).color(theme::hush()));
-        }
-        ui.separator();
-        let mut page = None;
-        for (p, name) in [(crate::ui::tour::Page::Shortcuts, "Keyboard shortcuts"), (crate::ui::tour::Page::Troubleshooting, "Troubleshooting"), (crate::ui::tour::Page::Documentation, "Documentation")] {
-            if ui.add(egui::Button::new(RichText::new(name).size(13.0))).clicked() {
-                page = Some(p);
+        });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Read").font(theme::display(13.0)).color(theme::text_strong()));
+        theme::rows(ui, |ui| {
+            for (p, name) in [(crate::ui::tour::Page::Shortcuts, "Keyboard shortcuts"), (crate::ui::tour::Page::Troubleshooting, "Troubleshooting"), (crate::ui::tour::Page::Documentation, "Documentation")] {
+                if ui.button(name).clicked() {
+                    page = Some(p);
+                }
             }
-        }
-        if ui.add(egui::Button::new(RichText::new("Cove's source code ↗").size(13.0))).on_hover_text(SOURCE_URL).clicked() {
-            crate::ui::kit::links::new_tab(ui.ctx(), SOURCE_URL);
-            ui.close();
-        }
+            for (name, url) in [("How to use the environments ↗", "https://repo.ndexr.io"), ("Cove's source code ↗", SOURCE_URL)] {
+                if ui.button(name).on_hover_text(url).clicked() {
+                    crate::ui::kit::links::new_tab(ui.ctx(), url);
+                    ui.close();
+                }
+            }
+            if ui.button("About Cove").clicked() {
+                self.about = true;
+            }
+        });
         if let Some(id) = start {
             self.walk.find.clear();
             self.start_tour(id);
@@ -4758,7 +4758,7 @@ impl App {
                                             let r = if done {
                                                 ui.label(RichText::new(if failed { "✕" } else { "✓" }).size(14.0).color(col))
                                             } else {
-                                                ui.add(egui::Spinner::new().size(13.0).color(col))
+                                                ui.add(crate::ui::kit::spinner::Spinner::new().size(13.0).color(col))
                                             };
                                             r.on_hover_text(format!("{what} · {}m {:02}s", secs / 60, secs % 60));
                                             if done && !self.go_job_told {
@@ -5177,7 +5177,7 @@ impl App {
                             return;
                         }
                         None => {
-                            ui.spinner();
+                            ui.add(crate::ui::kit::spinner::Spinner::new());
                             return;
                         }
                     };
@@ -5440,7 +5440,7 @@ impl App {
                 self.connect_queue = pairs.iter().map(|(h, _)| h.clone()).collect();
             }
             if busy {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             } else if !checked.is_empty() {
                 let ok = checked.len() - wrong.len();
                 let (st, said) = if wrong.is_empty() {

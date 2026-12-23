@@ -238,7 +238,7 @@ impl GoLive {
     fn before(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, window: Option<u64>, prefs: &mut Prefs, sound: &mut Sound) -> Option<String> {
         ui.label("This Cove window goes out, about 4 seconds behind you. Nothing else on your screen does.");
         let Some(mut k) = self.keys.lock().unwrap().clone() else {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
             return None;
         };
         let mut save = false;

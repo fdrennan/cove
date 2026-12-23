@@ -481,7 +481,7 @@ impl Manage {
                     self.set_password(&d.host, String::new(), backend, ctx);
                 }
                 if self.pw_busy {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                 }
             });
             let pn = self.pw_note.lock().unwrap().clone();

@@ -1666,7 +1666,7 @@ impl SoftwarePane {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("fetching the software catalog…").color(theme::muted()));
                 });
                 return None;
@@ -1674,7 +1674,7 @@ impl SoftwarePane {
             Some(Err(e)) => {
                 egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                     ui.label(RichText::new(e).color(theme::alt()));
-                    ui.label(RichText::new("The catalog is built on the ndexr host by `ndexr aggregate` (spec `software`).").size(11.5).color(theme::hush()));
+                    ui.label(RichText::new("The catalog is built on the ndexr host by `ndexr aggregate` (spec `software`).").size(11.5).color(theme::text()));
                 });
                 return None;
             }
@@ -1688,7 +1688,7 @@ impl SoftwarePane {
         }
 
         // ── the paradigm chips and the line that says what is shown ─────────
-        if self.view.searched() { theme::strip(ui, 22.0, theme::surface(), |ui| {
+        if self.view.searched() { theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
             ui.add_space(6.0);
             for k in Kind::ALL.into_iter().filter(|k| cat.counts[*k as usize] > 0) {
                 // No chips set means everything: all of them are lit.
@@ -1776,7 +1776,7 @@ impl SoftwarePane {
     // ── Find ───────────────────────────────────────────────────────────────
 
     fn find(&mut self, ui: &mut egui::Ui, cat: &Catalog) {
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.label(RichText::new("sort").size(11.0).color(theme::hush()));
             let now = Sort::ALL.iter().find(|s| s.0 == self.sort).map_or("", |s| s.1);
@@ -1887,7 +1887,7 @@ impl SoftwarePane {
     }
 
     fn tree(&mut self, ui: &mut egui::Ui, cat: &Catalog) {
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             ui.label(RichText::new("grow by").size(11.0).color(theme::hush()));
             let now = Order::ALL.iter().find(|o| o.0 == self.order).map_or("", |o| o.1);
@@ -1964,7 +1964,7 @@ impl SoftwarePane {
             }
         }
         if rows.is_empty() || lo > hi {
-            theme::strip(ui, 22.0, theme::bg(), |_| {});
+            theme::strip(ui, theme::TOOL_H, theme::bg(), |_| {});
             theme::empty(ui, "No timed builds", "None of the matches has a build with its time recorded.");
             return;
         }
@@ -1973,7 +1973,7 @@ impl SoftwarePane {
         let newest_run = cat.runs.iter().max_by_key(|r| r.start).map(|r| ((r.start - cat.t0) as f64, (r.end - cat.t0) as f64));
         let now = (now_secs() - cat.t0) as f64;
         let latest = (hi as f64).max(now);
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(6.0);
             if theme::tool(ui, "Fit", "every build of the matches").clicked() {
                 self.window = None;
@@ -2258,7 +2258,7 @@ impl SoftwarePane {
         match got {
             None => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new(format!("reading {name}-{ver}.eb…")).size(11.5).color(theme::muted()));
                 });
             }
@@ -2296,7 +2296,7 @@ impl SoftwarePane {
         let mut close = false;
         let mut back = false;
         let mut search: Option<String> = None;
-        theme::strip(ui, 22.0, theme::bg(), |ui| {
+        theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
             ui.add_space(4.0);
             if theme::tool_if(ui, !self.back.is_empty(), "←", "back to the one before").clicked() {
                 back = true;
@@ -2438,7 +2438,7 @@ impl SoftwarePane {
                 section(ui, "Build times");
                 match &it.st {
                     None => {
-                        ui.label(RichText::new("Never timed by the fleet: it is in the stack, but no build of it was recorded (a copy carried in, or built before timing began).").size(11.5).color(theme::hush()));
+                        ui.label(RichText::new("Never timed by the fleet: it is in the stack, but no build of it was recorded (a copy carried in, or built before timing began).").size(11.5).color(theme::text()));
                     }
                     Some(st) => {
                         ui.horizontal_wrapped(|ui| {
@@ -2497,7 +2497,7 @@ impl SoftwarePane {
                 let users = &cat.used_by[i];
                 section(ui, &format!("Built on it · {}", users.len()));
                 if users.is_empty() {
-                    ui.label(RichText::new("Nothing in the catalog names it as a dependency.").size(11.0).color(theme::hush()));
+                    ui.label(RichText::new("Nothing in the catalog names it as a dependency.").size(11.0).color(theme::text()));
                 } else {
                     let show = if self.used_all { users.len() } else { users.len().min(40) };
                     ui.horizontal_wrapped(|ui| {

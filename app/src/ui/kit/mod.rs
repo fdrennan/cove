@@ -15,4 +15,5 @@ pub(crate) mod paste;
 pub(crate) mod pick;
 pub(crate) mod shots;
 pub(crate) mod site_icon;
+pub(crate) mod spinner;
 pub(crate) mod theme;

@@ -142,7 +142,7 @@ impl Ide {
                 match (&sent, &made) {
                     (Some(Ok(_)), Some(None)) => {
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                            ui.add(crate::ui::kit::spinner::Spinner::new().size(14.0).color(theme::primary()));
                             ui.label(RichText::new(format!("Setting up {} - the platform's provisioner takes over", q.name)).color(theme::text()));
                         });
                     }

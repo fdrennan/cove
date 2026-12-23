@@ -165,6 +165,20 @@ pub fn live(ui: &mut egui::Ui, g: icons::Glyph, word: &str, tip: &str, weight: W
     draw(ui, g, word, tip, weight, true, None)
 }
 
+/// A word alone, where no glyph says it ("24 h", "Now", "+ Create x…").
+pub fn word(ui: &mut egui::Ui, word: &str, tip: &str, enabled: bool) -> Response {
+    let m = metrics(ui.ctx());
+    let galley = ui.painter().layout_no_wrap(word.to_owned(), egui::FontId::proportional(m.font), Color32::WHITE);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2((galley.size().x + m.pad * 2.0).max(m.h), m.h), if enabled { Sense::click() } else { Sense::hover() });
+    let (_, ink) = paint_state(ui, rect, &resp, enabled, false, false);
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, word));
+    resp.on_hover_text(tip)
+}
+
 /// A glyph alone at a rect the caller laid out - inside a row of a list
 /// that paints by rect (the diff's hunk and fold lines). Same states and
 /// name as `glyph`.

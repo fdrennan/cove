@@ -228,12 +228,12 @@ impl State {
 
 /// The focus as breadcrumbs: every crumb steps back up to it, ✕ clears.
 pub fn branch_strip(ui: &mut egui::Ui, dims: &Dims, branch: &mut Vec<(Dim, u16)>) {
-    theme::strip(ui, 22.0, theme::surface(), |ui| {
+    theme::strip(ui, theme::TOOL_H, theme::surface(), |ui| {
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing.x = 4.0;
         let mut cut: Option<usize> = None;
-        let all = ui.add(egui::Button::new(RichText::new("all builds").size(11.5).color(if branch.is_empty() { theme::text_strong() } else { theme::muted() })).frame(false));
-        if all.on_hover_text("every build: the focus is the whole fleet").clicked() {
+        let all = theme::tool(ui, "All builds", "every build: the focus is the whole fleet");
+        if all.clicked() {
             cut = Some(0);
         }
         for (n, &(d, c)) in branch.iter().enumerate() {

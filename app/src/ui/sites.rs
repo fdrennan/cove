@@ -641,7 +641,7 @@ fn agent(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &mut Tile
     ui.add_space(6.0);
     match t.turns.lock().unwrap().clone() {
         None => {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
         }
         Some(Err(e)) => {
             ui.add(egui::Label::new(RichText::new(e).size(12.5).color(theme::warn())).wrap());
@@ -692,7 +692,7 @@ fn logs(ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, t: &mut Tile,
     ask(t, "log", 4.0, now, backend, ctx, Query::AppLog { path: d.path.clone(), build: false }, |t| t.log.clone());
     match t.log.lock().unwrap().clone() {
         None => {
-            ui.spinner();
+            ui.add(crate::ui::kit::spinner::Spinner::new());
         }
         Some(Err(e)) => {
             ui.add(egui::Label::new(RichText::new(e).size(12.5).color(theme::warn())).wrap());

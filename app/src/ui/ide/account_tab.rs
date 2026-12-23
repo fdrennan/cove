@@ -151,7 +151,7 @@ impl AccountPane {
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 40.0), Layout::right_to_left(Align::Center), |ui| {
             refresh = bar::glyph(ui, Glyph::Refresh, "read it again", !busy).clicked();
             if busy {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.label(RichText::new("Account").font(theme::display(24.0)).color(theme::text_strong()));
@@ -189,7 +189,7 @@ impl AccountPane {
         let Some(place) = place else {
             ui.add_space(24.0);
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::ui::kit::spinner::Spinner::new());
                 ui.label(RichText::new("Finding out where this Cove runs").color(theme::text()));
             });
             return;
@@ -216,7 +216,7 @@ impl AccountPane {
             }
             None => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::ui::kit::spinner::Spinner::new());
                     ui.label(RichText::new("Reading your ndexr account").size(13.5).color(theme::text()));
                 });
                 return;

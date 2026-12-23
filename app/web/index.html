@@ -769,9 +769,8 @@
   const SIZE = 0;
   const PACKED = "";
 
-  // Compiled while it arrives, from the response itself, so the browser can
-  // keep the compiled code for the next visit. A second reader of the same
-  // response counts what has arrived, for the line along the bottom.
+  // Compiled while it arrives, from the response itself. A second reader of
+  // the same response counts what has arrived, for the line along the bottom.
   async function open(url) {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
