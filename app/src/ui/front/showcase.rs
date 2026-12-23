@@ -428,14 +428,14 @@ impl Showcase {
                         let next = title_of(&slides[(self.at + 1) % slides.len()]);
                         if !next.is_empty() && screen.width() >= 640.0 {
                             let when = if self.paused { "held - next".to_owned() } else { format!("next in {} s", (hold - (now - self.since)).max(0.0).ceil() as u32) };
-                            ui.label(RichText::new(format!("{when}: {next}")).size(11.0).color(theme::hush()));
+                            ui.label(RichText::new(format!("{when}: {next}")).size(12.0).color(theme::text()));
                             ui.add_space(4.0);
                         }
                         // ── the dots and the controls ──
                         // On a phone, buttons a thumb can hit (operator,
                         // 2026-10-18: "buttons are hard to push on mobile in
                         // places like the front visuals"): 44 × 38, bigger glyphs.
-                        let touch = w < 520.0;
+                        let touch = screen.width() < 640.0;
                         let ctl = |ui: &mut egui::Ui, glyph: &str, tip: &str| -> bool {
                             if touch {
                                 ui.add(egui::Button::new(RichText::new(glyph).size(19.0)).min_size(egui::vec2(44.0, 38.0))).on_hover_text(tip).clicked()
@@ -455,19 +455,23 @@ impl Showcase {
                                 step = 1;
                             }
                             ui.add_space(6.0);
-                            // A dot per slide is wider than a phone: say where
-                            // it is instead.
-                            if w < 420.0 {
-                                ui.label(egui::RichText::new(format!("{} / {}", self.at + 1, slides.len())).size(if touch { 14.0 } else { 11.0 }).color(theme::hush()));
-                            }
-                            for k in (0..slides.len()).filter(|_| w >= 420.0) {
-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::click());
-                                let c = if k == self.at { theme::primary() } else { theme::hush() };
-                                ui.painter().circle_filled(r.center(), if k == self.at { 3.5 } else { 2.5 }, c);
-                                if resp.clicked() {
-                                    self.at = k;
-                                    self.since = now;
+                            // A dot per slide where they fit beside the
+                            // hairline and the ×; else say where it is.
+                            let pitch = ((ui.available_width() - 120.0) / slides.len().max(1) as f32).min(14.0);
+                            if pitch < 8.0 {
+                                ui.label(RichText::new(format!("{} / {}", self.at + 1, slides.len())).size(if touch { 14.0 } else { 12.0 }).color(theme::text()));
+                            } else {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                for k in 0..slides.len() {
+                                    let (r, resp) = ui.allocate_exact_size(egui::vec2(pitch, 16.0), egui::Sense::click());
+                                    let on = k == self.at;
+                                    ui.painter().circle_filled(r.center(), if on { 3.5 } else { 2.5 }, if on { theme::primary() } else { theme::hush() });
+                                    if resp.clicked() {
+                                        self.at = k;
+                                        self.since = now;
+                                    }
                                 }
+                                ui.spacing_mut().item_spacing.x = if touch { 8.0 } else { 4.0 };
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ctl(ui, "×", "hide the slides") {
