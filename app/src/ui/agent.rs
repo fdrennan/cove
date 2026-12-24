@@ -1879,10 +1879,13 @@ impl AgentPane {
                                     }
                                     continue;
                                 }
-                                "thread_full" => {
+                                "thread_full" | "trying_again" => {
                                     egui::Frame::new().fill(theme::warn().gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, theme::warn().gamma_multiply(0.5))).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.label(RichText::new(&ev[k].text).size(12.5).color(theme::text()));
+                                        if ev[k].kind == "trying_again" {
+                                            return;
+                                        }
                                         ui.add_space(4.0);
                                         if ui.add(theme::primary_button("New thread")).on_hover_text("put this thread away and start fresh - your files stay; this message goes back in the box to send again").clicked() {
                                             start_anew = true;
@@ -1929,7 +1932,7 @@ impl AgentPane {
                                 let mins = (quiet / 60.0).floor() as u64;
                                 let waited = if mins < 2 { "over a minute".to_owned() } else { format!("{mins} minutes") };
                                 let first = if ev.iter().any(|e| e.kind == "text" || e.kind == "tool") { "nothing new from Claude" } else { "no reply from Claude yet" };
-                                ui.label(RichText::new(format!("{waited}, {first}. A long piece of work can be quiet this long - but a thread that has grown very long (many messages and screenshots) can stop getting answers, and Claude gives up after 15 minutes. If this thread is long, stop and start a new one: your project's files and notes stay.")).size(12.0).color(theme::text()));
+                                ui.label(RichText::new(format!("{waited}, {first}. A long piece of work can be quiet this long. If Claude does not answer, Cove sends your message again by itself, so you can leave it.")).size(12.0).color(theme::text()));
                                 ui.horizontal_wrapped(|ui| {
                                     if ui.add(theme::primary_button("Stop and start a new thread")).clicked() {
                                         stop = Some(t.id.clone());

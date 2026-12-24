@@ -5090,7 +5090,8 @@ pub(crate) fn agent_events(line: &str, chunk: &mut crate::api::AgentChunk) {
                 let full = agent_full::too_full(&said);
                 out.push(ev("error", said));
                 if full {
-                    out.push(ev(agent_full::KIND, agent_full::advice(None)));
+                    // `settle` says it differently while the message is going again.
+                    out.push(ev(agent_full::KIND, agent_full::ADVICE.to_owned()));
                 }
             }
         }
@@ -5117,12 +5118,7 @@ pub fn agent_poll(id: &str, offset: u64) -> Result<crate::api::AgentChunk, Strin
         chunk.offset = offset + upto as u64;
     }
     chunk.done = runs.join(format!("{id}.done")).exists();
-    // How big the thread it resumed is, said with the advice to start anew.
-    if let Some(e) = chunk.events.iter_mut().find(|e| e.kind == agent_full::KIND) {
-        if let Some(size) = agent_full::weight(runs, id, Path::new(&home())) {
-            e.text = agent_full::advice(Some(&size));
-        }
-    }
+    agent_full::settle(&runs.join(format!("{id}.stream")), offset, &mut chunk);
     // A run that used the house-voice agent: its edits held to prose
     // (prosecheck.rs, referral #1173), the verdict last in the thread.
     #[cfg(unix)]

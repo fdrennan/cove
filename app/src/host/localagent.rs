@@ -426,8 +426,14 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
         opencode::script(&opencode::Turn { dir: &dir, model: models::id(model), mode, resume: resume.as_deref(), prompt: &p, stream: &st, err: &e, done: &d, look: look.as_deref() })?
     } else {
     let claude = claude_bin().ok_or("no claude here - install Claude Code, then claude login")?;
+    // A conversation Claude does not answer: the same message once more, in a
+    // new one told what the thread said (agent_full.rs).
+    let told = if fresh { None } else { handoff(&domain, &td, &runs, "") }.unwrap_or_default();
+    std::fs::write(f("again"), format!("{told}[From Cove, not typed by the person: the message below was sent before and Claude stopped answering. Some of it may be done already: look at the files first, and do no step twice.]\n\n{prompt}")).map_err(|e| e.to_string())?;
     format!(
-        "cd {dir} || exit 1; {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{deny} --append-system-prompt {brief}{resume} < {prompt} > {stream} 2> {err}; echo $? > {done}",
+        "cd {dir} || exit 1; turn() {{ {claude} -p --output-format stream-json --verbose --model {model} --permission-mode {perm}{deny} --append-system-prompt {brief} \"$@\"; }}; turn{resume} < {prompt} > {stream} 2> {err}; rc=$?; if {missed}; then turn < {again} >> {stream} 2>> {err}; rc=$?; fi; echo $rc > {done}",
+        missed = crate::host::agent_full::unanswered_test(&q(f("stream"))),
+        again = q(f("again")),
         dir = crate::api::shell_quote(&dir),
         claude = crate::api::shell_quote(&claude),
         // On Bedrock, Claude is a Bedrock model id: the one picked for this
@@ -450,6 +456,11 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     let mut cmd = Command::new(crate::host::runner::login_shell());
     crate::host::runner::forget_loaded_modules(&mut cmd);
     cmd.args(["-lc", &crate::host::runner::with_path(&script)]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    for (name, value) in crate::host::agent_full::LIMITS {
+        if std::env::var_os(name).is_none() {
+            cmd.env(name, value);
+        }
+    }
     if let Some((name, value)) = saved_token() {
         cmd.env(name, value);
     }
@@ -672,6 +683,7 @@ fn poll_in(runs: &Path, id: &str, offset: u64) -> Result<AgentChunk, String> {
     let pid = std::fs::read_to_string(runs.join(format!("{id}.pid"))).ok().and_then(|p| p.trim().parse::<u32>().ok());
     let gone = done.is_none() && pid.is_some_and(|p| !alive(p));
     chunk.done = done.is_some() || gone;
+    crate::host::agent_full::settle(&runs.join(format!("{id}.stream")), offset, &mut chunk);
     // Said once, on the poll that finds it over: claude's own words when it
     // ended badly before writing a result (not signed in, a bad model).
     if chunk.done && offset == chunk.offset {
