@@ -26,7 +26,10 @@ version="$(git show "$commit:./Cargo.toml" | sed -n 's/^version *= *"\(.*\)"/\1/
 w="$(mktemp -d "${TMPDIR:-/tmp}/cove-src.XXXXXX")"; trap 'rm -rf "${w:?}"' EXIT
 top="cove-$version"
 mkdir "$w/$top"
-git archive "$commit:./" | tar -x -C "$w/$top"
+# From the repository's top: run in app/, git archive looks for app/ inside the tree it is given, finds nothing and
+# says nothing. 0.1.48 and 0.1.51 went out as the browser UI alone, and the stack could not build Cove (2026-12-24).
+git -C "$(git rev-parse --show-toplevel)" archive "$commit:$(git rev-parse --show-prefix)" | tar -x -C "$w/$top"
+[[ -f "$w/$top/Cargo.toml" && -f "$w/$top/src/main.rs" ]] || { echo "the packed source has no code in it" >&2; exit 1; }
 rm -rf "${w:?}/$top/dist"; mkdir "$w/$top/dist"; cp -r dist/web "$w/$top/dist/web"
 tar -C "$w" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git show -s --format=%ct "$commit")" -cf - "$top" | gzip -9n > "$w/cove-src.tar.gz"
 sum="$(sha256sum "$w/cove-src.tar.gz" | cut -d' ' -f1)"; n="$(stat -c %s "$w/cove-src.tar.gz")"

@@ -42,7 +42,7 @@ pub(crate) fn hardware(kernel: &[String], has: impl Fn(&str) -> bool) -> bool {
 }
 
 /// The kernel drivers of this machine's render nodes (/dev/dri/renderD*).
-fn kernel_drivers() -> Vec<String> {
+pub(super) fn kernel_drivers() -> Vec<String> {
     let Ok(rd) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
     rd.flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
