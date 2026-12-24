@@ -275,8 +275,13 @@ pub fn check(acct: Shared, ctx: eframe::egui::Context) {
     }
     std::thread::spawn(move || {
         let Some(key) = find_key() else { return };
+        // Asked before the lock is taken: the status bar and the account menu
+        // lock it every frame, and holding it across this request froze the
+        // window for as long as api.ndexr.io took to answer - with the server
+        // down, until the connection gave up (laptop, 2026-12-23).
+        let who = whoami(&key);
         let mut a = acct.lock().unwrap();
-        match whoami(&key) {
+        match who {
             Who::Email(e, cell) => {
                 a.email = Some(e);
                 a.cell = cell;
@@ -527,6 +532,39 @@ pub fn platform_request(token: &str, make: impl Fn(&str) -> ehttp::Request) -> R
 /// session the backend sends). Asks who the key is, takes a session token,
 /// checks the cell's ide server answers, and keeps the token fresh on a
 /// thread for as long as the app runs.
+/// Whether connect_cell has asked a sleeping cell to start and is waiting for
+/// it: the one slow answer worth keeping the window back for.
+static WAKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// connect_cell before the window opens, given a deadline. It runs before
+/// there is a window, so while ndexr did not answer the person saw nothing at
+/// all - a minute and more on the laptop with the server down (2026-12-23),
+/// read as Cove having hung. Past CELL_ASK with no answer the window opens on
+/// this computer and says why; a cell that answered and is starting is given
+/// its CELL_WAKE.
+pub fn connect_cell_within() -> Result<(String, Session), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(connect_cell());
+    });
+    let start = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(r) => return r,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("connecting to your cell failed".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let limit = if WAKING.load(std::sync::atomic::Ordering::Relaxed) { CELL_WAKE + CELL_ASK } else { CELL_ASK };
+                if start.elapsed() > limit {
+                    return Err(format!("ndexr did not answer within {}s - relaunch to try your cell again", limit.as_secs()));
+                }
+            }
+        }
+    }
+}
+
+/// How long the window waits for ndexr to answer before it opens on this computer.
+const CELL_ASK: Duration = Duration::from_secs(15);
+
 pub fn connect_cell() -> Result<(String, Session), String> {
     let key = find_key().ok_or("not signed in")?;
     let cell = match whoami(&key) {
@@ -555,6 +593,7 @@ pub fn connect_cell() -> Result<(String, Session), String> {
             Ok(r) if r.ok && r.bytes.trim_ascii_start().starts_with(b"{") => break,
             Ok(r) if r.status == 502 || r.status == 503 || r.status == 504 => {
                 let started = *woke.get_or_insert_with(|| {
+                    WAKING.store(true, std::sync::atomic::Ordering::Relaxed);
                     wake(&cell);
                     Instant::now()
                 });

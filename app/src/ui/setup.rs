@@ -335,8 +335,11 @@ pub struct Setup {
     /// They ticked "send it to my ndexr account" for a key found here.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     consent: bool,
+    /// Keys already on this computer, looked for once on a thread: the look
+    /// runs the login shell, which on a stack machine loads Lmod and took
+    /// seconds of the window's time each time this step was first drawn.
     #[cfg(not(target_arch = "wasm32"))]
-    found: Option<Vec<crate::host::account::FoundClaude>>,
+    found: Option<std::sync::Arc<std::sync::Mutex<Option<Vec<crate::host::account::FoundClaude>>>>>,
     helper: Helper,
     /// The Stack step: its setup or build job as the machine last told it,
     /// and when it and the settings were last asked.
@@ -1524,10 +1527,17 @@ impl Setup {
         // 1. A key this computer already has (desktop): offered, never sent unasked.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.found.is_none() {
-                self.found = Some(crate::host::account::find_local_claude());
-            }
-            let found = self.found.clone().unwrap_or_default();
+            let slot = self.found.get_or_insert_with(|| {
+                let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let (into, ctx) = (slot.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let found = crate::host::account::find_local_claude();
+                    *into.lock().unwrap() = Some(found);
+                    ctx.request_repaint();
+                });
+                slot
+            });
+            let found = slot.lock().unwrap().clone().unwrap_or_default();
             for f in found.iter().take(1) {
                 choice(ui, "Found on this computer", &format!("{} {} - {}", capitalise(f.what), f.masked(), f.from), |ui| {
                     ui.checkbox(&mut self.consent, RichText::new("Send it to my ndexr account so Cove's agent can use it. It is checked with Anthropic first, kept encrypted, and you can remove it any time.").size(12.0));

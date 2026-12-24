@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-24 03:40Z · On Linux, where this computer has WebKitGTK of its own and the stack's graphics have no driver for its GPU, Cove draws on the GPU: idle at about 1% of the processor, where it took several cores.
+- 2026-12-24 03:30Z · The desktop app no longer freezes when ndexr is slow or down: it opens within about 15 seconds (on this computer, saying why, if your cell did not answer), and the window keeps answering while ndexr does not.
 - 2026-12-23 23:27Z · Cove in 3D, on a Meta Quest: the headset button beside Full screen hangs every window round you - files, agent, editor, console, app and logs, all at once. Trigger clicks, grip moves a panel, both grips resize it, a stick scrolls, hold A to talk to the agent, B sends.
 - 2026-12-23 23:27Z · In 3D, open up to three projects: one in front, the others live above it. Point at one, or push a stick sideways, to bring it forward.
 - 2026-12-23 23:27Z · In 3D, pick up your project's 3D models (GLB, glTF, STL, OBJ): hold one, turn it, scale it. It changes in your hand when its file does.

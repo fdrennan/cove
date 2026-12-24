@@ -1,6 +1,6 @@
 [package]
 name = "cove"
-version = "0.1.50"
+version = "0.1.51"
 edition = "2021"
 description = "Cove — build and manage scientific software at any scale, kernel to user: immutable environments, customisable without breaking earlier ones"
 license = "MIT"
@@ -124,3 +124,7 @@ lto = false
 codegen-units = 16
 incremental = true
 strip = false
+
+# ehttp with connect and response timeouts (vendor/README.md).
+[patch.crates-io]
+ehttp = { path = "vendor/ehttp" }

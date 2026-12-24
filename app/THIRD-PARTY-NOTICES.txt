@@ -6,7 +6,7 @@ the licence named in the 'relied on' column - where a crate offers a choice,
 the most permissive one it offers. Their copyright and licence notices
 follow, each once, with the crates it covers.
 
-dependencies-sha256: f5a245d6bbb2c144e42cfe7a4ba760a6e2ef528a5674690beae9ecbab887f0a7
+dependencies-sha256: e6b3219ff65cdedaeee28eda5ca1330a49e71d5a50b3b13f5872c6844ac21a7e
 crates: 533
 
 crate                                  version          relied on

@@ -10,7 +10,8 @@
 //!   lib/cove/bin/cove-desk     the webview, linked against the system's
 //!                              libwebkit2gtk-4.1 - what every desktop ran
 //!                              before, kept so a machine with it loses nothing
-//! On a desktop session, the stack's build is tried first, then the system's:
+//! On a desktop session, the stack's build is tried first, then the system's
+//! (the system's first where the stack's would draw in software, below):
 //! each must start (`--version`, every library resolved) before this process
 //! becomes it (exec, same arguments). Neither does, and this one runs on: the
 //! App panel opens sites in the browser.
@@ -128,8 +129,24 @@ pub fn hand_over(args: &[String]) {
     }
     let Some(dir) = desk_dir() else { return };
     let stack = dir.join("cove-desk-stack");
+    let system = dir.join("cove-desk");
     if stack.is_file() {
         if let Some(env) = stack_env() {
+            // Where the stack's Mesa has no driver for this GPU the stack's
+            // build draws every frame on the processor: on the operator's
+            // Intel laptop (2026-12-23) its 16 llvmpipe threads took up to 9
+            // cores, against 1% for the system's build on the GPU. So where
+            // the machine has its own WebKitGTK and that build starts, it is
+            // the one; the stack's stays for machines without one.
+            // COVE_DESK_GL=stack keeps the stack's build regardless.
+            let software = !super::gl::software_unless_driver(&env).is_empty();
+            if software
+                && std::env::var("COVE_DESK_GL").as_deref() != Ok("stack")
+                && system.is_file()
+                && starts(&system, &[], Duration::from_secs(10))
+            {
+                exec(&system, args, &[]);
+            }
             // Its first load fetches WebKitGTK and GTK from CVMFS - over 200 MB
             // on a cold cache, more than ten seconds (2026-11-24: a 10 s probe
             // timed out and the system build was used). So: up to 90 s once,
@@ -152,7 +169,6 @@ pub fn hand_over(args: &[String]) {
             }
         }
     }
-    let system = dir.join("cove-desk");
     if system.is_file() && starts(&system, &[], Duration::from_secs(10)) {
         exec(&system, args, &[]);
     }

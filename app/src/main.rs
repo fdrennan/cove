@@ -253,7 +253,7 @@ fn main() -> eframe::Result<()> {
         }
     }
     if matches!(backend, backend::Backend::Local) && host::account::find_key().is_some() && host::account::choose() == host::account::RunOn::Cell {
-        match host::account::connect_cell() {
+        match host::account::connect_cell_within() {
             Ok((base, session)) => backend = backend::Backend::Cell { base, session },
             Err(e) => startup_note = Some(format!("running on this computer: {e}")),
         }
