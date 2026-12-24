@@ -65,10 +65,10 @@ export function edges(was, now) { return { down: now.map((b, i) => b && !was[i])
 // ── a Cove: this page's, or a project's in a frame ─────────────────────────
 
 const VERT = "varying vec2 q; void main(){ q = vec2(uv.x, 1.0-uv.y); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }";
-const FRAG = `varying vec2 q; uniform sampler2D map; uniform vec4 part; uniform vec2 size; uniform vec4 edge; uniform float has; uniform float round;
+const FRAG = `varying vec2 q; uniform sampler2D map; uniform vec4 part; uniform vec2 size; uniform vec4 edge; uniform float has; uniform float corner;
 void main(){
-  vec2 d = abs((q-0.5)*size) - size*0.5 + round;
-  float r = length(max(d,0.0)) - round, aa = fwidth(r)+1e-5;
+  vec2 d = abs((q-0.5)*size) - size*0.5 + corner;
+  float r = length(max(d,0.0)) - corner, aa = fwidth(r)+1e-5;
   if (r > aa) discard;
   vec3 c = has > 0.5 ? texture2D(map, part.xy + q*part.zw).rgb : vec3(0.082,0.09,0.11);
   float b = edge.a * smoothstep(-0.005-aa, -0.005+aa, r);
@@ -79,7 +79,7 @@ const HALF = new T.PlaneGeometry(1, 1);
 function face(tex) {
   const m = new T.Mesh(HALF, new T.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, side: T.DoubleSide,
-    uniforms: { map: { value: tex }, part: { value: new T.Vector4(0, 0, 1, 1) }, size: { value: { x: 1, y: 1 } }, edge: { value: new T.Vector4(0.37, 0.77, 0.75, 0) }, has: { value: 1 }, round: { value: 0.012 } },
+    uniforms: { map: { value: tex }, part: { value: new T.Vector4(0, 0, 1, 1) }, size: { value: { x: 1, y: 1 } }, edge: { value: new T.Vector4(0.37, 0.77, 0.75, 0) }, has: { value: 1 }, corner: { value: 0.012 } },
   }));
   m.setSize = (w, h) => { m.scale.set(w, h, 1); m.material.uniforms.size.value = { x: w, y: h }; };
   return m;
@@ -159,7 +159,7 @@ class Cove {
   place(m) {
     const h = hang(m.part), kept = prefs.at[m.part.id], s = (kept && kept.s) || 1;
     // Segments of one window meet edge to edge; windows have air between them.
-    if (m.part.fixed) { m.material.uniforms.round.value = 0; m.setSize(2.003 * R * Math.tan(h.w / R / 2), h.h); }
+    if (m.part.fixed) { m.material.uniforms.corner.value = 0; m.setSize(2.003 * R * Math.tan(h.w / R / 2), h.h); }
     else m.setSize(h.w * 0.975 * s, h.h * 0.975 * s);
     if (kept) { m.position.fromArray(kept.p); m.quaternion.fromArray(kept.q); }
     else { m.position.fromArray(h.pos); m.rotation.set(0, h.yaw, 0); }
@@ -644,7 +644,7 @@ function tick(ms, frame) {
 }
 
 /** For the test bench (space.test.mjs, a headset emulator): what is where. */
-export const state = () => ({ session: !!session, ticks, coves: coves.map((c) => ({ host: c.host, mini: !!c.mini, has: c.has, panes: [...c.panes.keys()], pops: c.pops.size, scene: c.scene })), front: front && front.host, menu: menu && menu.mesh.visible, keys: keys && keys.mesh.visible, help: help && help.mesh.visible, held: held.map((h) => !!h), models: models.map((m) => m.path), talking, note, hits: hands.map((h) => h.hit && (h.hit.m.kind + ":" + ((h.hit.m.part && h.hit.m.part.id) || ""))) });
+export const state = () => ({ session: !!session, ticks, drawn: renderer ? renderer.info.render.calls : 0, coves: coves.map((c) => ({ host: c.host, mini: !!c.mini, has: c.has, panes: [...c.panes.keys()], pops: c.pops.size, scene: c.scene })), front: front && front.host, menu: menu && menu.mesh.visible, keys: keys && keys.mesh.visible, help: help && help.mesh.visible, held: held.map((h) => !!h), models: models.map((m) => m.path), talking, note, hits: hands.map((h) => h.hit && (h.hit.m.kind + ":" + ((h.hit.m.part && h.hit.m.part.id) || ""))) });
 export const where = (id) => { const m = front.panes.get(id) || (id === "pop" ? [...front.pops.values()].pop() : null) || (id === "menu" ? menu.mesh : id === "keys" ? keys.mesh : id === "help" ? help.mesh : id === "mini" ? (coves.find((c) => c !== front) || {}).miniMesh : null); if (!m) return null; m.updateWorldMatrix(true, false); return { p: v3().setFromMatrixPosition(m.matrixWorld).toArray(), m: m.matrixWorld.toArray(), w: m.scale.x, h: m.scale.y }; };
 export const boardButtons = (b) => (b === "menu" ? menu : b === "keys" ? keys : help).buttons.map((x) => [x.x, x.y, x.w, x.h]);
 export const modelAt = () => models[0] && v3().setFromMatrixPosition(models[0].group.matrixWorld).toArray();
