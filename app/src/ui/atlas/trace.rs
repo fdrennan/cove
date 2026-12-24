@@ -170,7 +170,16 @@ impl Atlas {
                 continue;
             };
             let p = ui.painter_at(col.with_min_y(area.top()));
-            p.text(Pos2::new(x, area.top() + 9.0), Align2::LEFT_CENTER, format!("{}  {}", c.title, thousands(c.nodes.len() as u32)), theme::display(12.5), theme::text_strong());
+// The count whole, whatever becomes of the words: a clipped number
+            // is another number.
+            let count = p.layout_no_wrap(thousands(c.nodes.len() as u32), theme::display(12.5), theme::text_strong());
+            let mut job = egui::text::LayoutJob::simple_singleline(c.title.clone(), theme::display(12.5), theme::text_strong());
+            job.wrap = egui::text::TextWrapping::truncate_at_width((cw - count.size().x - 6.0).max(10.0));
+            let words = p.layout_job(job);
+            let y = area.top() + 9.0 - words.size().y / 2.0;
+            let after = x + words.size().x + 6.0;
+            p.galley(Pos2::new(x, y), words, theme::text_strong());
+            p.galley(Pos2::new(after, y), count, theme::text_strong());
             let most = (c.nodes.len() as f32 - rows).max(0.0);
             let hover = ui.rect_contains_pointer(col);
             if hover && most > 0.0 {
