@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-24 05:40Z · When the agent's thread has grown too long for Claude to answer, Cove says so in plain words, shows how big the thread is and offers New thread, with your unanswered message put back in the box. A turn quiet for over a minute and a half says what may be happening, with Stop and start a new thread, instead of a spinner that ends 15 minutes later in "No response from API".
 - 2026-12-24 03:40Z · On Linux, where this computer has WebKitGTK of its own and the stack's graphics have no driver for its GPU, Cove draws on the GPU: idle at about 1% of the processor, where it took several cores.
 - 2026-12-24 03:30Z · The desktop app no longer freezes when ndexr is slow or down: it opens within about 15 seconds (on this computer, saying why, if your cell did not answer), and the window keeps answering while ndexr does not.
 - 2026-12-23 23:27Z · Cove in 3D, on a Meta Quest: the headset button beside Full screen hangs every window round you - files, agent, editor, console, app and logs, all at once. Trigger clicks, grip moves a panel, both grips resize it, a stick scrolls, hold A to talk to the agent, B sends.

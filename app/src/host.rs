@@ -4,6 +4,7 @@
 
 // What the dispatcher answers with: each subsystem of this machine.
 pub(crate) mod account;
+pub(crate) mod agent_full;
 pub(crate) mod apps;
 pub(crate) mod boxcomplete;
 pub(crate) mod boxes;
@@ -5083,7 +5084,14 @@ pub(crate) fn agent_events(line: &str, chunk: &mut crate::api::AgentChunk) {
         Some("result") => {
             *cost = v["total_cost_usd"].as_f64().or(*cost);
             if v["is_error"].as_bool() == Some(true) {
-                out.push(ev("error", v["result"].as_str().unwrap_or("the run failed").to_owned()));
+                let said = v["result"].as_str().unwrap_or("the run failed").to_owned();
+                // Claude's conversation grown too big to answer: what to do,
+                // beside what it said (host/agent_full.rs).
+                let full = agent_full::too_full(&said);
+                out.push(ev("error", said));
+                if full {
+                    out.push(ev(agent_full::KIND, agent_full::advice(None)));
+                }
             }
         }
         _ => {}
@@ -5109,6 +5117,12 @@ pub fn agent_poll(id: &str, offset: u64) -> Result<crate::api::AgentChunk, Strin
         chunk.offset = offset + upto as u64;
     }
     chunk.done = runs.join(format!("{id}.done")).exists();
+    // How big the thread it resumed is, said with the advice to start anew.
+    if let Some(e) = chunk.events.iter_mut().find(|e| e.kind == agent_full::KIND) {
+        if let Some(size) = agent_full::weight(runs, id, Path::new(&home())) {
+            e.text = agent_full::advice(Some(&size));
+        }
+    }
     // A run that used the house-voice agent: its edits held to prose
     // (prosecheck.rs, referral #1173), the verdict last in the thread.
     #[cfg(unix)]

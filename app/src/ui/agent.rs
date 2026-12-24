@@ -492,6 +492,9 @@ pub struct AgentPane {
     /// backend and the domain are at hand.
     want_new_thread: bool,
     want_threads: bool,
+    /// Each running turn: how many events it had, and when that last grew -
+    /// a turn quiet for long gets the stall hint (host/agent_full.rs).
+    quiet: std::collections::HashMap<String, (usize, f64)>,
     /// Past threads of the domain shown: the list, one opened to read.
     past: Arc<Mutex<Past>>,
     /// The pane was too short for a thread last frame (it folds by itself).
@@ -736,6 +739,7 @@ impl Default for AgentPane {
             thread_folded: false,
             want_new_thread: false,
             want_threads: false,
+            quiet: Default::default(),
             past: Arc::default(),
             short_pane: false,
             thread_rect: egui::Rect::NOTHING,
@@ -1123,7 +1127,9 @@ impl AgentPane {
     }
 
     fn thread_actions(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
-        if std::mem::take(&mut self.want_new_thread) {
+        // Asked while a turn is still stopping: kept until it has, not dropped.
+        if self.want_new_thread && !self.busy() {
+            self.want_new_thread = false;
             self.new_thread(backend, ctx, domain);
         }
         if std::mem::take(&mut self.want_threads) {
@@ -1493,6 +1499,10 @@ impl AgentPane {
 
         let (mut stop_all, mut reload) = (false, false);
         let mut stop: Option<String> = None;
+        // New thread asked from inside a turn (the thread-too-long advice).
+        let mut start_anew = false;
+        // The message that never got its answer, for the new thread's box.
+        let mut again: Option<String> = None;
         // A phone's width (operator, 2026-10-15: "Cove looks rough on
         // mobile"): the strip keeps the model, what is running and Stop; the
         // switches move into a ⋯ menu instead of drawing over each other.
@@ -1869,6 +1879,17 @@ impl AgentPane {
                                     }
                                     continue;
                                 }
+                                "thread_full" => {
+                                    egui::Frame::new().fill(theme::warn().gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, theme::warn().gamma_multiply(0.5))).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.label(RichText::new(&ev[k].text).size(12.5).color(theme::text()));
+                                        ui.add_space(4.0);
+                                        if ui.add(theme::primary_button("New thread")).on_hover_text("put this thread away and start fresh - your files stay; this message goes back in the box to send again").clicked() {
+                                            start_anew = true;
+                                            again = Some(crate::ui::agent::shown_prompt(&t.prompt).to_owned());
+                                        }
+                                    });
+                                }
                                 "error" => {
                                     egui::Frame::new().fill(theme::alt().gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, theme::alt().gamma_multiply(0.5))).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
@@ -1888,6 +1909,39 @@ impl AgentPane {
                             }
                             ui.add_space(3.0);
                             k += 1;
+                        }
+                        // A turn with nothing new for long: Claude has not answered. A
+                        // thread too long for it stalls here 15 minutes, then fails
+                        // (host/agent_full.rs) - say so while there is time to act.
+                        let quiet = if going && !t.id.starts_with('+') {
+                            let now_t = ui.input(|i| i.time);
+                            let q = self.quiet.entry(t.id.clone()).or_insert((ev.len(), now_t));
+                            if q.0 != ev.len() {
+                                *q = (ev.len(), now_t);
+                            }
+                            now_t - q.1
+                        } else {
+                            0.0
+                        };
+                        if quiet > 90.0 {
+                            egui::Frame::new().fill(theme::warn().gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, theme::warn().gamma_multiply(0.5))).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let mins = (quiet / 60.0).floor() as u64;
+                                let waited = if mins < 2 { "over a minute".to_owned() } else { format!("{mins} minutes") };
+                                let first = if ev.iter().any(|e| e.kind == "text" || e.kind == "tool") { "nothing new from Claude" } else { "no reply from Claude yet" };
+                                ui.label(RichText::new(format!("{waited}, {first}. A long piece of work can be quiet this long - but a thread that has grown very long (many messages and screenshots) can stop getting answers, and Claude gives up after 15 minutes. If this thread is long, stop and start a new one: your project's files and notes stay.")).size(12.0).color(theme::text()));
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.add(theme::primary_button("Stop and start a new thread")).clicked() {
+                                        stop = Some(t.id.clone());
+                                        start_anew = true;
+                                        again = Some(crate::ui::agent::shown_prompt(&t.prompt).to_owned());
+                                    }
+                                    if theme::tool(ui, "Keep waiting", "leave it running").clicked() {
+                                        self.quiet.insert(t.id.clone(), (ev.len(), ui.input(|i| i.time)));
+                                    }
+                                });
+                            });
+                            ui.add_space(3.0);
                         }
                         ui.horizontal_wrapped(|ui| {
                             if going {
@@ -2000,6 +2054,12 @@ impl AgentPane {
 
         if let Some(id) = stop {
             self.stop(backend, ctx, id);
+        }
+        if start_anew {
+            self.want_new_thread = true;
+            if let Some(p) = again.filter(|_| self.input.trim().is_empty()) {
+                self.input = p;
+            }
         }
         // Never blocked: a message sent while others work starts its own run
         // beside them, as exec's composer does.

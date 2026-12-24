@@ -1,9 +1,9 @@
 {
-  "at": "2026-12-23T06:04:33Z",
-  "cove_commit": "91bd8458",
+  "at": "2026-12-24T06:05:03Z",
+  "cove_commit": "cea868f9",
   "counts": {
-    "pass": 12,
-    "fail": 1,
+    "pass": 13,
+    "fail": 0,
     "skip": 0
   },
   "checks": [
@@ -37,10 +37,10 @@
       "duty": "THIRD-PARTY-NOTICES.txt matches the Cargo.lock being built",
       "gate": true,
       "status": "pass",
-      "evidence": "dependencies sha256 f5a245d6bbb2c144; file current; 471 crates from their own notice files, 62 from canonical texts",
+      "evidence": "dependencies sha256 e6b3219ff65cdeda; file current; 471 crates from their own notice files, 62 from canonical texts",
       "check": "cove.notices-current",
       "product": "cove",
-      "summary": "dependencies sha256 f5a245d6bbb2c144; file current; 471 crates from their own notice files, 62 from canonical texts",
+      "summary": "dependencies sha256 e6b3219ff65cdeda; file current; 471 crates from their own notice files, 62 from canonical texts",
       "details": {}
     },
     {
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's, Inlet's, quarto-dev/quarto's or Positron's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "105436 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "evidence": "107932 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "105436 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "summary": "107932 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 105436,
+        "cove_lines": 107932,
         "reference_lines": 795021,
         "allow_listed": 94,
         "matches": []
@@ -78,10 +78,10 @@
       "duty": "No Posit mark (RStudio, Posit, Positron, Shiny) in any served ndexr hostname",
       "gate": true,
       "status": "pass",
-      "evidence": "548 vhosts, none names a Posit mark",
+      "evidence": "553 vhosts, none names a Posit mark",
       "check": "platform.no-marks-in-hostnames",
       "product": "platform",
-      "summary": "548 vhosts, none names a Posit mark",
+      "summary": "553 vhosts, none names a Posit mark",
       "details": {}
     },
     {
@@ -125,11 +125,11 @@
       "tool": "Inlet",
       "duty": "The published patches and recipe are byte-for-byte the ones the running Inlet was built with",
       "gate": false,
-      "status": "fail",
-      "evidence": "check raised URLError: <urlopen error [Errno 104] Connection reset by peer>",
+      "status": "pass",
+      "evidence": "24 files (17+ patches and the recipe) of build 20261108.001341 match the public records",
       "check": "inlet.records-match-install",
       "product": "inlet",
-      "summary": "check raised URLError: <urlopen error [Errno 104] Connection reset by peer>",
+      "summary": "24 files (17+ patches and the recipe) of build 20261108.001341 match the public records",
       "details": {}
     },
     {
