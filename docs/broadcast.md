@@ -191,6 +191,15 @@ allow it. Record and Go live are also explicit controls in the header
   files warmed) when the policy allows broadcasting, not at the moment of
   full screen.
 
+- **2026-12-24, the app window**: the stack's Electron module carries
+  `app-window`, which opens one web address in a window of its own with the
+  switches Chrome's app mode takes. `desktop/play.rs` uses it when the stack
+  has it and its drivers reach the card (NVIDIA linked by `ndexr stack inject
+  nvidia`, Intel and AMD through the stack's Mesa), else the person's own
+  browser. Its class is still `cove-app`, so `x11grab` finds it the same way:
+  recorded at 1600x900 on a private display. Marcescence's module streams
+  from inside the game instead (`marcescence.com/desktop/DESKTOP.md`).
+
 ## Phases
 
 1. **Desktop recording**: the admin policy, the person's consent, full-screen
