@@ -176,8 +176,20 @@ struct State {
     outbox: Vec<(Lang, String)>,
     /// Asks typed while a run was going, waiting their turn, first first
     /// (operator review, 2026-11-28: "a visible queue per site ... asks become
-    /// tickets, not interruptions"). Each starts when the thread is idle.
-    queue: Vec<String>,
+    /// tickets, not interruptions"). The server keeps them and starts them
+    /// when the thread is idle, this window open or not (host/queue.rs); this
+    /// is what it last said.
+    queue: Vec<crate::api::QueuedAsk>,
+    /// When the queue was last asked for (ui time; 0 is not yet), and whether
+    /// an answer is out.
+    queue_at: f64,
+    queue_out: bool,
+    /// Messages on their way into the queue, and when to send each again.
+    adding: Vec<(crate::api::QueueAsk, f64)>,
+    /// The server may have started a turn this thread does not show yet.
+    behind: bool,
+    /// Words the server would not queue, for the box again, and why.
+    refused: Option<(String, String)>,
     /// A turn's stand-in key ("+N") to the run id it was given, so the
     /// Inputs page can follow a turn it sent across the swap.
     aliases: HashMap<String, String>,
@@ -872,7 +884,11 @@ impl AgentPane {
                 // Its runs pick up from their offsets (poll). Away a while
                 // with nothing running: its history is asked again behind
                 // what is shown, for turns made elsewhere meanwhile.
-                let quiet = self.st.lock().unwrap().live.is_empty();
+                let quiet = {
+                    let mut s = self.st.lock().unwrap();
+                    (s.behind, s.queue_at) = (true, 0.0);
+                    s.live.is_empty()
+                };
                 if quiet && now - left_at > 30.0 {
                     self.refresh(backend, ctx, domain);
                 }
@@ -888,7 +904,9 @@ impl AgentPane {
                 return;
             }
             let (turns, resend) = if again { (std::mem::take(&mut s.turns), std::mem::take(&mut s.resend)) } else { Default::default() };
-            *s = State { loaded_for: domain.to_owned(), loading: true, asked_at: now, ..Default::default() };
+            // Sent just before the window closed, and maybe never heard.
+            let adding = serde_json::from_str(&crate::ui::agent::drafts::load(&adding_key(domain))).unwrap_or_default();
+            *s = State { loaded_for: domain.to_owned(), loading: true, asked_at: now, adding, ..Default::default() };
             if again {
                 s.turns = turns;
                 s.resend = resend;
@@ -1072,6 +1090,24 @@ impl AgentPane {
             }
         }
         let st = self.st.clone();
+        let (prompt, model, mode, cwd) = self.dress(domain, prompt);
+        // A saved thread brought back goes with this turn, once.
+        let (prompt, fresh) = match self.carry.take() {
+            Some(c) => (crate::project::agent_keep::carried(&c.text, &c.from, c.as_it_was, &prompt), c.as_it_was),
+            None => (prompt, false),
+        };
+        // Learn hears the turn's mode, never its words (learn.rs).
+        let how = match mode.as_str() {
+            "build" | "present" | "manual" => "auto",
+            m => m,
+        };
+        crate::ui::learn::event("agent.turn", domain, how, "");
+        dispatch(st, backend, ctx, key, Query::AgentRun { domain: domain.to_owned(), prompt, model, cwd, mode: Some(mode), fresh });
+    }
+
+    /// `prompt` as the pane's settings send it: the model, the mode, and the
+    /// file or folder it is about.
+    fn dress(&mut self, domain: &str, prompt: String) -> (String, String, String, Option<String>) {
         // Presenting runs as Auto on Sonnet, its instruction first (Listen's
         // Presenting pieces carry it already).
         let (prompt, model, mode) = if self.presenting() {
@@ -1091,18 +1127,131 @@ impl AgentPane {
             (2, _) if site && !self.focus_folder.is_empty() => (ask_prompt(domain, None, &self.focus_folder, 1, &prompt), Some(self.focus_folder.clone())),
             _ => (prompt, None),
         };
-        // A saved thread brought back goes with this turn, once.
-        let (prompt, fresh) = match self.carry.take() {
-            Some(c) => (crate::project::agent_keep::carried(&c.text, &c.from, c.as_it_was, &prompt), c.as_it_was),
-            None => (prompt, false),
+        (prompt, model, mode, cwd)
+    }
+
+    /// Put `typed` in line behind the run going: the server keeps it from
+    /// here on (host/queue.rs), and this window until the server says so.
+    fn enqueue(&mut self, ctx: &egui::Context, domain: &str, console_tail: &str, typed: String) {
+        let words = crate::api::QUEUE_ASK.to_owned();
+        let words = if self.share_console && !console_tail.trim().is_empty() { with_console(&words, console_tail) } else { words };
+        let (wrap, model, mode, cwd) = self.dress(domain, words);
+        self.sent += 1;
+        let id = format!("{}-{}-{:x}", crate::ui::software::now_secs(), self.sent, ctx.input(|i| (i.time * 1e6) as u64));
+        let mut s = self.st.lock().unwrap();
+        s.adding.push((crate::api::QueueAsk { id, text: typed, wrap, model, cwd, mode: Some(mode) }, 0.0));
+        keep_adding(domain, &s.adding);
+    }
+
+    /// The queue as the server has it: messages on their way sent, the list
+    /// asked for while anything waits, and a turn the server started shown.
+    fn poll_queue(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        let now = ctx.input(|i| i.time);
+        let (due, look, behind, back) = {
+            let mut s = self.st.lock().unwrap();
+            if s.loaded_for != domain || s.loading {
+                return;
+            }
+            let mut due = Vec::new();
+            for (a, at) in s.adding.iter_mut().filter(|(_, at)| *at <= now) {
+                *at = now + 30.0;
+                due.push(a.clone());
+            }
+            let every = if s.queue.is_empty() { 20.0 } else { 2.0 };
+            let look = !s.queue_out && (s.queue_at == 0.0 || now - s.queue_at >= every);
+            if look {
+                (s.queue_out, s.queue_at) = (true, now.max(0.001));
+            }
+            if !s.queue.is_empty() || !s.adding.is_empty() {
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            // Not while a turn sent from here has no run id: it would show twice.
+            let behind = s.behind && s.starting == 0;
+            if behind {
+                s.behind = false;
+            }
+            (due, look, behind, s.refused.take())
         };
-        // Learn hears the turn's mode, never its words (learn.rs).
-        let how = match mode.as_str() {
-            "build" | "present" | "manual" => "auto",
-            m => m,
-        };
-        crate::ui::learn::event("agent.turn", domain, how, "");
-        dispatch(st, backend, ctx, key, Query::AgentRun { domain: domain.to_owned(), prompt, model, cwd, mode: Some(mode), fresh });
+        if let Some((words, why)) = back {
+            self.add_to_input(&words);
+            self.dup_note = Some(why);
+        }
+        for a in due {
+            self.queue_op(backend, ctx, domain, "add", a.id.clone(), Some(a));
+        }
+        if look {
+            self.queue_op(backend, ctx, domain, "list", String::new(), None);
+        }
+        if behind {
+            self.catch_up(backend, ctx, domain);
+        }
+    }
+
+    fn queue_op(&self, backend: &Backend, ctx: &egui::Context, domain: &str, op: &str, id: String, ask: Option<crate::api::QueueAsk>) {
+        let (st, d, now) = (self.st.clone(), domain.to_owned(), ctx.input(|i| i.time));
+        let list = op == "list";
+        let words = ask.as_ref().map(|a| a.text.clone());
+        backend.query(Query::AgentQueue { domain: d.clone(), op: op.to_owned(), id: id.clone(), ask }, ctx, move |r: Result<crate::api::QueueView, String>| {
+            let mut s = st.lock().unwrap();
+            if list {
+                s.queue_out = false;
+            }
+            match r {
+                Ok(v) => {
+                    if words.is_some() {
+                        s.adding.retain(|(a, _)| a.id != id);
+                        keep_adding(&d, &s.adding);
+                        // It may have been started within the same second.
+                        s.queue_at = 0.0;
+                    }
+                    // One gone has started, or was dropped: the thread says.
+                    if s.queue.iter().any(|q| !v.asks.iter().any(|a| a.id == q.id)) || words.is_some() && !v.asks.iter().any(|a| a.id == id) {
+                        s.behind = true;
+                    }
+                    s.queue = v.asks;
+                }
+                Err(e) => {
+                    let Some(words) = words else { return };
+                    if restarting(&e) {
+                        s.adding.iter_mut().filter(|(a, _)| a.id == id).for_each(|(_, at)| *at = now + 3.0);
+                    } else {
+                        s.adding.retain(|(a, _)| a.id != id);
+                        keep_adding(&d, &s.adding);
+                        s.refused = Some((words, e));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Turns in the thread that this window did not start, added to what is
+    /// shown; one still going is followed.
+    fn catch_up(&self, backend: &Backend, ctx: &egui::Context, domain: &str) {
+        let (st, d) = (self.st.clone(), domain.to_owned());
+        backend.query(Query::AgentHistory { domain: d.clone() }, ctx, move |r: Result<Vec<AgentTurn>, String>| {
+            let mut s = st.lock().unwrap();
+            if s.loaded_for != d {
+                return;
+            }
+            let Ok(turns) = r else {
+                s.behind = true;
+                return;
+            };
+            if s.starting > 0 {
+                s.behind = true;
+                return;
+            }
+            for mut t in turns {
+                if t.id.is_empty() || s.turns.iter().any(|x| x.id == t.id) {
+                    continue;
+                }
+                if !t.done {
+                    s.live.insert(t.id.clone(), 0);
+                    t.events.clear();
+                }
+                s.turns.push(t);
+            }
+        });
     }
 
     /// Start a thread that knows nothing of the last: the old one is kept
@@ -1310,95 +1459,63 @@ impl AgentPane {
         }
         self.poll(backend, ctx);
         self.speak_done(backend, ctx);
-        self.next_queued(backend, ctx, &d.host);
-    }
-
-    /// Every queued ask, once nothing runs in the thread, as one turn: each
-    /// its own numbered request (`consolidate`), sent as if typed, with what
-    /// is in the box now and its files set aside and back. One at a time, a
-    /// person who sent five while the agent worked waited five runs
-    /// (operator, 2026-11-29: "consolidate them into one thread ... pass it
-    /// along to the agent as independent requests since they are separated
-    /// by a return/submission").
-    fn next_queued(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
-        let next = {
-            let mut s = self.st.lock().unwrap();
-            if s.loading || !s.live.is_empty() || s.starting > 0 || s.queue.is_empty() || s.loaded_for != domain {
-                return;
-            }
-            consolidate(&std::mem::take(&mut s.queue))
-        };
-        let tail = self.console_tail.clone();
-        self.send_text(backend, ctx, domain, &tail, next);
-    }
-
-    /// Send `text` as its own turn now, as if typed, with what is in the box
-    /// and its files set aside and put back after.
-    fn send_text(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str, tail: &str, text: String) {
-        let draft = std::mem::replace(&mut self.input, text);
-        let files = std::mem::take(&mut *self.attached.lock().unwrap());
-        let spoken = std::mem::take(&mut self.spoken);
-        let carry = self.carry.take();
-        self.send(backend, ctx, domain, tail);
-        self.input = draft;
-        *self.attached.lock().unwrap() = files;
-        self.spoken = spoken;
-        self.carry = carry;
+        self.poll_queue(backend, ctx, &d.host);
     }
 
     /// The queue, over the message box: one line per ask, moved up or down,
-    /// or dropped; the first goes when the run in front finishes.
-    /// Returns an ask taken out of the queue to run now, beside the run
-    /// going (operator, 2026-12-15: "messages staged can be submitted now as
-    /// an option in their up/down/x/send now").
-    fn queue_rows(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let q = self.st.lock().unwrap().queue.clone();
+    /// dropped, or run now beside the run going (operator, 2026-12-15:
+    /// "messages staged can be submitted now as an option in their
+    /// up/down/x/send now"). The server has them: closing Cove loses none.
+    fn queue_rows(&mut self, ui: &mut egui::Ui, backend: &Backend, domain: &str) {
+        let q = {
+            let s = self.st.lock().unwrap();
+            // Those on their way show at once.
+            let sending = s.adding.iter().filter(|(a, _)| !s.queue.iter().any(|q| q.id == a.id)).map(|(a, _)| crate::api::QueuedAsk { id: a.id.clone(), text: a.text.clone(), starting: true, ..Default::default() });
+            s.queue.iter().cloned().chain(sending).collect::<Vec<_>>()
+        };
         if q.is_empty() {
-            return None;
+            return;
         }
-        let mut act: Option<(usize, i8)> = None;
+        let mut act: Option<(String, &str)> = None;
         egui::Frame::new().fill(theme::surface()).stroke(egui::Stroke::new(1.0, theme::pane_brd())).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let when = if q.len() == 1 { "it goes when the run going ends".to_owned() } else { format!("all {} go together when the run going ends, each its own request", q.len()) };
+            let when = if q.len() == 1 { "it goes when the run going ends, Cove open or closed" } else { "they go when the run going ends, Cove open or closed" };
             // Queue or run at once is chosen in the bar above the box
             // (operator, 2026-12-16: "could just as well be up there with
             // opus auto 1 min").
             ui.label(RichText::new(format!("Queued · {} - {when}", q.len())).size(12.5).strong().color(theme::text_strong()));
-            for (i, text) in q.iter().enumerate() {
+            for (i, ask) in q.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).size(12.5).color(theme::text_strong()));
-                    let line = text.lines().next().unwrap_or("");
+                    let line = ask.text.lines().next().unwrap_or("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("✕").on_hover_text("drop it").clicked() {
-                            act = Some((i, 0));
+                        if ask.starting {
+                            ui.label(RichText::new("sending…").size(12.5).color(theme::text_strong()));
+                        } else {
+                            if ui.small_button("✕").on_hover_text("drop it").clicked() {
+                                act = Some((ask.id.clone(), "drop"));
+                            }
+                            if i + 1 < q.len() && ui.small_button("↓").on_hover_text("later").clicked() {
+                                act = Some((ask.id.clone(), "down"));
+                            }
+                            if i > 0 && ui.small_button("↑").on_hover_text("sooner").clicked() {
+                                act = Some((ask.id.clone(), "up"));
+                            }
+                            if ui.small_button("Run now").on_hover_text("send this one now, as its own run beside the one going").clicked() {
+                                act = Some((ask.id.clone(), "now"));
+                            }
                         }
-                        if i + 1 < q.len() && ui.small_button("↓").on_hover_text("later").clicked() {
-                            act = Some((i, 1));
-                        }
-                        if i > 0 && ui.small_button("↑").on_hover_text("sooner").clicked() {
-                            act = Some((i, -1));
-                        }
-                        if ui.small_button("Run now").on_hover_text("send this one now, as its own run beside the one going").clicked() {
-                            act = Some((i, 2));
-                        }
-                        ui.add(egui::Label::new(RichText::new(line).size(12.5).color(theme::text())).truncate()).on_hover_text(text.as_str());
+                        ui.add(egui::Label::new(RichText::new(line).size(12.5).color(theme::text())).truncate()).on_hover_text(ask.text.as_str());
                     });
                 });
+                if !ask.error.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(format!("It has not started: {}", ask.error)).size(12.5).strong().color(theme::text_strong())).wrap());
+                }
             }
         });
-        let mut now = None;
-        if let Some((i, how)) = act {
-            let mut s = self.st.lock().unwrap();
-            match how {
-                0 => {
-                    s.queue.remove(i);
-                }
-                2 => now = Some(s.queue.remove(i)),
-                1 => s.queue.swap(i, i + 1),
-                _ => s.queue.swap(i, i - 1),
-            }
+        if let Some((id, op)) = act {
+            self.queue_op(backend, &ui.ctx().clone(), domain, op, id, None);
         }
-        now
     }
 
     /// Each run that finished with Speak on: its reply goes to brief.rs
@@ -2073,7 +2190,6 @@ impl AgentPane {
         // The button beside Send while a run goes: the other of the two.
         let mut queue_it = false;
         let mut recap: Option<String> = None;
-        let mut run_queued: Option<String> = None;
         let at_once_on = at_once(ctx);
         if ui.memory(|m| m.has_focus(input_id)) {
             send = ui.input_mut(|i| {
@@ -2159,7 +2275,7 @@ impl AgentPane {
                 let w = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left() - 2.0).max(120.0);
                 ui.set_width(w);
                 ui.set_max_width(w);
-                run_queued = self.queue_rows(ui);
+                self.queue_rows(ui, backend, &d.host);
                 self.attachment_chips(ui);
                 self.carry_chip(ui);
                 // No key instructions in the box (operator, 2026-12-03: "we
@@ -2362,25 +2478,23 @@ impl AgentPane {
         }
         self.console_tail = console_tail.to_owned();
         if send && !uploading {
-            // A run going: the ask waits its turn (next_queued), unless asked
+            // A run going: the ask waits its turn (enqueue), unless asked
             // to run now or it carries files or a thread brought back, which
             // belong to this moment.
-            let busy = { let s = self.st.lock().unwrap(); !s.live.is_empty() || s.starting > 0 };
+            // Others waiting: it goes behind them, not past them.
+            let busy = { let s = self.st.lock().unwrap(); !s.live.is_empty() || s.starting > 0 || !s.queue.is_empty() || !s.adding.is_empty() };
             // Ctrl+Enter is always the other of the two ways.
             let run_now = if at_once_on { !(run_now || queue_it) } else { run_now };
             let plain = self.attached.lock().unwrap().is_empty() && self.carry.is_none() && self.spoken.is_empty();
             let typed = self.input.trim().to_owned();
             if busy && !run_now && plain && !typed.is_empty() {
-                self.st.lock().unwrap().queue.push(typed);
+                self.enqueue(ctx, &d.host, console_tail, typed);
                 self.input.clear();
                 self.draft_saved.clear();
                 crate::ui::agent::drafts::save(&d.host, "");
             } else {
                 self.send(backend, ctx, &d.host, console_tail);
             }
-        }
-        if let Some(text) = run_queued {
-            self.send_text(backend, ctx, &d.host, console_tail, text);
         }
         self.ran_by_hand = run.get(auto_n..).and_then(|clicked| clicked.last()).map(|(l, _)| *l);
         run
@@ -3238,27 +3352,18 @@ fn ask_prompt(domain: &str, file: Option<&str>, folder: &str, reach: u8, what: &
 }
 
 
-/// Asks sent while the agent was busy, as one turn: one ask as it was typed;
-/// several, numbered, each kept whole and said to be its own request, so the
-/// agent does each and answers each by its number.
-pub fn consolidate(asks: &[String]) -> String {
-    let asks: Vec<&str> = asks.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).collect();
-    match asks.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        many => {
-            let mut out = format!(
-                "These {} requests were sent one after another while you were busy. Each is its own request: do them in order, each fully, and report on each by its number.",
-                many.len()
-            );
-            for (i, a) in many.iter().enumerate() {
-                out.push_str(&format!("\n\n## Request {}\n\n{a}", i + 1));
-            }
-            out
-        }
-    }
+/// Where the messages on their way into `domain`'s queue are kept until the
+/// server has them.
+fn adding_key(domain: &str) -> String {
+    format!("{domain}-waiting")
 }
 
+fn keep_adding(domain: &str, adding: &[(crate::api::QueueAsk, f64)]) {
+    // Times are this window's own: a new one sends them at once.
+    let asks: Vec<(&crate::api::QueueAsk, f64)> = adding.iter().map(|(a, _)| (a, 0.0)).collect();
+    let text = if asks.is_empty() { String::new() } else { serde_json::to_string(&asks).unwrap_or_default() };
+    crate::ui::agent::drafts::save(&adding_key(domain), &text);
+}
 
 /// Always run at once: a message sent while a run goes starts its own run
 /// beside it instead of queueing. Kept per browser, off by default.
@@ -3299,17 +3404,6 @@ fn send_when_rows(ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn queued_asks_go_as_one_turn_of_numbered_requests() {
-        use super::consolidate;
-        assert_eq!(consolidate(&["  fix the header  ".into()]), "fix the header", "one ask goes as typed");
-        let two = consolidate(&["fix the header".into(), " ".into(), "add a dark mode\nwith a toggle".into()]);
-        assert!(two.starts_with("These 2 requests"), "{two}");
-        assert!(two.contains("## Request 1\n\nfix the header") && two.contains("## Request 2\n\nadd a dark mode\nwith a toggle"), "{two}");
-        assert!(consolidate(&[]).is_empty());
-    }
-
-
     #[test]
     fn the_same_message_twice_in_a_moment_is_one_run() {
         let last = ("its still under a 5xx".to_owned(), 1000.0);

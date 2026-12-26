@@ -182,6 +182,10 @@ fn main() -> eframe::Result<()> {
         // started detached by the agent's runner.
         #[cfg(not(target_arch = "wasm32"))]
         Some("acp-turn") => std::process::exit(host::localagent::acp::cli(&args[2..])),
+        // This computer's own waiting messages, started as each run ends
+        // (host/localagent/waiting.rs); the agent starts it detached.
+        #[cfg(not(target_arch = "wasm32"))]
+        Some("agent-queue") => std::process::exit(host::localagent::waiting::cli()),
         // Move projects made before .cove/ into it (dotcove.rs adopt):
         // `cove dotcove <project folder>...`, run once over every project.
         #[cfg(not(target_arch = "wasm32"))]

@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-26 15:43Z · Messages waiting behind a run are kept by the server. Close Cove, lose the connection or switch device: each still starts when the run in front ends, and any window shows the same queue. One that cannot start stays in the queue and says why.
+- 2026-12-26 15:35Z · A site at any depth under a domain (map.example.com, a.b.example.com) goes live by itself. Its row says when the DNS name and certificate are still being made, and is ticked only once the address is routed.
 - 2026-12-24 20:53Z · Opening an app in its own window no longer needs Chrome. Where the software stack has its own app window and can reach your graphics card, Cove uses that; otherwise it uses your browser as before. Go live records either one.
 - 2026-12-24 17:48Z · Long agent threads look after themselves. A thread is summarised as it grows and carries on, and when Claude does not answer, your message is sent again by itself in a new conversation that knows what was said. No more stopping to start a new thread.
 - 2026-12-24 05:40Z · When the agent's thread has grown too long for Claude to answer, Cove says so in plain words, shows how big the thread is and offers New thread, with your unanswered message put back in the box. A turn quiet for over a minute and a half says what may be happening, with Stop and start a new thread, instead of a spinner that ends 15 minutes later in "No response from API".

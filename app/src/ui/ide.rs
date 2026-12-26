@@ -9694,6 +9694,10 @@ impl Ide {
                 match &publish {
                     _ if local => {}
                     None => row(ui, None, "Registering the site", "the registry, a DNS name, a certificate and the site's routing"),
+                    // Registering only starts the setup; its vhost being there
+                    // (AppRoute past "not published yet") is what ends it.
+                    Some(Ok(_)) if port && !here && !routed && !matches!(&route, Some(Err(_))) => row(ui, None, "Registered - making its DNS name and certificate", "usually under a minute"),
+                    Some(Ok(_)) if port && !here && !routed => row(ui, Some(true), "Registered", ""),
                     Some(Ok(_)) => row(ui, Some(true), "Registered: DNS, certificate, routing", ""),
                     Some(Err(e)) => row(ui, Some(false), "Not registered", e),
                 }

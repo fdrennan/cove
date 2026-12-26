@@ -75,6 +75,7 @@ fn is_action(v: &Value) -> bool {
     }
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
     match t {
+        "agent_queue" => s("op") != "list",
         "messenger" => v.get("ask").is_some_and(|a| !MESSENGER_READS.contains(&tag(a))),
         // These read unless they are given what to change.
         "app_access" => !s("level").is_empty(),
@@ -166,7 +167,7 @@ fn what_of(v: &Value) -> String {
                 Value::String(s) if !s.trim().is_empty() && s.len() <= 160 && !s.contains('\n') => s.trim().to_owned(),
                 Value::Number(n) => n.to_string(),
                 Value::Bool(true) => "yes".to_owned(),
-                Value::Object(_) if k == "ask" => tag(x).replace('_', " "),
+                Value::Object(_) if k == "ask" && !tag(x).is_empty() => tag(x).replace('_', " "),
                 _ => continue,
             };
             out.push(format!("{} {s}", k.replace('_', " ")));

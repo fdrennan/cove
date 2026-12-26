@@ -281,6 +281,18 @@ pub enum Query {
         #[serde(default)]
         id: String,
     },
+    /// Messages waiting for the run going in the domain's thread
+    /// (host/queue.rs). The server keeps them and starts them, so a closed
+    /// window loses none: `op` "list", "add" (`ask`), "drop", "up", "down" or
+    /// "now" (beside the run going) on message `id`. Answers a `QueueView`.
+    AgentQueue {
+        domain: String,
+        op: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        ask: Option<QueueAsk>,
+    },
     /// The Terminal tab (term.rs): a real terminal - bash on a pty, as the
     /// person, so vim, ranger, top and claude run in it. `id` 0 attaches to
     /// the session's terminal, starting one if there is none. Answers what it
@@ -739,6 +751,7 @@ impl Query {
                 | Query::AgentStop { .. }
                 | Query::AgentHistory { .. }
                 | Query::AgentThreads { .. }
+                | Query::AgentQueue { .. }
                 | Query::AgentBusy { .. }
                 | Query::OfferedModels
                 | Query::ClaudeStatus
@@ -1390,6 +1403,47 @@ pub struct ThreadInfo {
     pub at: i64,
     pub turns: usize,
     pub current: bool,
+}
+
+/// Where a waiting message's words go in its `wrap`.
+pub const QUEUE_ASK: &str = "\u{2}ASK\u{3}";
+
+/// A message sent while a run was going, as it is to be started
+/// (host/queue.rs): its words, and the prompt around them as the composer
+/// would have sent it (the console's tail, the file in focus), with
+/// `QUEUE_ASK` where the words go. `id` is the sender's own, so one sent
+/// twice after a lost answer is one message.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueueAsk {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub wrap: String,
+    pub model: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// One message waiting, as the pane shows it.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueuedAsk {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub at: i64,
+    /// Its turn is being started.
+    #[serde(default)]
+    pub starting: bool,
+    /// Why it could not be started; it stays until it is run or dropped.
+    #[serde(default)]
+    pub error: String,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueueView {
+    pub asks: Vec<QueuedAsk>,
 }
 
 /// The answer to `Query::AgentThreads`: the threads, newest first, and for

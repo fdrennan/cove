@@ -33,6 +33,7 @@ pub(crate) mod picture;
 pub(crate) mod pkgflow;
 pub(crate) mod posit;
 pub(crate) mod recap;
+pub(crate) mod queue;
 pub(crate) mod record;
 pub(crate) mod runner;
 pub(crate) mod secrets;
@@ -235,6 +236,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::AgentStop { id } => serde_json::to_value(agent_stop(id)?),
         Query::AgentHistory { domain } => serde_json::to_value(agent_history(domain)?),
         Query::AgentThreads { domain, op, id } => serde_json::to_value(agent_threads_as(&session_owner(), domain, op, id)?),
+        Query::AgentQueue { .. } => return Err("messages wait in line where cove multiuser runs - send it once the run going ends".into()),
         Query::AgentBusy { domains } => serde_json::to_value(agent_busy(&session_owner(), domains)),
         Query::AppViewer { host, on } => serde_json::to_value(app_viewer(&host.trim().to_ascii_lowercase(), *on)?),
         Query::Term { id, offset, rows, cols } => serde_json::to_value(crate::ui::ide::term::pty::read(*id, *offset, *rows, *cols)?),
@@ -3743,17 +3745,46 @@ fn site_progress(host: &str, port: &str) -> Result<Option<crate::api::ProjProgre
     Ok(None)
 }
 
+/// `host` is a name nginx here (`vhosts`, its sites-enabled) serves no HTTPS
+/// for yet. Never for a name straight under ndexr.io, which always resolves,
+/// nor where that folder cannot be read (a cell, someone's own computer).
+fn awaiting_setup(vhosts: &Path, host: &str) -> bool {
+    if host.strip_suffix(".ndexr.io").is_some_and(|l| !l.contains('.')) || std::fs::read_dir(vhosts).is_err() {
+        return false;
+    }
+    match std::fs::read_to_string(vhosts.join(host)) {
+        Ok(v) => !v.contains("ssl_certificate"),
+        // Named in another site's file: an alias, served there.
+        Err(_) => !std::fs::read_dir(vhosts).into_iter().flatten().flatten().any(|f| std::fs::read_to_string(f.path()).is_ok_and(|v| v.contains(host))),
+    }
+}
+
 fn site_gate(host: &str) -> Result<String, String> {
     let host = host.trim().to_ascii_lowercase();
     if !is_host_name(&host) {
         return Err(format!("{host}: not a domain name"));
     }
+    // A name still being set up is not looked up: asking before its DNS record
+    // exists makes this network remember "no such name" for 15 minutes, for
+    // its owner's browser too (helictic.com, map.marcescence.com).
+    if awaiting_setup(Path::new("/home/ubuntu/ndexr/nginx/sites-enabled"), &host) {
+        return Ok("down".into());
+    }
     let url = shell_quote(&format!("https://{host}/"));
     // The exit code rides at the front of the last line, so an empty
     // redirect_url cannot shift it.
-    let Some(out) = capture_within(&format!("curl -s -m 20 -w '\\n%{{exitcode}} %{{http_code}} %{{redirect_url}}' {url} | tail -c 20000"), Duration::from_secs(25)) else {
+    let ask = |how: &str| capture_within(&format!("curl -s -m 20 {how} -w '\\n%{{exitcode}} %{{http_code}} %{{redirect_url}}' {url} | tail -c 20000"), Duration::from_secs(25));
+    let Some(mut out) = ask("") else {
         return Ok("open".into());
     };
+    // No such name here (curl 6) may only be this network's memory of a minute
+    // before it existed: ask a public resolver before saying so.
+    if out.lines().last().is_some_and(|l| l.starts_with("6 ")) {
+        let ip = capture_within(&format!("dig +short +time=3 +tries=1 {} A @8.8.8.8 | tail -1", shell_quote(&host)), Duration::from_secs(5)).unwrap_or_default();
+        if let Ok(ip) = ip.trim().parse::<std::net::Ipv4Addr>() {
+            out = ask(&format!("--resolve {}", shell_quote(&format!("{host}:443:{ip}")))).unwrap_or(out);
+        }
+    }
     let last = out.lines().last().unwrap_or("");
     let mut f = last.split_whitespace();
     let exit: u16 = f.next().and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -3775,6 +3806,22 @@ fn site_gate(host: &str) -> Result<String, String> {
         200..=399 => "open".into(),
         c => format!("http {c}"),
     })
+}
+
+#[cfg(test)]
+mod awaiting_setup_tests {
+    #[test]
+    fn a_name_is_looked_up_once_nginx_serves_it() {
+        let d = std::env::temp_dir().join(format!("cove-vhosts-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("map.own.com"), "listen 80; server_name map.own.com;").unwrap();
+        std::fs::write(d.join("own.com"), "ssl_certificate x; server_name own.com www.own.com;").unwrap();
+        for (host, wait) in [("map.own.com", true), ("a.b.own.com", true), ("own.com", false), ("www.own.com", false), ("new.ndexr.io", false), ("a.new.ndexr.io", true)] {
+            assert_eq!(super::awaiting_setup(&d, host), wait, "{host}");
+        }
+        assert!(!super::awaiting_setup(&d.join("none"), "a.b.own.com"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 // ── the domain's agent: exec.ndexr.io's workflow, natively ──────────────────
@@ -5248,6 +5295,42 @@ pub fn agent_busy(owner: &str, domains: &[String]) -> std::collections::BTreeMap
             (n > 0).then(|| (d.clone(), n))
         })
         .collect()
+}
+
+/// `owner`'s thread for `domain`, as the waiting messages see it (queue.rs).
+struct QueueThread {
+    dir: PathBuf,
+}
+
+/// The thread a waiting message starts in, for `cove multiuser`'s keeper;
+/// `start` launches the turn there.
+#[cfg(unix)]
+pub fn queue_thread(owner: &str, domain: &str, start: impl Fn(&queue::Turn) -> Result<String, String> + 'static) -> Result<Box<dyn queue::Thread>, String> {
+    struct T<F>(QueueThread, F);
+    impl<F: Fn(&queue::Turn) -> Result<String, String>> queue::Thread for T<F> {
+        fn busy(&self) -> bool {
+            waiting_on(Path::new(HOST_RUNS), &self.0.dir)
+        }
+        fn runs(&self) -> Vec<String> {
+            let ids = thread_runs(&self.0.dir);
+            ids[ids.len().saturating_sub(40)..].to_vec()
+        }
+        fn asked(&self, id: &str) -> String {
+            std::fs::read_to_string(self.0.dir.join(format!("{id}.prompt"))).unwrap_or_default()
+        }
+        fn start(&self, t: &queue::Turn) -> Result<String, String> {
+            (self.1)(t)
+        }
+    }
+    Ok(Box::new(T(QueueThread { dir: thread_dir_as(owner, domain)? }, start)))
+}
+
+/// Whether a waiting message still waits: one of the thread's newest runs is
+/// going, or was asked for and has not begun (`busy_in` counts only those
+/// that have spoken).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn waiting_on(runs: &Path, thread: &Path) -> bool {
+    thread_runs(thread).iter().rev().take(6).any(|id| !runs.join(format!("{id}.done")).exists() && !never_started(runs, id) && !run_gone(runs, id))
 }
 
 /// The runs going among a thread's newest few.

@@ -21,6 +21,9 @@ pub mod codex;
 /// (opencode.rs).
 pub mod models;
 pub mod opencode;
+/// Messages waiting for the run going, and the helper that starts them
+/// whether or not Cove is open (waiting.rs).
+pub mod waiting;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,7 +138,7 @@ pub fn answer(q: &Query) -> Option<Result<Value, String>> {
 /// person's own sign-in the platform cannot be asked as them anyway, and a
 /// key left by the installer sent every agent turn to a 401.
 pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
-    let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentThreads { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
+    let mine = matches!(q, Query::AgentRun { .. } | Query::AgentPoll { .. } | Query::AgentStop { .. } | Query::AgentHistory { .. } | Query::AgentThreads { .. } | Query::AgentQueue { .. } | Query::AgentBusy { .. } | Query::ClaudeStatus);
     // Claude or Codex: either one ready here is enough for the agent.
     if !mine || !(usable() || codex::usable() || opencode::usable() || acp::usable()) {
         return None;
@@ -148,6 +151,7 @@ pub fn answer_here(q: &Query) -> Option<Result<Value, String>> {
         Query::AgentStop { id } => v(stop(id).map(Value::from)),
         Query::AgentHistory { domain } => v(history(domain).and_then(|h| serde_json::to_value(h).map_err(|e| e.to_string()))),
         Query::AgentThreads { domain, op, id } => v(threads(domain, op, id).and_then(|h| serde_json::to_value(h).map_err(|e| e.to_string()))),
+        Query::AgentQueue { domain, op, id, ask } => v(waiting::answer(domain, op, id, ask.clone()).and_then(|h| serde_json::to_value(h).map_err(|e| e.to_string()))),
         Query::AgentBusy { domains } => v(serde_json::to_value(busy(domains)).map_err(|e| e.to_string())),
         Query::ClaudeStatus => v(serde_json::to_value(status()).map_err(|e| e.to_string())),
         _ => None,
@@ -171,6 +175,7 @@ pub fn answer_own(q: &Query) -> Option<Result<Value, String>> {
         Query::ClaudeForget => j(forget().map(|_| own_status())),
         Query::AgentHistory { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(Ok(Value::Array(Vec::new()))),
         Query::AgentThreads { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(serde_json::to_value(crate::api::ThreadsView::default()).map_err(|e| e.to_string())),
+        Query::AgentQueue { op, .. } if op == "list" && !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(serde_json::to_value(crate::api::QueueView::default()).map_err(|e| e.to_string())),
         Query::AgentBusy { .. } if !usable() && !codex::usable() && !opencode::usable() && !acp::usable() => Some(Ok(Value::Object(Default::default()))),
         // A GPT model runs on OpenAI's Codex (codex.rs), a model on the
         // deployment's server on OpenCode (opencode.rs), anything else on Claude.
@@ -743,18 +748,18 @@ fn threads(domain: &str, op: &str, id: &str) -> Result<crate::api::ThreadsView, 
     crate::host::threads::view(&td, prompts(&td), op, id, &|i| turn_of(&td, i))
 }
 
-fn busy(domains: &[String]) -> std::collections::BTreeMap<String, u32> {
+/// The runs going among a thread's newest few.
+fn going(td: &Path) -> usize {
     let runs = runs();
+    prompts(td).iter().rev().take(6).filter(|id| !runs.join(format!("{id}.done")).exists() && std::fs::read_to_string(runs.join(format!("{id}.pid"))).ok().and_then(|p| p.trim().parse().ok()).is_some_and(alive)).count()
+}
+
+fn busy(domains: &[String]) -> std::collections::BTreeMap<String, u32> {
     domains
         .iter()
         .filter(|d| crate::host::is_host_name(d))
         .filter_map(|d| {
-            let n = prompts(&thread(d))
-                .iter()
-                .rev()
-                .take(6)
-                .filter(|id| !runs.join(format!("{id}.done")).exists() && std::fs::read_to_string(runs.join(format!("{id}.pid"))).ok().and_then(|p| p.trim().parse().ok()).is_some_and(alive))
-                .count() as u32;
+            let n = going(&thread(d)) as u32;
             (n > 0).then(|| (d.clone(), n))
         })
         .collect()

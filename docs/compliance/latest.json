@@ -1,6 +1,6 @@
 {
-  "at": "2026-12-25T06:04:28Z",
-  "cove_commit": "ae2cb8fe",
+  "at": "2026-12-26T06:06:59Z",
+  "cove_commit": "0fd6b1af",
   "counts": {
     "pass": 13,
     "fail": 0,
@@ -78,10 +78,10 @@
       "duty": "No Posit mark (RStudio, Posit, Positron, Shiny) in any served ndexr hostname",
       "gate": true,
       "status": "pass",
-      "evidence": "554 vhosts, none names a Posit mark",
+      "evidence": "557 vhosts, none names a Posit mark",
       "check": "platform.no-marks-in-hostnames",
       "product": "platform",
-      "summary": "554 vhosts, none names a Posit mark",
+      "summary": "557 vhosts, none names a Posit mark",
       "details": {}
     },
     {

@@ -825,6 +825,28 @@ fn state_file() -> PathBuf {
     PathBuf::from(std::env::var("COVE_STATE_DIR").unwrap_or_else(|_| "/var/lib/cove".into())).join("sessions.json")
 }
 
+/// The messages waiting in people's agent threads (host/queue.rs).
+fn queue_dir() -> PathBuf {
+    state_file().with_file_name("agent-queue")
+}
+
+/// Start a waiting message's turn as its sender: the platform's own runner
+/// here, or - a model only their session can run (Bedrock, the model server,
+/// an ACP agent) - their session, started if none is open.
+fn start_queued(ctx: &Ctx, t: &crate::host::queue::Turn) -> Result<String, String> {
+    let theirs = ["bedrock:", "local:", "acp:"].iter().any(|p| t.model.starts_with(p));
+    if theirs && account_for(ctx, &t.owner).is_ok_and(|a| platform_uid() == Some(a.uid)) {
+        let id = latest_or_new(ctx, &t.owner)?;
+        let (port, token) = ctx.sessions.lock().unwrap().get(&id).map(|s| (s.port, s.token.clone())).ok_or("the session ended")?;
+        let q = crate::api::Query::AgentRun { domain: t.domain.clone(), prompt: t.prompt.clone(), model: t.model.clone(), cwd: t.cwd.clone(), mode: t.mode.clone(), fresh: false };
+        let v = session_post(port, &token, &serde_json::to_vec(&q).map_err(|e| e.to_string())?)?;
+        return v.as_str().map(str::to_owned).ok_or_else(|| "no run id".into());
+    }
+    let run = crate::host::agent_run_as(&t.owner, &t.domain, &t.prompt, &t.model, t.cwd.as_deref(), t.mode.as_deref())?;
+    started_runs().lock().unwrap().insert(run.clone(), t.owner.clone());
+    Ok(run)
+}
+
 fn save_sessions(ctx: &Ctx) {
     let rows: Vec<serde_json::Value> = ctx
         .sessions
@@ -1663,7 +1685,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             audit(ctx, owner, "prose-save", &format!("{host}/{} {}", rel.display(), if r.is_ok() { "saved" } else { "refused" }));
             r.map(|()| serde_json::json!({ "path": path, "text": "" }))
         }
-        _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::ProjectRename { .. } | Query::ProjectRenameJob | Query::AppAccess { .. } | Query::SitePassword { .. }) => return None,
+        _ if platform_session && !matches!(q, Query::DeployApp { .. } | Query::DeployJob { .. } | Query::AppRoute { .. } | Query::ProjectRelease { .. } | Query::ProjectRename { .. } | Query::ProjectRenameJob | Query::AppAccess { .. } | Query::SitePassword { .. } | Query::AgentQueue { .. }) => return None,
         Query::AgentRun { domain, prompt, model, cwd, mode, .. } => crate::host::agent_run_as(owner, domain, prompt, model, cwd.as_deref(), mode.as_deref()).map(|run| {
             started_runs().lock().unwrap().insert(run.clone(), owner.to_owned());
             serde_json::Value::String(run)
@@ -1951,6 +1973,18 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
                     started_runs().lock().unwrap().extend(v.turns.iter().map(|t| (t.id.clone(), owner.to_owned())));
                     serde_json::to_value(v).unwrap_or_default()
                 })
+            }
+        }
+        // Messages waiting for the run going (queue.rs): kept and started by
+        // this server, for the operator's sessions too, so none needs a
+        // window or a session open.
+        Query::AgentQueue { domain, op, id, ask } => {
+            let d = domain.trim().to_ascii_lowercase();
+            let theirs = d == "exec.ndexr.io" || is_admin(ctx, owner) || workable_domains(owner, &account).iter().any(|(h, _)| *h == d);
+            if !theirs {
+                Err(not_yours(&d))
+            } else {
+                crate::host::queue::answer(&queue_dir(), owner, &d, op, id, ask.clone()).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
             }
         }
         Query::AgentPoll { id: run, offset } => {
@@ -4041,6 +4075,16 @@ pub fn main(args: &[String]) -> i32 {
                 eprintln!("multiuser: limits for uid {uid}: {e}");
             }
         }
+    }
+    // Messages waiting in agent threads start as each run ends (queue.rs),
+    // those left from before this server started too. On a server with no
+    // platform each person's session keeps its own (localagent/waiting.rs).
+    if crate::server::has_platform() {
+        let ctx = ctx.clone();
+        crate::host::queue::platform(queue_dir(), move |owner, domain| {
+            let ctx = ctx.clone();
+            crate::host::queue_thread(owner, domain, move |t| start_queued(&ctx, t))
+        });
     }
     // Every routed app kept up (supervisor.rs): only where routes are on.
     if ctx.conf.supervise && crate::server::routes::domain().is_some() {

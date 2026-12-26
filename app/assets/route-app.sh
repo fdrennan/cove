@@ -25,7 +25,22 @@ kind="$(val APP_KIND)" port="$(val APP_PORT)" health="$(val APP_HEALTH)"
 [[ "$kind" == port ]] || { echo "$domain is served from module.r - it has no port to route"; exit 0; }
 [[ "$port" =~ ^[0-9]{2,5}$ ]] || { echo "app.env has no APP_PORT"; exit 2; }
 vhost="$ROOT/nginx/sites-enabled/$domain"
-[[ -f "$vhost" ]] || { echo "not published yet - it answers on 127.0.0.1:$port; Publish puts it on the web"; exit 0; }
+# Published means the HTTPS vhost is there. Before it, while the domain is being
+# set up, there may be a port-80 file for the certificate's challenge: routing
+# against that said "no `location /`" and Cove called a site that was half a
+# minute from live a failure (map.marcescence.com, 2026-12-26). A setup that
+# ended badly says why, so nobody waits on one that is over.
+if ! grep -qs ssl_certificate "$vhost"; then
+  last=""
+  for f in /srv/ndexr/host_runs/*-prov-"${domain//./_}".cmd; do [[ -f "$f" ]] && last="${f%.cmd}"; done
+  if [[ -n "$last" && -f "$last.done" && "$(<"$last.done")" != 0 ]]; then
+    why="$(sed -n '/^--- begin /,$p' "$last.log" | grep -aE '^ *ERROR' | tail -n1 | sed 's/^ *ERROR: *//' || true)"
+    echo "setting $domain up stopped: ${why:-see $last.log}"
+    exit 1
+  fi
+  echo "not published yet - it answers on 127.0.0.1:$port; Publish puts it on the web"
+  exit 0
+fi
 curl -fs -o /dev/null --max-time 3 "http://127.0.0.1:$port${health:-/}" || { echo "nothing answers on 127.0.0.1:$port${health:-/} - Up first"; exit 1; }
 if grep -qE "proxy_pass +http://127\.0\.0\.1:$port[;/]" "$vhost"; then
   echo "https://$domain/ already goes to port $port"
