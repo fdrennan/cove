@@ -579,14 +579,55 @@ struct Attached {
     /// An image's thumbnail (a screenshot, a paste): shown in its chip and,
     /// once sent, under the person's bubble.
     thumb: Option<egui::TextureHandle>,
-    /// Text content for text attachments (large pastes): shown in its chip as "text/...".
-    text: Option<String>,
+    /// The words of a large paste (attach_text): its chip previews them, and
+    /// they go in the message itself if the file could not be uploaded.
+    text: Option<Arc<str>>,
 }
 
-/// How big a text paste must be to become a file attachment instead of being
-/// typed into the composer: 10KB, to keep the UI responsive for large pastes
-/// (a recipe, a log, a file's contents).
+impl Attached {
+    /// Still on its way up.
+    fn uploading(&self) -> bool {
+        self.path.is_none() && self.error.is_none()
+    }
+    /// Has something to send: a file that landed, or a paste's own words.
+    fn ready(&self) -> bool {
+        self.path.is_some() || (self.error.is_some() && self.text.is_some())
+    }
+}
+
+/// A paste bigger than this becomes a file beside the message (attach_text)
+/// instead of going in the box, which lays out all its text every frame: a
+/// long ChatGPT answer froze Cove (operator, 2026-12-27).
 const PASTE_TEXT_LIMIT: usize = 10 * 1024;
+
+/// The most the box itself draws. A draft kept from before the rule above, or
+/// a long message put back in the box, becomes a file too.
+const BOX_TEXT_LIMIT: usize = 40 * 1024;
+
+/// The most of one sent message its bubble draws until asked for all of it.
+const BUBBLE_TEXT_LIMIT: usize = 6 * 1024;
+
+/// The start of `t`, at most `max` bytes, cut between characters.
+fn head_of(t: &str, max: usize) -> &str {
+    let mut n = max.min(t.len());
+    while !t.is_char_boundary(n) {
+        n -= 1;
+    }
+    &t[..n]
+}
+
+/// Take the large pastes out of this frame's events, so the box never sees them.
+fn large_pastes(events: &mut Vec<egui::Event>) -> Vec<String> {
+    let mut out = Vec::new();
+    events.retain_mut(|e| match e {
+        egui::Event::Paste(t) if t.len() > PASTE_TEXT_LIMIT => {
+            out.push(std::mem::take(t));
+            false
+        }
+        _ => true,
+    });
+    out
+}
 
 /// What the agent is told about the files attached to a message, after what
 /// the person wrote (and before the console's tail, which shown_prompt cuts).
@@ -1048,11 +1089,16 @@ impl AgentPane {
         let files: Vec<Attached> = std::mem::take(&mut *self.attached.lock().unwrap());
         let paths: Vec<String> = files.iter().filter_map(|f| f.path.clone()).collect();
         let shots: Vec<(String, egui::TextureHandle)> = files.iter().filter_map(|f| Some((f.path.clone()?, f.thumb.clone()?))).collect();
-        let texts: Vec<&str> = files.iter().filter_map(|f| f.text.as_deref()).collect();
+        // A paste that could not be uploaded goes in the message itself.
+        let texts: Vec<&str> = files.iter().filter(|f| f.path.is_none()).filter_map(|f| f.text.as_deref()).collect();
         if typed.is_empty() && paths.is_empty() && texts.is_empty() {
             return;
         }
-        let typed = if typed.is_empty() { "Here are some files for this domain.".to_owned() } else { typed };
+        let typed = match typed.is_empty() {
+            true if files.iter().all(|f| f.text.is_some()) => "Here is some text I pasted.".to_owned(),
+            true => "Here are some files for this domain.".to_owned(),
+            false => typed,
+        };
         // The same words again, with nothing attached, within DUP_SECS of the
         // first: already on its way, so it is not run twice.
         let now = crate::ui::software::now_secs() as f64;
@@ -1068,8 +1114,6 @@ impl AgentPane {
         let typed = crate::ui::agent::spoken::mark(&typed, &std::mem::take(&mut self.spoken));
         let names: Vec<&str> = paths.iter().map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
         let mut prompt = with_attachments(&crate::ui::agent::spoken::for_agent(&typed), &paths);
-        // Add text attachments as inline content: large pastes that became
-        // file attachments are included directly in the prompt.
         if !texts.is_empty() {
             let text_list: String = texts.iter().enumerate().map(|(i, t)| {
                 format!("\n\n--- Text Attachment {} ---\n\n{t}", i + 1)
@@ -2206,20 +2250,21 @@ impl AgentPane {
             });
         }
         let composer_top = ui.cursor().top();
+        if ui.memory(|m| m.has_focus(input_id)) {
+            for t in ui.input_mut(|i| large_pastes(&mut i.events)) {
+                self.attach_text(backend, ctx, &d.path, t);
+            }
+        }
+        if self.input.len() > BOX_TEXT_LIMIT {
+            let t = std::mem::take(&mut self.input);
+            self.attach_text(backend, ctx, &d.path, t);
+        }
         if let Some(r) = crate::ui::kit::paste::take(&format!("agent-{}", self.ns())) {
             match r {
                 Ok(t) if !t.is_empty() => {
-                    // Large pastes (over 10KB) become file attachments to keep the
-                    // UI responsive: a recipe, a log, a file's contents pasted in.
                     if t.len() > PASTE_TEXT_LIMIT {
-                        let name = format!("pasted-{}.txt", std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_or(0, |d| d.as_secs())
-                            .rem_euclid(86400));
-                        let mut v = self.attached.lock().unwrap();
-                        v.push(Attached { name: name.clone(), text: Some(t.clone()), ..Default::default() });
+                        self.attach_text(backend, ctx, &d.path, t);
                         self.paste_err = None;
-                        ctx.request_repaint();
                     } else {
                         // Small pastes go into the input as typed.
                         if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
@@ -2256,8 +2301,8 @@ impl AgentPane {
         // improved and cleaner"): what is attached, the words on a full-width
         // line, then + (attach), the mic and send under them - nothing beside
         // the text to push Send off a phone's edge.
-        let uploading = self.attached.lock().unwrap().iter().any(|f| f.path.is_none() && f.error.is_none());
-        let ready = !self.input.trim().is_empty() || self.attached.lock().unwrap().iter().any(|f| f.path.is_some());
+        let uploading = self.attached.lock().unwrap().iter().any(Attached::uploading);
+        let ready = !self.input.trim().is_empty() || self.attached.lock().unwrap().iter().any(Attached::ready);
         self.exec_bar(ui, narrow);
         egui::Frame::new()
             .fill(theme::surface())
@@ -2485,9 +2530,17 @@ impl AgentPane {
             let busy = { let s = self.st.lock().unwrap(); !s.live.is_empty() || s.starting > 0 || !s.queue.is_empty() || !s.adding.is_empty() };
             // Ctrl+Enter is always the other of the two ways.
             let run_now = if at_once_on { !(run_now || queue_it) } else { run_now };
-            let plain = self.attached.lock().unwrap().is_empty() && self.carry.is_none() && self.spoken.is_empty();
-            let typed = self.input.trim().to_owned();
+            // A large paste is words, so it waits in line as typed words do.
+            let pasted: Option<Vec<String>> = self.attached.lock().unwrap().iter().map(|f| f.path.clone().filter(|_| f.text.is_some())).collect();
+            let plain = pasted.is_some() && self.carry.is_none() && self.spoken.is_empty();
+            let pasted = pasted.unwrap_or_default();
+            let mut typed = self.input.trim().to_owned();
+            if typed.is_empty() && !pasted.is_empty() {
+                typed = "Here is some text I pasted.".to_owned();
+            }
             if busy && !run_now && plain && !typed.is_empty() {
+                let typed = with_attachments(&typed, &pasted);
+                self.attached.lock().unwrap().clear();
                 self.enqueue(ctx, &d.host, console_tail, typed);
                 self.input.clear();
                 self.draft_saved.clear();
@@ -2752,6 +2805,31 @@ impl AgentPane {
         Ok(())
     }
 
+    /// Text too big for the box: a file in `domain_dir`/supporting_docs/ that
+    /// the message names, as a picked file is.
+    fn attach_text(&self, backend: &Backend, ctx: &egui::Context, domain_dir: &str, text: String) {
+        let slot = self.attached.clone();
+        let name = {
+            let mut v = slot.lock().unwrap();
+            // Two in one second keep a name each: an upload replaces its namesake.
+            let base = crate::ui::kit::shots::name("pasted", "data:text/plain");
+            let stem = base.trim_end_matches(".txt");
+            let name = std::iter::once(base.clone()).chain((2..).map(|n| format!("{stem}-{n}.txt"))).find(|n| v.iter().all(|a| a.name != *n)).unwrap_or_default();
+            v.push(Attached { name: name.clone(), text: Some(text.as_str().into()), ..Default::default() });
+            name
+        };
+        ctx.request_repaint();
+        backend.upload(&format!("{domain_dir}/supporting_docs"), &name.clone(), text.into_bytes(), ctx, move |r| {
+            let mut v = slot.lock().unwrap();
+            if let Some(a) = v.iter_mut().find(|a| a.name == name && a.uploading()) {
+                match r {
+                    Ok(p) => a.path = Some(p),
+                    Err(e) => a.error = Some(e),
+                }
+            }
+        });
+    }
+
     /// Pick files on this device and upload each into `domain_dir`/supporting_docs/.
     fn attach_pick(&self, backend: &Backend, ctx: &egui::Context, domain_dir: &str) {
         let (backend, ctx, slot) = (backend.clone(), ctx.clone(), self.attached.clone());
@@ -2805,14 +2883,17 @@ impl AgentPane {
                         // takes all the width the row offers, so the chips never
                         // wrapped and pushed the composer (and Send) wider.
                         let r = ui.add(egui::Label::new(RichText::new(chip_name(&a.name)).size(11.5).color(c)));
+                        let r = match &a.text {
+                            Some(t) => r.on_hover_text(format!("{} characters\n\n{}…", t.chars().count(), head_of(t, 400).trim_end())),
+                            None => r,
+                        };
                         if let Some(e) = &a.error {
-                            r.on_hover_text(format!("not uploaded: {e}"));
+                            r.on_hover_text(match a.text {
+                                Some(_) => format!("not uploaded, so it goes in the message itself: {e}"),
+                                None => format!("not uploaded: {e}"),
+                            });
                         } else if let Some(p) = &a.path {
                             r.on_hover_text(p);
-                        } else if let Some(t) = &a.text {
-                            // Text attachment: show a preview of the first few lines.
-                            let preview = t.lines().take(3).collect::<Vec<_>>().join("\n");
-                            r.on_hover_text(format!("text attachment ({} bytes): {}", t.len(), preview));
                         }
                         if ui.add(egui::Button::new(RichText::new("×").size(12.0).color(theme::muted())).frame(false)).on_hover_text("take it off this message (the uploaded copy stays in supporting_docs/)").clicked() {
                             drop = Some(i);
@@ -3226,6 +3307,12 @@ pub(crate) fn shown_prompt(p: &str) -> &str {
 fn user_bubble_from(ui: &mut egui::Ui, w: f32, text: &str, stoppable: bool, other: bool) -> bool {
     let tint = if other { theme::amber() } else { theme::primary() };
     let mut stop = false;
+    // A very long message shows its start; all of it is one click away.
+    let whole_id = egui::Id::new(("bubble-whole", text.len(), head_of(text, 200)));
+    let long = text.len() > BUBBLE_TEXT_LIMIT;
+    let whole = long && ui.data(|d| d.get_temp(whole_id).unwrap_or(false));
+    let all = text;
+    let text = if long && !whole { head_of(all, BUBBLE_TEXT_LIMIT) } else { all };
     let max = (w * if w < 520.0 { 0.9 } else { 0.78 }).max(120.0);
     // Sized to its words: a nested right-to-left layout inside the bubble
     // stretched it to the whole height left, a tall empty box on a phone.
@@ -3249,6 +3336,12 @@ fn user_bubble_from(ui: &mut egui::Ui, w: f32, text: &str, stoppable: bool, othe
                     let segs = crate::ui::agent::spoken::segments(text);
                     let parts: Vec<(&str, egui::Color32)> = segs.iter().map(|(said, t)| (*t, if *said { theme::net() } else { theme::text_strong() })).collect();
                     crate::ui::kit::md::typed_parts(ui, &parts, font.size, max - 24.0);
+                    if long {
+                        let word = if whole { "Show less".to_owned() } else { format!("Show all {} KB", all.len().div_ceil(1024)) };
+                        if theme::tool(ui, &word, "a long message shows its start; Copy takes all of it").clicked() {
+                            ui.data_mut(|d| d.insert_temp(whole_id, !whole));
+                        }
+                    }
                     if stoppable {
                         stop = theme::tool(ui, "■ stop", "stop this run").clicked();
                     }
@@ -3470,6 +3563,29 @@ mod tests {
         assert!(p.starts_with("summarise these\n\nAttached to this message") && p.ends_with("\n- /d/x.ndexr.io/supporting_docs/a.pdf"));
         assert_eq!(with_attachments("plain", &[]), "plain");
         assert_eq!(shown_prompt(&with_console(&p, "> x")), "summarise these");
+    }
+
+    #[test]
+    fn a_large_paste_never_reaches_the_box_and_a_small_one_does() {
+        let (small, big) = ("a line".to_owned(), "é".repeat(PASTE_TEXT_LIMIT));
+        let mut ev = vec![egui::Event::Paste(small.clone()), egui::Event::Paste(big.clone()), egui::Event::Text("x".into())];
+        assert_eq!(large_pastes(&mut ev), vec![big.clone()]);
+        assert_eq!(ev, vec![egui::Event::Paste(small), egui::Event::Text("x".into())]);
+        // Cut between characters, never inside one.
+        assert_eq!(head_of(&big, 5), "éé");
+        assert_eq!(head_of("ab", 5), "ab");
+    }
+
+    #[test]
+    fn a_paste_can_be_sent_once_it_lands_or_fails() {
+        let mut a = Attached { text: Some("words".into()), ..Default::default() };
+        assert!(a.uploading() && !a.ready());
+        a.error = Some("offline".into());
+        assert!(!a.uploading() && a.ready(), "its words go in the message");
+        a = Attached { path: Some("/d/supporting_docs/p.txt".into()), ..a };
+        assert!(a.ready());
+        // A picture that failed has nothing to send.
+        assert!(!Attached { error: Some("offline".into()), ..Default::default() }.ready());
     }
 
     #[test]

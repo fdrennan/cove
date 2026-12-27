@@ -80,6 +80,7 @@ pub fn name(prefix: &str, data_url: &str) -> String {
         "image/png" => "png",
         "image/webp" => "webp",
         "image/gif" => "gif",
+        "text/plain" => "txt",
         _ => "jpg",
     };
     #[cfg(target_arch = "wasm32")]
@@ -108,5 +109,6 @@ mod tests {
         let n = super::name("screenshot", "data:image/jpeg;base64,AAAA");
         assert!(n.starts_with("screenshot-20") && n.ends_with(".jpg"), "{n}");
         assert!(super::name("pasted", "data:image/png;base64,AAAA").ends_with(".png"));
+        assert!(super::name("pasted", "data:text/plain").ends_with(".txt"));
     }
 }
