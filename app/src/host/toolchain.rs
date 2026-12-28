@@ -191,8 +191,7 @@ pub(crate) fn exec(script: &str, input: Option<&str>, limit: Duration) -> Result
             break st.code().unwrap_or(1);
         }
         if t0.elapsed() > limit {
-            #[cfg(unix)]
-            let _ = Command::new("kill").args(["-9", &format!("-{}", child.id())]).status();
+            crate::host::runner::signal_group(child.id(), crate::host::runner::Sig::Kill);
             let _ = child.kill();
             let _ = child.wait();
             break 124;

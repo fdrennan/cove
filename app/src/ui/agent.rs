@@ -1892,7 +1892,9 @@ impl AgentPane {
                         ui.add(egui::Label::new(RichText::new("Say it in your own words. The agent builds it while you watch it change in App.").size(15.0).color(theme::text())).wrap());
                     }
                     ui.add_space(10.0);
-                    let ideas: &[(&'static str, &'static str)] = if self.scope_label.is_none() && d.boxed {
+                    let ideas: &[(&'static str, &'static str)] = if self.scope_label.is_some() {
+                        &NEW_IDEAS
+                    } else if d.boxed {
                         &BOX_IDEAS
                     } else if d.title == SITE_TITLE || d.title == "Blank" {
                         &SITE_IDEAS
@@ -3175,6 +3177,16 @@ fn trust_legend(ui: &mut egui::Ui) {
     }
     ui.label(RichText::new("No marker: it answered without using a tool.").size(11.5).color(theme::text()));
 }
+
+/// The agent across every site, before any is open: things to make, where the
+/// list below asks about a site that may not exist yet (2026-12-28, a first
+/// start on a Mac and a Windows laptop).
+const NEW_IDEAS: [(&str, &str); 4] = [
+    ("Make a website about something I love", "Make a new project: a website about something I love. Ask me what it is, in one question, then build it and show it in App."),
+    ("Turn a spreadsheet into charts", "Make a new project that turns a spreadsheet into charts. Start with example data so I can see it working in App, then tell me how to put my own file in."),
+    ("Make a small game", "Make a new project: a small game I can play in the browser. Pick a simple idea, build it and show it in App."),
+    ("Show me what software is here", "Look at the software stack on this computer and tell me, in a few plain lines, what I could make with it. Suggest three projects."),
+];
 
 /// Where to start, on an empty thread: a click sends it.
 const SUGGESTIONS: [(&str, &str); 5] = [

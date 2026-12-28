@@ -10,6 +10,39 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// What `signal_group` sends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sig {
+    Int,
+    Term,
+    Kill,
+}
+
+/// Signal the process group `pid` leads. By the system call, never the `kill`
+/// program: Ubuntu 24.04's (procps 4.0.4) can read `kill -KILL -16303` as pid
+/// -1, everything the person runs. A Cove that ended on a Mac's Linux machine
+/// (2026-12-28) took the person's login and their other programs with it.
+pub fn signal_group(pid: u32, sig: Sig) {
+    #[cfg(unix)]
+    if let Some(group) = group_of(pid) {
+        let n = match sig {
+            Sig::Int => libc::SIGINT,
+            Sig::Term => libc::SIGTERM,
+            Sig::Kill => libc::SIGKILL,
+        };
+        // SAFETY: a plain system call on a number checked above.
+        unsafe { libc::kill(group, n) };
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, sig);
+}
+
+/// The target that means this one group. 0 would be Cove's own, 1 everything.
+#[cfg(unix)]
+fn group_of(pid: u32) -> Option<i32> {
+    i32::try_from(pid).ok().filter(|p| *p > 1).map(|p| -p)
+}
+
 /// An ndexr CLI shipped beside this binary, if any: Contents/Resources/bin in
 /// the macOS .app, <prefix>/lib/cove/bin in the Linux tarball, or the
 /// same bin/ in an EasyBuild prefix. It goes on the END of PATH: a
@@ -132,7 +165,7 @@ fn run_within(cmd: &str, envs: &[(&str, &str)], limit: Duration, errors: bool) -
             Ok(Some(s)) => break s,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
             _ => {
-                let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+                signal_group(child.id(), Sig::Kill);
                 let _ = child.wait();
                 return None;
             }
@@ -145,6 +178,21 @@ fn run_within(cmd: &str, envs: &[(&str, &str)], limit: Duration, errors: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One group ends and a program beside it, the same person's, does not.
+    #[cfg(unix)]
+    #[test]
+    fn ending_a_group_leaves_everything_else() {
+        use std::os::unix::process::CommandExt;
+        assert_eq!((group_of(0), group_of(1), group_of(u32::MAX), group_of(16303)), (None, None, None, Some(-16303)));
+        let sleeper = || std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        let (mut ended, mut beside) = (sleeper(), sleeper());
+        signal_group(ended.id(), Sig::Kill);
+        assert!(!ended.wait().unwrap().success());
+        assert!(beside.try_wait().unwrap().is_none(), "a program beside the group ended too");
+        beside.kill().unwrap();
+        beside.wait().unwrap();
+    }
 
     #[test]
     fn quotes_single_quotes() {
@@ -186,7 +234,7 @@ pub fn run_command(dir: &str, command: &str, secs: u64) -> Result<serde_json::Va
             Ok(Some(s)) => break (s.code(), false),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
             _ => {
-                let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+                signal_group(child.id(), Sig::Kill);
                 let _ = child.wait();
                 break (None, true);
             }

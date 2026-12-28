@@ -4,6 +4,11 @@
 //! ide for the first time, light dark theme, etc - needs to look beautiful and
 //! clear and obvious").
 //!
+//! Nothing here opens by itself on a first start (operator, 2026-12-28: "stop
+//! asking so many questions at the start, save that for later but get going"):
+//! the steps are Help › Set up Cove. Only a missing stack still asks, and the
+//! first message with no Claude opens Connect Claude.
+//!
 //! Getting in is not a Claude setup (operator, 2026-10-19: "cove needs to be
 //! easy to get into, do not ask questions about setting up claude, you give
 //! the person their free commands and then the claude stuff will pop up ...
@@ -217,9 +222,15 @@ static WANT_SIGN_IN: AtomicBool = AtomicBool::new(false);
 /// Whether an agent's refusal is about the person's Claude - then the place to
 /// fix it is setup, not a page elsewhere.
 pub fn about_claude(text: &str) -> bool {
-    ["Connect your own Claude", "Credentials → Claude", "Claude is no longer connected", "rejected your Claude", "shared Claude Max", "which is for subscribers", "Connect your Claude"]
+    ["Connect your own Claude", "Credentials → Claude", "Claude is no longer connected", "rejected your Claude", "shared Claude Max", "which is for subscribers", "Connect your Claude", "Claude Code is not installed", "run claude login"]
         .iter()
         .any(|k| text.contains(k))
+}
+
+/// No Claude has been connected here (localagent.rs `why_not`, and its words
+/// in a server older than this page), as against one Anthropic turned down.
+fn none_yet(text: &str) -> bool {
+    text.contains("Claude Code is not installed") || text.contains("but not signed in")
 }
 
 /// When this Cove started (Unix seconds): what happened before is history.
@@ -261,7 +272,8 @@ pub fn connect_button(ui: &mut egui::Ui, text: &str, fresh: bool) {
     };
     if (first && fresh) || ui.add(theme::primary_button("Connect your Claude")).clicked() {
         // The Account tab's own button passes no refusal, only its words.
-        if text != "Connect your Claude" {
+        // Neither is none being connected yet: Anthropic refused nothing.
+        if text != "Connect your Claude" && !none_yet(text) {
             *WHY_CLAUDE.lock().unwrap() = Some(text.to_owned());
         }
         WANT_CLAUDE.store(true, Ordering::Relaxed);
@@ -452,12 +464,6 @@ impl Setup {
         self.alone = true;
         self.reviewing = true;
         self.step = Step::Personalize;
-    }
-
-    /// Where an interrupted first start stopped (Prefs.step), or its first step.
-    pub fn resume(&mut self, at: usize) {
-        self.start();
-        self.step = Step::all().get(at).copied().unwrap_or(Step::Welcome);
     }
 
     /// Straight to the Stack step with a stack job that ran elsewhere (the
@@ -2270,6 +2276,14 @@ fn whole_key(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_claude_yet_is_not_a_refusal() {
+        for t in ["500 /home/x/.local/bin/claude is here but not signed in for x - run claude login", "Connect your Claude to start. Claude Code is not installed for x on this server"] {
+            assert!(about_claude(t) && none_yet(t), "{t}");
+        }
+        assert!(!none_yet("Anthropic rejected your Claude credential"));
+    }
 
     #[test]
     fn a_whole_pasted_key_connects_and_a_part_does_not() {

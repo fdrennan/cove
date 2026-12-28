@@ -1151,8 +1151,11 @@ pub fn interrupt(lang: Lang) -> Result<(), String> {
     }
     // The shell's work is its children: the whole group hears it, as a
     // terminal's ^C does; the driver traps it and keeps the session.
-    let target = if lang == Lang::Shell { format!("-{pid}") } else { pid.to_string() };
-    Command::new("kill").args(["-INT", &target]).status().map_err(|e| e.to_string()).map(|_| ())
+    if lang == Lang::Shell {
+        crate::host::runner::signal_group(pid, crate::host::runner::Sig::Int);
+        return Ok(());
+    }
+    Command::new("kill").args(["-INT", &pid.to_string()]).status().map_err(|e| e.to_string()).map(|_| ())
 }
 
 /// Kill and start clean: a new process, an empty environment, no plots —
@@ -1171,7 +1174,7 @@ pub fn stop(lang: Lang) {
         st.dropped += n;
     }
     if let Some(mut k) = procs().lock().unwrap().remove(&lang) {
-        let _ = Command::new("kill").args(["-KILL", &format!("-{}", k.child.id())]).status();
+        crate::host::runner::signal_group(k.child.id(), crate::host::runner::Sig::Kill);
         let _ = k.child.kill();
         let _ = k.child.wait();
     }
@@ -1189,7 +1192,7 @@ pub fn shutdown_all() {
         st.lock().unwrap().generation += 1;
     }
     for (_, mut k) in procs().lock().unwrap().drain() {
-        let _ = Command::new("kill").args(["-KILL", &format!("-{}", k.child.id())]).status();
+        crate::host::runner::signal_group(k.child.id(), crate::host::runner::Sig::Kill);
         let _ = k.child.kill();
         let _ = k.child.wait();
     }

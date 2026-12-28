@@ -119,8 +119,8 @@ pub fn why_not() -> String {
     let user = std::env::var("USER").unwrap_or_default();
     let who = if user.is_empty() { String::new() } else { format!(" for {user}") };
     match claude_bin() {
-        None => format!("Claude Code is not installed{who} on this server - run its installer (curl -fsSL https://claude.ai/install.sh | bash) in the Terminal, then claude login. Or sign in to ndexr."),
-        Some(p) => format!("{p} is here but not signed in{who} - run claude login (or claude setup-token) in the Terminal. Or sign in to ndexr."),
+        None => format!("Connect your Claude to start. Claude Code is not installed{who} on this server - run its installer (curl -fsSL https://claude.ai/install.sh | bash) in the Terminal, then claude login. Or sign in to ndexr."),
+        Some(_) => format!("Connect your Claude to start. Claude Code is here but not signed in{who}."),
     }
 }
 
@@ -716,7 +716,7 @@ fn stop(id: &str) -> Result<bool, String> {
         return Err("bad run id".into());
     }
     let pid: u32 = std::fs::read_to_string(runs().join(format!("{id}.pid"))).ok().and_then(|p| p.trim().parse().ok()).ok_or("that run is not running")?;
-    let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+    crate::host::runner::signal_group(pid, crate::host::runner::Sig::Term);
     Ok(Command::new("kill").args(["-TERM", &pid.to_string()]).status().is_ok_and(|s| s.success()))
 }
 

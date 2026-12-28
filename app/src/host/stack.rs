@@ -167,7 +167,7 @@ pub mod jobs {
     /// Software › Install's Stop. False when none of that kind runs.
     pub fn stop(kind: &str) -> bool {
         let Some(pid) = pids().lock().unwrap().get(kind).copied() else { return false };
-        let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+        crate::host::runner::signal_group(pid, crate::host::runner::Sig::Term);
         if let Some(v) = slots().lock().unwrap().get(kind) {
             v.lock().unwrap().lines.push("[stopped]".into());
         }

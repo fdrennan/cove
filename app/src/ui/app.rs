@@ -594,7 +594,7 @@ impl App {
         }
         crate::ui::setup::follow_theme(saved.theme, &cc.egui_ctx);
         theme::set_vision(&cc.egui_ctx, saved.vision);
-        let mut setup = crate::ui::setup::Setup::default();
+        let setup = crate::ui::setup::Setup::default();
         // Easy to get into (operator, 2026-10-19: "do not ask questions about
         // setting up claude, you give the person their free commands"): in a
         // browser, signed in already, nothing to answer - a welcome, and the
@@ -608,19 +608,17 @@ impl App {
         // follows the server, not the browser that saw an earlier one (operator,
         // 2026-11-22: a fresh server under the same name never asked).
         let first_start = !saved.setup_seen || cfg!(target_arch = "wasm32");
-        // Setup opens at the first start everywhere, a browser's first visit
-        // too: the look, the stack, then Claude and OpenAI (operator,
-        // 2026-11-27: "set up cove, connect claude and connect open ai should
-        // start when cove opens for the first time"). It replaces the welcome
-        // tour there; Help keeps the tour.
+        // No questions at the start (operator, 2026-12-28: "cove need to stop
+        // asking so many questions at the start, save that for later but get
+        // going - especially if the person has a claude subscription already").
+        // Cove opens on its defaults. A Claude signed in here is used as it is;
+        // with none, the first message opens Connect Claude (setup.rs
+        // `about_claude`). The five steps and the tour are in Help.
         // The defaults it chose, in effect from the first frame.
         saved.setup_prefs.apply();
         if !saved.setup_seen {
-            if first_visit {
-                saved.tour.welcomed = true;
-            }
-            // Where an interrupted first start stopped.
-            setup.resume(saved.setup_prefs.step);
+            saved.tour.welcomed = true;
+            saved.setup_seen = true;
         }
         let saved_tour = saved.tour.clone();
         let probe = Slot::default();
@@ -1258,7 +1256,12 @@ impl App {
         let secs = crate::ui::software::now_secs().max(0) as u64;
         if !self.review_offered && self.saved.setup_seen && !self.setup.open && self.options.is_none() && self.current_look().due(secs) {
             self.review_offered = true;
-            self.setup.review();
+            // Never looked at: the week starts now, rather than asking on the first day.
+            if self.look_reviewed == 0 {
+                self.look_reviewed = secs;
+            } else {
+                self.setup.review();
+            }
         }
     }
 
@@ -5807,17 +5810,12 @@ impl eframe::App for App {
                 self.saved.zoom_tab = None;
             }
         }
-        // A new box - nothing chosen on this machine yet: the guided setup,
-        // from its first step, in a browser too. It was Global Options, a
-        // form of every setting with nothing saying what mattered first
-        // (operator, 2026-11-25: "I dont know why a settings window show up on
-        // first launch ... pick what is needed and guide the user through the
-        // setup process. There shouldnt be ambiguity once its started").
+        // A new box - nothing chosen on this machine yet: the defaults are
+        // saved as its settings, and nothing is asked (operator, 2026-12-28).
         if !self.asked_options && self.mode != Mode::Atlas && self.settings.lock().unwrap().as_ref().is_some_and(|v| !v.chosen) {
             self.asked_options = true;
-            if !self.setup.covering() {
-                self.setup.start();
-            }
+            let s = self.saved_settings();
+            self.save_options(s, ctx);
         }
         self.fullscreen_keys(ctx);
         if self.options.is_none() && !self.about && !self.setup.open && self.mode != Mode::Atlas {

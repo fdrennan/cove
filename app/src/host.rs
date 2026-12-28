@@ -5243,7 +5243,7 @@ pub fn agent_stop_run(id: &str) -> Result<bool, String> {
         std::fs::write(runs.join(format!("{id}.done")), "stopped\n").map_err(|e| e.to_string())?;
         return Ok(true);
     };
-    let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+    crate::host::runner::signal_group(pid, crate::host::runner::Sig::Term);
     Ok(Command::new("kill").args(["-TERM", &pid.to_string()]).status().is_ok_and(|s| s.success()))
 }
 

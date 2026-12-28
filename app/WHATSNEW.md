@@ -5,6 +5,8 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-28 22:38Z · Closing Cove, or pressing Stop, ends only what Cove started. On some computers it could end every program you had running
+- 2026-12-28 22:34Z · Cove opens straight into your workspace: no setup questions first. A Claude already signed in here is used as it is; without one, your first message opens Connect Claude. The setup steps are in Help › Set up Cove, whenever you want them
 - 2026-12-28 09:40Z · Your first message to the agent no longer fails because Cove picked a model your account cannot run. Only models you can use are picked for you, and an earlier choice that cannot run gives way to the default.
 - 2026-12-27 21:40Z · Pasting a long text into the agent's box no longer freezes Cove. Over 10 KB it goes beside your message as a file the agent reads, so you can add a line of your own and send. A very long message in the thread shows its start, with Show all.
 - 2026-12-26 15:43Z · Messages waiting behind a run are kept by the server. Close Cove, lose the connection or switch device: each still starts when the run in front ends, and any window shows the same queue. One that cannot start stays in the queue and says why.
