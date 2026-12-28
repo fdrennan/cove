@@ -80,8 +80,21 @@ fn refresh_local(backend: &Backend, ctx: &egui::Context) {
         l.0 = now;
     }
     backend.query(Query::LocalModels, ctx, |r: Result<crate::api::LocalModelsView, String>| {
+        if let Ok(v) = &r {
+            NO_LOCAL.store(v.url.is_empty(), Ordering::Relaxed);
+        }
         LOCAL.lock().unwrap().1 = r.ok().filter(|v| !v.url.is_empty());
     });
+}
+
+/// The host answered that there is no model server for this person: a
+/// `local:` model they picked before would be refused (referral #1270). A
+/// failed question changes nothing.
+static NO_LOCAL: AtomicBool = AtomicBool::new(false);
+
+/// A saved choice that can still run; one that cannot gives way to the default.
+fn usable(model: &str, no_local: bool) -> bool {
+    known(model) && !(no_local && model.starts_with("local:"))
 }
 
 /// "qwen · your model server": how a `local:` model is named in the picker.
@@ -668,7 +681,7 @@ pub fn set_defaults(model: &str, mode: &str) {
 /// Cove credit, the paid third step, was removed the same day ("we can
 /// remove cove credit from the codebase given we have a local model set up").
 pub(crate) fn default_model() -> String {
-    let chosen = DEFAULTS.lock().unwrap().0.clone();
+    let chosen = Some(DEFAULTS.lock().unwrap().0.clone()).filter(|m| usable(m, NO_LOCAL.load(Ordering::Relaxed))).unwrap_or_default();
     let internal = LOCAL.lock().unwrap().1.as_ref().and_then(|v| v.models.first().map(|id| format!("local:{id}")));
     pick_default(&chosen, internal)
 }
@@ -2571,7 +2584,7 @@ impl AgentPane {
         let site = self.st.lock().unwrap().loaded_for.clone();
         let kept_id = egui::Id::new(("agent-model-for", site));
         let kept: Option<String> = ui.ctx().data_mut(|d| d.get_persisted(kept_id));
-        self.model = kept.filter(|m| known(m)).unwrap_or_else(default_model);
+        self.model = kept.filter(|m| usable(m, NO_LOCAL.load(Ordering::Relaxed))).unwrap_or_else(default_model);
         let named = model_name(&self.model);
         let model = named.as_str();
         let model = if narrow { model.split(" · ").next().unwrap_or(model) } else { model }.to_owned();
@@ -3538,6 +3551,7 @@ mod tests {
         assert_eq!((p.model.as_str(), p.mode), (models::FIRST, "plan"), "Manual proposes and changes nothing");
         set_defaults("", "");
         assert!(known("local:qwen3.5-9b") && !known("local:"));
+        assert!(usable("local:qwen3.5-9b", false) && !usable("local:qwen3.5-9b", true) && usable(models::FIRST, true), "a saved local model gives way where there is no model server");
     }
     use super::*;
 

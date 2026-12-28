@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-28 09:40Z · Your first message to the agent no longer fails because Cove picked a model your account cannot run. Only models you can use are picked for you, and an earlier choice that cannot run gives way to the default.
 - 2026-12-27 21:40Z · Pasting a long text into the agent's box no longer freezes Cove. Over 10 KB it goes beside your message as a file the agent reads, so you can add a line of your own and send. A very long message in the thread shows its start, with Show all.
 - 2026-12-26 15:43Z · Messages waiting behind a run are kept by the server. Close Cove, lose the connection or switch device: each still starts when the run in front ends, and any window shows the same queue. One that cannot start stays in the queue and says why.
 - 2026-12-26 15:35Z · A site at any depth under a domain (map.example.com, a.b.example.com) goes live by itself. Its row says when the DNS name and certificate are still being made, and is ticked only once the address is routed.
