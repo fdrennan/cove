@@ -747,6 +747,11 @@ pub fn want_local(backend: &Backend, ctx: &egui::Context) {
     refresh_offered(backend, ctx);
 }
 
+/// The model server lists a model this person can run.
+pub fn has_internal() -> bool {
+    LOCAL.lock().unwrap().1.as_ref().is_some_and(|v| !v.models.is_empty())
+}
+
 fn default_mode() -> &'static str {
     let d = DEFAULTS.lock().unwrap();
     MODES.iter().find(|(m, _, _)| *m == d.1).map_or(MODES[0].0, |(m, _, _)| *m)

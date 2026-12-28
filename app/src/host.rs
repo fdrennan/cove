@@ -4143,7 +4143,7 @@ pub fn agent_run_as(owner: &str, domain: &str, prompt: &str, model: &str, cwd: O
     if model.starts_with("bedrock:") || localagent::models::is_local(model) || model.starts_with("acp:") {
         #[cfg(unix)]
         if is_root() {
-            return Err("this model runs in your own session: open Cove from your own sign-in".into());
+            return Err("this model does not run for your account on this Cove yet: pick a Claude model in the model menu and send again".into());
         }
         let id = localagent::run_bedrock(Path::new(HOST_RUNS).to_path_buf(), thread_dir_as(owner, &domain)?, &domain, &prompt, model, (!cwd.is_empty()).then_some(cwd.as_str()), Some(mode))?;
         if let Ok(td) = thread_dir_as(owner, &domain) {

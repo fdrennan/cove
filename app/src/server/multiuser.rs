@@ -1630,6 +1630,14 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
         // Read here, where the platform's keys can be: a person's session
         // cannot read them.
         Query::OfferedModels => crate::host::offered::view().and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+        // On the platform a person's turns run as root for them (AgentRun
+        // below), and host.rs agent_run_as refuses the model server there: it
+        // was the default model all the same, so a new person's first message
+        // was refused (referral #1270). Not listed, it is neither offered nor
+        // the default (ui/agent.rs default_model).
+        Query::LocalModels if !platform_session && crate::server::has_platform() => {
+            serde_json::to_value(crate::api::LocalModelsView::default()).map_err(|e| e.to_string())
+        }
         Query::StarterPolicy => serde_json::to_value(crate::server::starters::policy(owner, is_admin(ctx, owner) || ndexr_admin_cached(owner))).map_err(|e| e.to_string()),
         Query::SetStarterPolicy { allowed, unrestricted } => {
             if is_admin(ctx, owner) || ndexr_admin_cached(owner) {
