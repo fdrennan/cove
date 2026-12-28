@@ -96,6 +96,33 @@ while IFS= read -r -d '' f; do
   fi
 done < <(find "$new" \( -name .git -o -name node_modules -o -name target -o -name supporting_docs -o -name dist -o -path "$new/.cove/run" \) -prune -o -type f -size -2M -print0)
 echo "  $n file(s) now say $to"
+# Outside ndexr.io the session cookie does not reach the site, so signing in
+# comes back through /__handoff. Provisioning keeps the nginx.conf it finds, and
+# one written for a *.ndexr.io name has none (referral #1248). The block is
+# site_provision.r's.
+conf="$new/nginx.conf"
+if [[ "$to" != *.ndexr.io && -f "$conf" ]] && ! grep -q '/__handoff' "$conf"; then
+  with="$(handoff="$(cat <<'NGINX'
+  location = /__handoff {
+    proxy_pass            http://127.0.0.1:9099/__handoff_consume$is_args$args;
+    proxy_pass_request_body off;
+    proxy_set_header      Content-Length    "";
+    proxy_set_header      X-Original-Host   $host;
+    proxy_set_header      Cookie            "";
+    proxy_connect_timeout 1s;
+    proxy_read_timeout    2s;
+    proxy_pass_header     Set-Cookie;
+  }
+NGINX
+)" awk '/^}/ { tls = 0 } /^[ \t]*listen[^;]*443/ { tls = 1 }
+    tls && !done && /^[ \t]*location \/ \{/ { print ENVIRON["handoff"]; done = 1 } { print }' "$conf")"
+  if grep -q '/__handoff' <<<"$with"; then
+    printf '%s\n' "$with" > "$conf"
+    echo "  nginx.conf: people can sign in on $to"
+  else
+    echo "  nginx.conf has no 'location /' to put the sign-in hand-off before - add location = /__handoff by hand"
+  fi
+fi
 if runuser -u ubuntu -- git -C "$new" remote get-url origin >/dev/null 2>&1; then
   url="$(runuser -u ubuntu -- git -C "$new" remote get-url origin)"
   runuser -u ubuntu -- git -C "$new" remote set-url origin "${url//\/$from.git//$to.git}"
