@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-29 04:45Z · Stop and Restart work on an app that is down or still starting. The script behind them failed without a word when nothing was listening on the app's port yet
 - 2026-12-28 22:38Z · Closing Cove, or pressing Stop, ends only what Cove started. On some computers it could end every program you had running
 - 2026-12-28 22:34Z · Cove opens straight into your workspace: no setup questions first. A Claude already signed in here is used as it is; without one, your first message opens Connect Claude. The setup steps are in Help › Set up Cove, whenever you want them
 - 2026-12-28 09:40Z · Your first message to the agent no longer fails because Cove picked a model your account cannot run. Only models you can use are picked for you, and an earlier choice that cannot run gives way to the default.

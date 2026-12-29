@@ -256,10 +256,11 @@ fn refresh_verbs(dir: &Path, files: &dyn Fn(&str) -> Vec<(&'static str, &'static
     // The same for one that predates the start lock and its release (2026-12-03,
     // fire-indicators: the app inherited up.sh's lock, every later Up waited on it
     // for two days, and with its pid file lost Down said "not running" while it
-    // served): `fix` is a line only the current one has.
+    // served): `fix` is a line only the current one has. For down.sh that is the
+    // one which does not fail when nobody listens on the port (2026-12-29).
     for (verb, heading, fix) in [
         ("up.sh", "# Up: start .cove/run.sh in the background", "</dev/null 9>&- &"),
-        ("down.sh", "# Down: stop what .cove/up.sh started", "sport = :${APP_PORT:-0}"),
+        ("down.sh", "# Down: stop what .cove/up.sh started", "cut -d= -f2 || true)"),
     ] {
         let f = cove.join(verb);
         if let Ok(t) = std::fs::read_to_string(&f) {
@@ -609,7 +610,8 @@ mod tests {
         assert!(refresh_verbs(&d, &crate::host::starter_files));
         let up = std::fs::read_to_string(d.join(DIR).join("up.sh")).unwrap();
         assert!(up.contains("flock 9") && up.contains("</dev/null 9>&- &"), "up.sh takes no lock, or hands it to the app");
-        assert!(std::fs::read_to_string(d.join(DIR).join("down.sh")).unwrap().contains("sport = :${APP_PORT:-0}"));
+        let down = std::fs::read_to_string(d.join(DIR).join("down.sh")).unwrap();
+        assert!(down.contains("sport = :${APP_PORT:-0}") && down.contains("cut -d= -f2 || true)"), "down.sh does not ask the port, or fails when nobody listens");
         let run = std::fs::read_to_string(d.join(DIR).join("r").join("run.sh")).unwrap();
         assert!(run.contains(R_RUN_AUTORELOAD) && !run.contains(R_RUN_BEFORE_AUTORELOAD));
         assert_eq!(std::fs::read_to_string(d.join(DIR).join("up.sh.prev")).unwrap(), old_up, "the old one is kept beside it");

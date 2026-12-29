@@ -22,9 +22,11 @@ fi
 pid="$(cat .cove/run/app.pid 2>/dev/null || true)"
 # Check if something is listening on the port first, before checking the pid file.
 # A stale or missing pid file made Down say "not running" while the app served (2026-12-03).
-held="$(ss -ltnpH "sport = :${APP_PORT:-0}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
+# Nobody listening is no failure: without the `|| true`, grep's 1 ended this script here, and an app
+# that was down, starting or being swapped for a new build could not be stopped (2026-12-29).
+held="$(ss -ltnpH "sport = :${APP_PORT:-0}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)"
 if [ -n "$held" ]; then
-  pid="$(ps -o pgid= -p "$held" | tr -d ' ')"
+  pid="$(ps -o pgid= -p "$held" | tr -d ' ' || true)"
 fi
 if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   rm -f .cove/run/app.pid
