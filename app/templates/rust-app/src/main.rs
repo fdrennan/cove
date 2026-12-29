@@ -51,7 +51,14 @@ fn main() {
         if let Some(l) = document.get_element_by_id("loading") {
             match started {
                 Ok(()) => l.remove(),
-                Err(e) => l.set_inner_html(&format!("The app did not start: {e:?}")),
+                // index.html's own words for it; the raw error is the tooltip.
+                Err(e) => {
+                    let _ = l.set_attribute("title", &format!("{e:?}"));
+                    match document.get_element_by_id("failed") {
+                        Some(f) => l.set_inner_html(&f.inner_html()),
+                        None => l.set_inner_html("The page could not start. Reload it to try again."),
+                    }
+                }
             }
         }
     });
