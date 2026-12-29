@@ -1449,6 +1449,11 @@ mod front_tests {
         assert!(!f.contains("on_demand"), "{f}");
         assert!(f.contains("tls /run/cove-caddy/cert.pem /run/cove-caddy/key.pem"), "{f}");
         assert!(f.contains("reverse_proxy 127.0.0.1:8788") && f.contains("redir https://{host}{uri}"), "{f}");
+        // Behind a TCP relay on this machine (`ndexr edge`) either file reads the visitor's address, and only from here.
+        for c in [CADDYFILE, f.as_str()] {
+            assert!(c.contains("proxy_protocol {") && c.contains("allow 127.0.0.1/32 ::1/128"), "{c}");
+        }
+        assert_eq!(f.matches('{').count(), f.matches('}').count(), "{f}");
         // Caddy itself accepts it: own_certificate_caddy_adapts (ignored test, needs the stack).
     }
 

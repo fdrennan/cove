@@ -19,7 +19,21 @@
 #
 #   sudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
 
+#
+# Behind `ndexr edge` or another TCP relay on this machine, each connection
+# starts with a PROXY protocol line that names the visitor's address. It is
+# believed only from this machine; one that arrives without it works as before.
+
 {
+	servers {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 127.0.0.1/32 ::1/128
+			}
+			tls
+		}
+	}
 	on_demand_tls {
 		ask http://127.0.0.1:8788/__tls/ask
 	}
