@@ -3,6 +3,8 @@ import os
 
 import plotly.express as px
 from dash import Dash, Input, Output, dcc, html
+from dash.exceptions import DependencyException
+from flask import request
 
 # Importing log configures the root logger, so werkzeug's line per request
 # comes out in the same format, as [request].
@@ -35,6 +37,16 @@ def chart(n):
 @server.get("/health")
 def health():
     return {"ok": True}
+
+
+# A browser's developer tools ask for the source maps Dash names in its scripts
+# but does not ship. Dash raises, which Flask answers 500; the file is not there.
+@server.errorhandler(DependencyException)
+@server.errorhandler(FileNotFoundError)
+def missing_component_file(err):
+    if not request.path.startswith("/_dash-component-suites/"):
+        raise err
+    return "not found", 404
 
 
 if __name__ == "__main__":

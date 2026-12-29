@@ -43,6 +43,15 @@
     h1 { font-size: 18px; }
     details { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; max-height: 55vh; padding: 10px 12px; }
   }
+  /* A short window (a Cove tile, a phone on its side): both panels share the top line, the patterns get the rest. */
+  @media (max-height: 480px) and (min-width: 480px) {
+    header { top: 8px; left: 8px; right: auto; max-width: calc(100vw - 236px); padding: 4px 12px 5px; border-radius: 12px; }
+    h1 { font-size: 14px; }
+    #stats { margin-top: 0; font-size: 11px; line-height: 1.3; }
+    details { top: 8px; bottom: auto; left: auto; right: 8px; width: 212px; max-height: calc(100vh - 16px); padding: 5px 12px; border-radius: 12px; }
+    summary { font-size: 14px; }
+    .row { grid-template-columns: 70px 1fr 46px; gap: 6px; font-size: 12px; }
+  }
 </style>
 </head>
 <body>

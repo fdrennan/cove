@@ -59,6 +59,15 @@
     #title { left: 10px; right: 10px; top: 10px; }
     #oc { left: 10px; right: 10px; width: auto; top: 96px; max-height: 38vh; }
   }
+  /* A Cove tile or a phone on its side: the controls fold beside the title, the plot takes the rest. */
+  @media (max-width: 760px) and (max-height: 480px) {
+    details { top: 10px; bottom: auto; left: auto; width: 140px; max-height: calc(100vh - 20px); z-index: 2; }
+    details[open] { width: min(340px, calc(100vw - 20px)); }
+    summary { font-size: 16px; }
+    #title { right: 160px; padding: 6px 14px; }
+    #title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #oc { top: 76px; max-height: calc(100vh - 86px); }
+  }
 </style>
 </head>
 <body>
@@ -142,7 +151,8 @@ function prepare(x, p) {
 
 function tick(t) {
   if (!run || !playing) return;
-  at = Math.min(run.N, at + (t - lastT) / 1000 * +$("speed").value);
+  // The first frame can be stamped before trial() read the clock: time never runs backwards.
+  at = Math.min(run.N, at + Math.max(0, t - lastT) / 1000 * +$("speed").value);
   lastT = t;
   draw();
   if (at >= run.N) { playing = false; return; }

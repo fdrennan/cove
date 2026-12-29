@@ -19,6 +19,8 @@ import os
 import numpy as np
 import plotly.graph_objects as go
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash.exceptions import DependencyException
+from flask import request
 
 # Importing log configures the root logger, so werkzeug's line per request
 # comes out in the same format, as [request].
@@ -182,6 +184,16 @@ def tick(_n, st, sigma, rho, beta, speed):
 @server.get("/health")
 def health():
     return {"ok": True}
+
+
+# A browser's developer tools ask for the source maps Dash names in its scripts
+# but does not ship. Dash raises, which Flask answers 500; the file is not there.
+@server.errorhandler(DependencyException)
+@server.errorhandler(FileNotFoundError)
+def missing_component_file(err):
+    if not request.path.startswith("/_dash-component-suites/"):
+        raise err
+    return "not found", 404
 
 
 # The attractor fills the window; the controls float over it in a card that
