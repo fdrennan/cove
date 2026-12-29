@@ -2043,6 +2043,15 @@ impl crate::server::mcp::Host for McpHost<'_> {
     }
 }
 
+/// The name of the query in `body` ({"q":"name",...), for the log of one that
+/// failed: the name only, since the rest is a person's code and messages.
+fn query_name(body: &[u8]) -> Option<&str> {
+    let rest = body.strip_prefix(br#"{"q":""#)?;
+    let name = &rest[..rest.iter().take(65).position(|b| *b == b'"')?];
+    let plain = !name.is_empty() && name.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_');
+    if plain { std::str::from_utf8(name).ok() } else { None }
+}
+
 /// A query this server answered for the person goes into their own record
 /// (host/ledger.rs), written by their session as them: root never writes in
 /// a person's home, where a link could point the write anywhere. In the
@@ -3885,13 +3894,19 @@ fn handle(ctx: &Ctx, req: Request) {
                     Some((port, token)) if tail == "api/q" && *req.method() == Method::Post => {
                         let mut body = Vec::new();
                         let _ = req.as_reader().take(BODY_MAX).read_to_end(&mut body);
-                        match on_behalf(ctx, &user, id, &body) {
+                        let asked = query_name(&body).unwrap_or("unnamed").to_owned();
+                        let r = match on_behalf(ctx, &user, id, &body) {
                             Some(r) => {
                                 note_in_session(port, &token, &body);
                                 r
                             }
                             None => forward_body(&mut req, port, &token, &format!("/{tail}{q}"), body, None),
+                        };
+                        let status = r.status_code().0;
+                        if status >= 500 {
+                            eprintln!("multiuser: api/q {asked} answered {status}");
                         }
+                        r
                     }
                     Some((port, token)) if banner.is_some() && (tail.is_empty() || tail == "index.html") && *req.method() == Method::Get => {
                         forward_body(&mut req, port, &token, &format!("/{tail}{q}"), Vec::new(), banner.as_deref())
@@ -4209,6 +4224,17 @@ mod tests {
         assert_eq!(session_route("/s/../etc/x"), None);
         assert_eq!(session_route("/s/zz/x"), None);
         assert_eq!(session_route("/api/q"), None);
+    }
+
+    #[test]
+    fn a_failed_query_is_logged_by_name_only() {
+        assert_eq!(query_name(br#"{"q":"eval","lang":"r","code":"secret"}"#), Some("eval"));
+        assert_eq!(query_name(br#"{"q":"probe"}"#), Some("probe"));
+        for bad in [&b""[..], b"{}", br#"{"q":""}"#, br#"{"q":"a b"}"#, br#"{"q":"no end"#, br#"{"code":"x","q":"eval"}"#, b"{\"q\":\"a\nb\"}"] {
+            assert_eq!(query_name(bad), None);
+        }
+        let long = format!(r#"{{"q":"{}"}}"#, "x".repeat(65));
+        assert_eq!(query_name(long.as_bytes()), None);
     }
 
     #[test]
