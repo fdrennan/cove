@@ -1393,6 +1393,12 @@ pub enum AgentsLayout {
 /// (`Ide::ask_assist`).
 const CHANNELS: [Channel; 4] = [Channel::Code(Lang::R), Channel::Code(Lang::Python), Channel::Code(Lang::Shell), Channel::Code(Lang::Julia)];
 
+/// The session behind the first of an environment's consoles (`env_consoles`,
+/// which always ends with the shell).
+fn first_session(langs: &[Lang]) -> Lang {
+    langs.first().map_or(Lang::Shell, |l| l.session())
+}
+
 /// The consoles an environment brings (operator, 2026-10-26: "match the UI
 /// with the project env which shows what consoles are displayed ... where envs
 /// combine R and Py then we see R and Py in the console switcher but not
@@ -2717,6 +2723,13 @@ impl Ide {
             return Lang::R;
         }
         self.env_langs.iter().copied().find(|l| matches!(l, Lang::Julia | Lang::Python)).unwrap_or(Lang::R)
+    }
+
+    /// The session the Console stands for when no language is named: the first
+    /// the environment brings. It was always R, so Restart in an env/Julia
+    /// project asked for an R the host refuses (/api/q restart 500, 2026-12-29).
+    fn console_session(&self) -> Lang {
+        first_session(&self.env_langs)
     }
 
     /// Errors for the app's toast.
@@ -5784,7 +5797,7 @@ impl Ide {
     /// Bring `t` forward in whichever window holds it.
     pub fn bring(&mut self, t: Tab) {
         match t {
-            Tab::Console => self.lang = Lang::R,
+            Tab::Console => self.lang = self.console_session(),
             Tab::Terminal => self.lang = Lang::Shell,
             _ => {}
         }
@@ -5858,7 +5871,7 @@ impl Ide {
     /// A tab clicked: the console in front follows it.
     pub fn clicked(&mut self, t: Tab) {
         match t {
-            Tab::Console => self.lang = Lang::R,
+            Tab::Console => self.lang = self.console_session(),
             Tab::Terminal => self.lang = Lang::Shell,
             _ => {}
         }
@@ -5914,17 +5927,24 @@ impl Ide {
         match t {
             Tab::Console => {
                 // The tools act on the session the input is in: R (and its
-                // Python) or the page's shell; on the Agent channel, R's.
+                // Python) or the page's shell; on the Agent channel, the
+                // environment's first.
                 let session = match self.chan {
                     Channel::Code(l) => l.session(),
-                    Channel::Agent => Lang::R,
+                    Channel::Agent => self.console_session(),
                 };
                 let v = self.consoles[ix(session)].view.lock().unwrap().clone_head();
                 theme::tool_sep(ui);
                 if theme::tool(ui, "Clear", "clear the console · Ctrl+L").clicked() {
                     self.clear_console(session);
                 }
-                let what = if session == Lang::Shell { "the Console's shell — and the Terminal's bash".to_owned() } else { "R — a clean session: empty environment, no plots, Python with it".to_owned() };
+                let what = match session {
+                    Lang::Shell => "the Console's shell — and the Terminal's bash".to_owned(),
+                    Lang::R if self.has_console(Lang::R) => "R — a clean session: empty environment, no plots, Python with it".to_owned(),
+                    // Without R, that session runs Python itself (kernel.rs python_only).
+                    Lang::R => "Python — a clean session: empty environment, no plots".to_owned(),
+                    l => format!("{} — a clean session: empty environment, no plots", l.word()),
+                };
                 if theme::tool(ui, "⟳", &format!("restart {what}")).clicked() {
                     self.restart(session, ctx);
                 }
@@ -8940,6 +8960,9 @@ impl Ide {
         }
         self.env_module = Some(module.to_owned());
         self.env_langs = env_consoles(module);
+        if self.lang != Lang::Shell {
+            self.lang = self.console_session();
+        }
         if let Channel::Code(l) = self.chan {
             if !self.env_langs.contains(&l) {
                 self.chan = Channel::Code(self.env_langs[0]);
@@ -13333,6 +13356,10 @@ mod tests {
         let mods = super::env_consoles("nodejs/22.22.2-GCCcore-13.3.0 R/4.5.3-foss-2024a");
         assert!(mods.contains(&Lang::R) && mods.contains(&Lang::Shell), "{mods:?}");
         assert!(!super::env_consoles("nodejs/22.22.2-GCCcore-13.3.0").contains(&Lang::R));
+        // Restart with no language named: never an R the environment lacks.
+        for (env, l) in [("env/Julia/1.11.7", Lang::Julia), ("env/R/4.6.1-bioc3.23", Lang::R), ("env/Python/3.12.14", Lang::R), ("nodejs/22.22.2-GCCcore-13.3.0", Lang::Shell), ("", Lang::R)] {
+            assert_eq!(super::first_session(&super::env_consoles(env)), l, "{env}");
+        }
     }
 
     #[test]
