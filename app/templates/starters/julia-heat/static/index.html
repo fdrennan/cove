@@ -64,6 +64,23 @@
     #check { left: 10px; right: 10px; width: auto; bottom: auto; top: 108px; max-height: 50vh; overflow-y: auto; }
     #check th:nth-child(3), #check td:nth-child(3) { display: none; }
   }
+  /* A short window (a Cove tile, a phone on its side): the words left, the
+     tools right, the plate between them at full height. */
+  @media (max-height: 480px) and (min-width: 480px) {
+    header { top: 10px; left: 10px; right: auto; width: 150px; max-width: none; padding: 9px 12px; }
+    h1 { font-size: 17px; }
+    #stats { font-size: 12px; }
+    .bar { gap: 5px; }
+    .bar i { min-width: 0; }
+    #panel { top: 10px; bottom: auto; left: auto; right: 10px; width: min(316px, 52vw); max-height: calc(100vh - 20px); padding: 10px; gap: 8px; }
+    #panel.folded { width: 150px; }
+    #panel.folded .more { display: none; }
+    #fold { display: block; }
+    .top { grid-template-columns: 1fr 1fr; }
+    .top > button { padding: 7px 4px; }
+    #tools { grid-column: 1 / -1; grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+    #check { left: 10px; right: 10px; width: auto; top: 10px; bottom: auto; max-height: calc(100vh - 20px); overflow-y: auto; }
+  }
 </style>
 </head>
 <body>
@@ -163,7 +180,8 @@
   $("run").onclick = () => { s.running = !s.running; $("run").textContent = s.running ? "Pause" : "Run"; $("run").classList.toggle("on", s.running); };
   document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { scene = b.dataset.s; dirty = true; });
   const panel = $("panel");
-  if (matchMedia("(max-width: 760px)").matches) panel.classList.add("folded");
+  const shortWindow = matchMedia("(max-height: 480px) and (min-width: 480px)"); // as in the style sheet
+  if (matchMedia("(max-width: 760px)").matches || shortWindow.matches) panel.classList.add("folded");
   $("fold").onclick = () => { panel.classList.toggle("folded"); $("fold").textContent = panel.classList.contains("folded") ? "More" : "Less"; layout(); };
 
   // Where the plate sits: the largest square in the space the glass leaves.
@@ -173,7 +191,8 @@
     view.width = Math.round(W * dpr); view.height = Math.round(H * dpr);
     const narrow = W <= 760, pr = panel.getBoundingClientRect(), hr = $("head").getBoundingClientRect();
     let x0 = 0, x1 = W, y0 = 0, y1 = H;
-    if (narrow) { y0 = hr.bottom + 8; y1 = pr.top - 8; } else { x1 = pr.left - 16; if (x1 < W * 0.55) x1 = W; }
+    if (shortWindow.matches) { x0 = hr.right + 8; x1 = pr.left - 8; y1 = H - 20; }
+    else if (narrow) { y0 = hr.bottom + 8; y1 = pr.top - 8; } else { x1 = pr.left - 16; if (x1 < W * 0.55) x1 = W; }
     const size = Math.max(120, Math.min(x1 - x0, y1 - y0) - 24);
     plate = { x: x0 + (x1 - x0 - size) / 2, y: y0 + Math.max(0, (y1 - y0 - size) / 2), size };
     paint();

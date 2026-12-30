@@ -44,6 +44,22 @@
     #mini { left: auto; right: 10px; bottom: auto; top: 86px; padding: 6px; }
     #mini canvas { width: 150px; height: 100px; }
   }
+  /* A short window (a Cove tile, a phone on its side): one line above and one below,
+     so the fractal has the middle. */
+  @media (max-height: 480px) {
+    header { top: 8px; left: 8px; right: auto; padding: 4px 12px; display: flex; align-items: baseline; gap: 10px; }
+    h1 { font-size: 15px; white-space: nowrap; }
+    #stats { margin: 0; font-size: 12px; }
+    #panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; padding: 6px 8px; flex-flow: row wrap; align-items: center; gap: 6px 10px; }
+    #panel button { font-size: 12px; padding: 4px; }
+    #panel .pals button { height: 22px; padding: 0; }
+    .seg { flex: 1 1 136px; }
+    .row { flex: 2 1 150px; grid-template-columns: auto 1fr 34px; gap: 6px; font-size: 12px; }
+    .pals { flex: 1 1 90px; gap: 4px; }
+    .actions { flex: 1 1 112px; gap: 6px; }
+    #mini { left: auto; right: 8px; bottom: auto; top: 46px; padding: 4px; }
+    #mini canvas { width: 120px; height: 80px; }
+  }
 </style>
 </head>
 <body>

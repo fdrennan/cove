@@ -46,6 +46,14 @@
     #title { left: 10px; right: 10px; top: 10px; max-width: none; padding: 8px 12px; }
     details { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; max-height: 48vh; }
   }
+  /* A short window (a Cove tile, a phone on its side): one line above, one below (frame()). */
+  @media (max-height: 480px) {
+    #title { left: 8px; right: 8px; top: 8px; max-width: none; padding: 4px 12px; display: flex; align-items: baseline; gap: 10px; }
+    #title b { font-size: 14px; white-space: nowrap; }
+    #title span { font-size: 12px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    details { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 60vh; padding: 4px 12px; }
+    summary { font-size: 14px; }
+  }
 </style>
 </head>
 <body>
@@ -83,12 +91,13 @@ function cmap(t) {
 }
 
 const fmt = (v) => v == null ? "–" : Math.abs(v) < 1e-3 && v !== 0 ? v.toExponential(1) : Math.abs(v) >= 1e4 ? v.toExponential(2) : v.toFixed(4).replace(/\.?0+$/, "") || "0";
-const narrow = () => innerWidth <= 760;
+const short = () => innerHeight <= 480;
+const narrow = () => innerWidth <= 760 || short();
 
 // The square plot, centred in the space the card leaves free.
 function frame() {
   const W = innerWidth, H = innerHeight;
-  const L = 16, R = narrow() ? W - 16 : W - 404, T = narrow() ? 84 : 86, B = narrow() ? H - 70 : H - 16;
+  const L = 16, R = narrow() ? W - 16 : W - 404, T = short() ? 46 : narrow() ? 84 : 86, B = short() ? H - 46 : narrow() ? H - 70 : H - 16;
   const size = Math.max(120, Math.min(R - L, B - T));
   return { x: L + (R - L - size) / 2, y: T + (B - T - size) / 2, size };
 }
@@ -211,7 +220,8 @@ function draw() {
   const pill = (t, x, y) => { const w = g.measureText(t).width + 12; g.fillStyle = "rgba(6,9,18,0.72)"; g.beginPath(); g.roundRect(x, y - 14, w, 20, 8); g.fill(); g.fillStyle = "#dfe5f1"; g.fillText(t, x + 6, y); };
   pill(`x ${s.xlim[0]} … ${s.xlim[1]}`, f.x + 10, f.y + f.size - 12);
   const yt = `y ${s.ylim[0]} … ${s.ylim[1]}`;
-  pill(yt, f.x + f.size - 22 - g.measureText(yt).width, f.y + f.size - 12);
+  // Beside the x range, or in the top corner when the map is too small for both.
+  pill(yt, f.x + f.size - 22 - g.measureText(yt).width, f.size < 220 ? f.y + 24 : f.y + f.size - 12);
 }
 
 function tick() {
