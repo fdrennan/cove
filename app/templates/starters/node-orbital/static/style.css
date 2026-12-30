@@ -103,3 +103,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; color: var(--text);
   .card { max-height: 55vh; }
   .env { max-height: 35vh; padding: 6px 12px; }
 }
+
+/* A short window (a Cove tile, a phone on its side): the numbers and the body
+   card stand in a column on the left, the canvas takes the rest, and the two
+   folded panels share one line over its top. */
+@media (max-height: 480px) and (min-width: 480px) {
+  #stage { left: 256px; width: calc(100vw - 256px); }
+  .title { left: 10px; right: auto; top: 10px; width: 236px; padding: 6px 12px 8px; }
+  .title h1 { font-size: 17px; }
+  .title p { display: none; }
+  .tiles { grid-template-columns: 1fr; gap: 0; }
+  .tiles div { display: flex; justify-content: space-between; align-items: baseline; padding: 0; background: none; }
+  .tiles .k { font-size: 12px; }
+  .tiles b { font-size: 12px; }
+  .info { left: 10px; right: auto; top: 120px; bottom: auto; width: 236px; max-height: calc(100vh - 130px); overflow: auto; padding: 6px 12px 8px; }
+  .info h2 { font-size: 15px; }
+  .info dl { font-size: 12px; gap: 1px 8px; margin-top: 2px; }
+  .info .more { display: none; }
+  .side { top: 10px; left: 256px; right: 10px; bottom: auto; width: auto; max-height: calc(100vh - 20px); flex-direction: row; align-items: flex-start; gap: 8px; }
+  .card, .env { flex: 1 1 0; min-width: 0; max-height: calc(100vh - 20px); padding: 5px 12px; }
+  .card summary, .env summary { font-size: 14px; }
+}

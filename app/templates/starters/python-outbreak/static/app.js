@@ -166,8 +166,11 @@ function layout() {
   const phone = matchMedia("(max-width: 860px)").matches;
   const left = phone ? 10 : $("panel").getBoundingClientRect().right + 18;
   const t = document.querySelector(".readout").getBoundingClientRect().bottom + 12;
-  const b = document.querySelector(".curve").getBoundingClientRect().top - 12;
-  const r = W - (phone ? 10 : 18);
+  // in a short window the curve stands beside the map, not under it (style.css)
+  const short = phone && matchMedia("(max-height: 480px)").matches;
+  const curve = document.querySelector(".curve").getBoundingClientRect();
+  const b = short ? H - 16 : curve.top - 12;
+  const r = short ? curve.left - 12 : W - (phone ? 10 : 18);
   const side = Math.max(120, Math.min(r - left, b - t));
   view = { side, s: side / (map ? map.world : 100), ox: left + (r - left - side) / 2, oy: t + (b - t - side) / 2 };
 

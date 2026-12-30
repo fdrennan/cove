@@ -175,26 +175,47 @@ fn script(root: &Path, spec: &JobSpec) -> String {
     if spec.gpus > 0 {
         s += &format!("#SBATCH --gres=gpu:{}\n", spec.gpus);
     }
-    // Picked modules win; a spec without them (older Cove, older records)
-    // loads its language's stack as before.
-    let mods = modules(&spec.modules);
-    let lang = match spec.lang.as_str() {
-        l @ ("r" | "python" | "julia") if mods.is_empty() => l,
-        _ => "",
-    };
     s += &format!(
         r#"
 jobs={dir}
-say() {{ printf '── %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }}
+{SAY}
 say "job $SLURM_JOB_ID on $(hostname) · ${{SLURM_CPUS_PER_TASK:-1}} CPUs · partition $SLURM_JOB_PARTITION"
-# The project's stack, as its app gets it: env.sh of this language, else the
-# stack's default module for it.
-# The modules picked for it, each loaded in turn; one that does not load
-# stops the job before the command runs. Else the project's stack, as its
-# app gets it: env.sh of this language, else the stack's default for it.
+exit_file="$jobs/$SLURM_JOB_ID.exit"
+{load}
+set +eu
+(
+{command}
+)
+code=$?
+say "exited $code"
+echo "$code" >"$jobs/$SLURM_JOB_ID.exit"
+exit "$code"
+"#,
+        dir = sh_quote(&dir.display().to_string()),
+        load = load_stack(&spec.modules, &spec.lang),
+        command = spec.command.trim(),
+    );
+    s
+}
+
+const SAY: &str = r#"say() { printf '── %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }"#;
+
+/// The part of a script that loads the stack (a job's, and a schedule's).
+/// Picked modules win, each loaded in turn; one that does not load ends the
+/// script before the command runs, 127 in `$exit_file`. Without them (older
+/// Cove, older records) the project's stack, as its app gets it: env.sh of
+/// this language, else the stack's default module for it.
+pub(super) fn load_stack(picked: &str, lang: &str) -> String {
+    let mods = modules(picked);
+    let lang = match lang {
+        l @ ("r" | "python" | "julia") if mods.is_empty() => l,
+        _ => "",
+    };
+    format!(
+        r#"{SAY}
 mods="{picked}"
 lang={lang}
-fail() {{ say "$*"; echo 127 >"$jobs/$SLURM_JOB_ID.exit"; exit 127; }}
+fail() {{ say "$*"; echo 127 >"$exit_file"; exit 127; }}
 if [ -n "$mods" ]; then
   if [ -r .cove/stack.sh ]; then
     [ -r .cove/app.env ] && . .cove/app.env
@@ -209,27 +230,15 @@ if [ -n "$mods" ]; then
   done
   say "modules: $mods"
 elif [ -n "$lang" ] && [ -r ".cove/$lang/env.sh" ]; then
-  . ".cove/$lang/env.sh" || {{ say "env: .cove/$lang/env.sh failed"; echo 127 >"$jobs/$SLURM_JOB_ID.exit"; exit 127; }}
+  . ".cove/$lang/env.sh" || fail "env: .cove/$lang/env.sh failed"
 elif [ -n "$lang" ] && [ -r .cove/stack.sh ]; then
   [ -r .cove/app.env ] && . .cove/app.env
   . .cove/stack.sh
-  if stack_here; then set +u; stack_enter; stack_ml {mods}; fi
-fi
-set +eu
-(
-{command}
-)
-code=$?
-say "exited $code"
-echo "$code" >"$jobs/$SLURM_JOB_ID.exit"
-exit "$code"
-"#,
-        dir = sh_quote(&dir.display().to_string()),
+  if stack_here; then set +u; stack_enter; stack_ml {default}; fi
+fi"#,
         picked = mods.join(" "),
-        mods = default_modules(lang),
-        command = spec.command.trim(),
-    );
-    s
+        default = default_modules(lang),
+    )
 }
 
 /// The module names in `list`, each a word Lmod can take (`R/4.6.1-foss-2024a`,
@@ -241,7 +250,7 @@ fn modules(list: &str) -> Vec<&str> {
 
 /// The project's commit, "+dirty" when its files differ from it; empty when
 /// it is not a git repository or has no commit yet.
-fn commit_of(root: &Path) -> String {
+pub(super) fn commit_of(root: &Path) -> String {
     let git = |args: &[&str]| Command::new("git").arg("-C").arg(root).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     let Some(head) = git(&["rev-parse", "--short=12", "HEAD"]).filter(|h| !h.is_empty()) else { return String::new() };
     let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());

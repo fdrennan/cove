@@ -191,11 +191,13 @@ function Stage({ sim, view, opts, selected, onSelect }) {
       v.panX = mx - cx - (mx - cx - v.panX) * f; v.panY = my - cy - (my - cy - v.panY) * f;
       v.target = next; v.scale = next;
     };
-    const down = (e) => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY, e.button === 2 || e.shiftKey]); moved = 0; };
+    // Where a pointer is on the canvas, which in a short window does not start at the page's corner.
+    const at = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const down = (e) => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [...at(e), e.button === 2 || e.shiftKey]); moved = 0; };
     const move = (e) => {
       if (!pts.has(e.pointerId)) return;
-      const [x0, y0, panning] = pts.get(e.pointerId), dx = e.clientX - x0, dy = e.clientY - y0, v = view.current;
-      pts.set(e.pointerId, [e.clientX, e.clientY, panning]);
+      const [x, y] = at(e), [x0, y0, panning] = pts.get(e.pointerId), dx = x - x0, dy = y - y0, v = view.current;
+      pts.set(e.pointerId, [x, y, panning]);
       moved += Math.abs(dx) + Math.abs(dy);
       if (pts.size === 2) {
         const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -207,13 +209,14 @@ function Stage({ sim, view, opts, selected, onSelect }) {
     const up = (e) => {
       if (pts.size === 1 && moved < 6 && c._placed) {
         // a tap, not a drag: select the nearest body within reach of the finger
+        const [x, y] = at(e);
         let best = null, bd = 22;
-        for (const q of c._placed) { const d = Math.hypot(q.px - e.clientX, q.py - e.clientY); if (d < bd) { bd = d; best = q.b.id; } }
+        for (const q of c._placed) { const d = Math.hypot(q.px - x, q.py - y); if (d < bd) { bd = d; best = q.b.id; } }
         onSelect(best);
       }
       pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
     };
-    const wheel = (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); };
+    const wheel = (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), ...at(e)); };
     const menu = (e) => e.preventDefault();
     c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move);
     c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);

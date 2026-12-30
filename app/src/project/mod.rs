@@ -10,6 +10,7 @@ pub(crate) mod agent_keep;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod agents;
 pub(crate) mod appfile;
+pub(crate) mod cron;
 pub(crate) mod diff;
 pub(crate) mod find;
 pub(crate) mod library;

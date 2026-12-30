@@ -1,5 +1,5 @@
-//! The Jobs tab: run a project's script on the machine's Slurm cluster and
-//! follow it (host/slurm.rs). A job runs as the person, in the project's
+//! The Jobs tab: what a project runs by the clock (schedules.rs), and its
+//! scripts on the machine's Slurm cluster, followed here (host/slurm.rs). A job runs as the person, in the project's
 //! folder, with the project's stack loaded, the same environment its app
 //! gets. Workbench sells this launcher in a paid tier; here it is part of
 //! Cove (docs/posit-brief.md §4).
@@ -17,7 +17,7 @@ type Slot<T> = Arc<Mutex<Option<T>>>;
 
 /// What a language's job ran in before modules were picked (host/slurm.rs
 /// `default_modules`): how a record without modules reads into the form.
-fn lang_modules(lang: &str) -> &'static str {
+pub(super) fn lang_modules(lang: &str) -> &'static str {
     match lang {
         "r" | "python" => "env/r4.6_py3.13-release",
         "julia" => "Julia",
@@ -98,6 +98,9 @@ pub struct JobsPane {
     modules: Slot<Modules>,
     modules_asked: bool,
     filter: String,
+    /// The view picked; until then the cluster's where there is one.
+    cluster: Option<bool>,
+    schedules: super::schedules::SchedulesPane,
 }
 
 /// What a job's state means to the person, drawn as a mark and a word so it
@@ -145,6 +148,55 @@ pub fn command_for(rel: &str) -> Option<(&'static str, String)> {
     })
 }
 
+/// What runs `file`: its name, command and modules, `mods` changed when they
+/// lack its program.
+pub(super) fn for_file(file: &str, mods: &str, env: &str, stack: &Option<Modules>) -> Option<(String, String, String)> {
+    let (_, cmd) = command_for(file)?;
+    let fixed = needs(&cmd).filter(|p| gives(mods, p) == Some(false)).and_then(|p| with_program(mods, p, env, stack.as_ref()));
+    Some((file.rsplit('/').next().unwrap_or_default().to_owned(), cmd, fixed.unwrap_or_else(|| mods.to_owned())))
+}
+
+/// "Runs in": the environment and the modules layered on it, the
+/// project's by default; under it, whether they give the command's
+/// program, and the change that would.
+pub(super) fn modules_row(ui: &mut egui::Ui, id: &str, picked: &mut String, command: &str, env: &str, stack: &Option<Modules>, filter: &mut String) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Runs in");
+        let w = (ui.available_width() - 260.0).clamp(160.0, 300.0);
+        module_menu(ui, id, picked, stack, w);
+        extra_menu(ui, picked, stack, filter);
+        let project = env.trim();
+        if !project.is_empty() && picked.trim() != project && ui.small_button("Project's").on_hover_text(format!("run in the project's own modules: {project}")).clicked() {
+            *picked = project.to_owned();
+        }
+        if !picked.trim().is_empty() && ui.small_button("No modules").on_hover_text("run on the machine's own programs, nothing loaded").clicked() {
+            picked.clear();
+        }
+    });
+    let mods = picked.trim().to_owned();
+    let program = needs(command);
+    ui.horizontal_wrapped(|ui| match (program, program.map(|p| gives(&mods, p))) {
+        (Some(p), Some(Some(false))) => {
+            let first = command.split_whitespace().next().unwrap_or_default().to_owned();
+            theme::state_mark(ui, State::Attention, &format!("{first} needs {p}, and {} gives none", if mods.is_empty() { "no module".to_owned() } else { "none of these".to_owned() }));
+            if let Some(fixed) = with_program(&mods, p, env, stack.as_ref()) {
+                if ui.button(format!("Use {fixed}")).on_hover_text(format!("it loads {fixed}")).clicked() {
+                    *picked = fixed;
+                }
+            }
+        }
+        (Some(p), Some(Some(true))) => {
+            theme::state_mark(ui, State::Good, &format!("{p} comes from {}", mods));
+        }
+        _ if mods.is_empty() => {
+            ui.label(RichText::new("Nothing is loaded: the command runs on the machine's own programs.").size(12.5).color(theme::text()));
+        }
+        _ => {
+            ui.label(RichText::new(format!("Loads {mods}, in that order.")).size(12.5).color(theme::text()));
+        }
+    });
+}
+
 impl JobsPane {
     fn poll(&mut self, backend: &Backend, ctx: &egui::Context, path: &str) {
         let now = ctx.input(|i| i.time);
@@ -174,6 +226,25 @@ impl JobsPane {
             backend.query(Query::Modules, ctx, move |r: Result<Modules, String>| *slot.lock().unwrap() = Some(r.unwrap_or_else(|e| Modules { source: e, ..Default::default() })));
         }
         let got = self.data.lock().unwrap().clone().filter(|(p, _)| p == path).map(|(_, r)| r);
+        if got.is_none() && self.cluster.is_none() {
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| ui.add(crate::ui::kit::spinner::Spinner::new()));
+            return;
+        }
+        let cluster = self.cluster.unwrap_or(matches!(&got, Some(Ok(v)) if v.here));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (name, on) in [("Schedules", false), ("Cluster", true)] {
+                if theme::segment(ui, name, cluster == on, true, 13.0).clicked() {
+                    self.cluster = Some(on);
+                }
+            }
+        });
+        if !cluster {
+            let stack = self.modules.lock().unwrap().clone();
+            self.schedules.ui(ui, ctx, backend, path, env, file.as_deref(), &stack);
+            return;
+        }
         let v = match got {
             None => {
                 ui.add_space(12.0);
@@ -214,12 +285,10 @@ impl JobsPane {
     /// Put `file`'s command in the form, and the modules it needs when the
     /// picked ones lack its program.
     fn take_file(&mut self, file: &str, env: &str) {
-        let Some((_, cmd)) = command_for(file) else { return };
-        if let Some(fixed) = needs(&cmd).filter(|p| gives(&self.form.modules, p) == Some(false)).and_then(|p| with_program(&self.form.modules, p, env, self.modules.lock().unwrap().as_ref())) {
-            self.form.modules = fixed;
+        let made = for_file(file, &self.form.modules, env, &self.modules.lock().unwrap());
+        if let Some((name, command, modules)) = made {
+            (self.form.name, self.form.command, self.form.modules) = (name, command, modules);
         }
-        self.form.command = cmd;
-        self.form.name = file.rsplit('/').next().unwrap_or_default().to_owned();
     }
 
     fn form_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend, path: &str, env: &str, v: &Slurm, file: Option<&str>) {
@@ -234,7 +303,8 @@ impl JobsPane {
                 }
             });
             ui.add(egui::TextEdit::multiline(&mut self.form.command).hint_text("Rscript fit.R   (runs in the project's folder)").font(egui::FontId::monospace(12.5)).desired_rows(2).desired_width(f32::INFINITY));
-            self.modules_ui(ui, env);
+            let stack = self.modules.lock().unwrap().clone();
+            modules_row(ui, "job-modules", &mut self.form.modules, &self.form.command, env, &stack, &mut self.filter);
             ui.horizontal_wrapped(|ui| {
                 ui.label("Partition");
                 egui::ComboBox::from_id_salt("job-part").selected_text(self.form.partition.clone()).show_ui(ui, |ui| {
@@ -298,48 +368,6 @@ impl JobsPane {
                     }
                 }
             });
-        });
-    }
-
-    /// "Runs in": the environment and the modules layered on it, the
-    /// project's by default; under it, whether they give the command's
-    /// program, and the change that would.
-    fn modules_ui(&mut self, ui: &mut egui::Ui, env: &str) {
-        let stack = self.modules.lock().unwrap().clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Runs in");
-            let w = (ui.available_width() - 260.0).clamp(160.0, 300.0);
-            module_menu(ui, "job-modules", &mut self.form.modules, &stack, w);
-            extra_menu(ui, &mut self.form.modules, &stack, &mut self.filter);
-            let project = env.trim();
-            if !project.is_empty() && self.form.modules.trim() != project && ui.small_button("Project's").on_hover_text(format!("run in the project's own modules: {project}")).clicked() {
-                self.form.modules = project.to_owned();
-            }
-            if !self.form.modules.trim().is_empty() && ui.small_button("No modules").on_hover_text("run on the node's own programs, nothing loaded (a shell job)").clicked() {
-                self.form.modules.clear();
-            }
-        });
-        let mods = self.form.modules.trim().to_owned();
-        let program = needs(&self.form.command);
-        ui.horizontal_wrapped(|ui| match (program, program.map(|p| gives(&mods, p))) {
-            (Some(p), Some(Some(false))) => {
-                let first = self.form.command.split_whitespace().next().unwrap_or_default().to_owned();
-                theme::state_mark(ui, State::Attention, &format!("{first} needs {p}, and {} gives none", if mods.is_empty() { "no module".to_owned() } else { "none of these".to_owned() }));
-                if let Some(fixed) = with_program(&mods, p, env, stack.as_ref()) {
-                    if ui.button(format!("Use {fixed}")).on_hover_text(format!("the job loads {fixed}")).clicked() {
-                        self.form.modules = fixed;
-                    }
-                }
-            }
-            (Some(p), Some(Some(true))) => {
-                theme::state_mark(ui, State::Good, &format!("{p} comes from {}", mods));
-            }
-            _ if mods.is_empty() => {
-                ui.label(RichText::new("Nothing is loaded: the command runs on the node's own programs.").size(12.5).color(theme::text()));
-            }
-            _ => {
-                ui.label(RichText::new(format!("Loads {mods}, in that order.")).size(12.5).color(theme::text()));
-            }
         });
     }
 

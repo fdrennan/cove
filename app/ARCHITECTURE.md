@@ -27,6 +27,7 @@ src/
                    docs/broadcast.md)
                    picture (a project's page as an image, for App in 3D)
                    slurm (a project's jobs on the machine's Slurm cluster)
+                   schedule (a project's commands run by the clock, their runs and alerts)
                    toolchain (registry.json: each language's format, diagnose,
                    language server, test, build, debug and REPL from the stack;
                    `cove tools`; docs/toolchains.md)
@@ -43,6 +44,7 @@ src/
                  appfile (the app a file starts: Shiny, Streamlit, Dash),
                  qmd (a Quarto/R Markdown document's chunks, read by panache)
                  models (the agent picker's models, named and ordered from their ids)
+                 cron (when a schedule runs: the five fields and their words)
     diff/          its diffs as data: patch (parse, write), words, model (rows,
                    hunks, folds, pairings)
   catalog/       what the stack holds, both sides: manifest, names, source
@@ -54,7 +56,8 @@ src/
                    device paste links pick shots modules (the module picker)
     ide.rs         Workspace mode: the windows and their tabs
     ide/             its panes and parts: dock tabs term db gitview
-                     settings_tab account_tab access localstack jobs
+                     settings_tab account_tab access localstack
+                     jobs (the Jobs tab) schedules (its Schedules view)
       gitview/         the Git window's drawing: render (the page), ruler, tree
     editor/        the editor's language knowledge: syntax edcomplete editkeys multi
     agent.rs       the agent tab and its conversation

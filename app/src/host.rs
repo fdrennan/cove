@@ -36,6 +36,8 @@ pub(crate) mod recap;
 pub(crate) mod queue;
 pub(crate) mod record;
 pub(crate) mod runner;
+#[cfg(unix)]
+pub(crate) mod schedule;
 pub(crate) mod secrets;
 #[cfg(unix)]
 pub(crate) mod prosecheck;
@@ -298,6 +300,16 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::SlurmSubmit { path, spec } => serde_json::to_value(slurm::submit(path, spec)?),
         Query::SlurmCancel { path, id } => serde_json::to_value(slurm::cancel(path, id)?),
         Query::SlurmLog { path, id } => serde_json::to_value(slurm::log(path, id)?),
+        #[cfg(unix)]
+        Query::Schedules { path } => serde_json::to_value(schedule::view(path)?),
+        #[cfg(unix)]
+        Query::ScheduleAct { path, op, id, spec } => serde_json::to_value(schedule::act(path, op, id, spec.as_ref())?),
+        #[cfg(unix)]
+        Query::ScheduleLog { path, id, at } => serde_json::to_value(schedule::log(path, id, *at)?),
+        #[cfg(unix)]
+        Query::ScheduleAlerts { value } => serde_json::to_value(schedule::set_alerts(value)?),
+        #[cfg(not(unix))]
+        Query::Schedules { .. } | Query::ScheduleAct { .. } | Query::ScheduleLog { .. } | Query::ScheduleAlerts { .. } => return Err("Schedules run on Linux and macOS.".into()),
         Query::SiteRequests { host } => serde_json::to_value(site_requests(host)?),
         Query::Stamps { paths } => serde_json::to_value(paths.iter().take(500).map(|p| stamp(p)).collect::<Vec<String>>()),
         Query::SiteStamp { path } => serde_json::to_value(site_stamp(path)?),

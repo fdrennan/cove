@@ -30,6 +30,7 @@ pub(crate) mod explorer;
 pub(crate) mod follow;
 pub(crate) mod gitview;
 pub(crate) mod jobs;
+pub(crate) mod schedules;
 pub(crate) mod localstack;
 pub(crate) mod rename;
 pub(crate) mod settings_tab;

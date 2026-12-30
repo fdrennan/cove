@@ -2221,39 +2221,7 @@ fn start_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    {
-        use std::os::unix::process::CommandExt;
-        let cname = CString::new(a.name.clone()).map_err(|_| "bad name")?;
-        let (uid, gid) = (a.uid, a.gid);
-        cmd.process_group(0);
-        // Groups, then gid, then uid - in that order, while still root. Done
-        // here rather than with Command::uid, which drops supplementary groups.
-        unsafe {
-            cmd.pre_exec(move || {
-                // Into the account's group while still root (a person cannot
-                // move themselves); "0" is this process.
-                if let Some(procs) = &enter {
-                    let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
-                    if fd < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    let wrote = libc::write(fd, b"0".as_ptr().cast(), 1) == 1;
-                    let err = std::io::Error::last_os_error();
-                    libc::close(fd);
-                    if !wrote {
-                        return Err(err);
-                    }
-                }
-                if libc::initgroups(cname.as_ptr(), gid as _) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::getuid() == 0 || libc::geteuid() == 0 {
-                    return Err(std::io::Error::other("still root"));
-                }
-                Ok(())
-            });
-        }
-    }
+    as_account(&mut cmd, &a, enter)?;
     let child = cmd.spawn().map_err(|e| format!("could not start a session: {e}"))?;
     all.insert(
         id.clone(),
@@ -2278,6 +2246,99 @@ fn start_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str
     }
     stop(ctx, &id, owner, "did not start");
     Err("the session did not start".into())
+}
+
+/// `cmd` starts as the account `a`, in a group of its own, inside `enter`
+/// (the account's cgroup.procs) when there is one.
+fn as_account(cmd: &mut Command, a: &Account, enter: Option<CString>) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let cname = CString::new(a.name.clone()).map_err(|_| "bad name")?;
+    let (uid, gid) = (a.uid, a.gid);
+    cmd.process_group(0);
+    // Groups, then gid, then uid - in that order, while still root. Done
+    // here rather than with Command::uid, which drops supplementary groups.
+    unsafe {
+        cmd.pre_exec(move || {
+            // Into the account's group while still root (a person cannot
+            // move themselves); "0" is this process.
+            if let Some(procs) = &enter {
+                let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                if fd < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let wrote = libc::write(fd, b"0".as_ptr().cast(), 1) == 1;
+                let err = std::io::Error::last_os_error();
+                libc::close(fd);
+                if !wrote {
+                    return Err(err);
+                }
+            }
+            if libc::initgroups(cname.as_ptr(), gid as _) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getuid() == 0 || libc::geteuid() == 0 {
+                return Err(std::io::Error::other("still root"));
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+/// Everyone's schedules (host/schedule.rs), as them and inside their limits,
+/// whether or not they have a session. Who has any is one look at a file's
+/// presence; what is in it is read by a process of theirs, never by root.
+fn keep_schedules(ctx: Arc<Ctx>) {
+    std::thread::spawn(move || {
+        let mut people: Vec<Account> = Vec::new();
+        let mut read: Option<Instant> = None;
+        loop {
+            if read.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
+                (people, read) = (home_accounts(&ctx.conf), Some(Instant::now()));
+            }
+            for a in people.iter().filter(|a| crate::host::schedule::list_in(Path::new(&a.home)).is_file()) {
+                if let Err(e) = look_at_schedules(&ctx, a) {
+                    eprintln!("multiuser: schedules of {}: {e}", a.name);
+                }
+            }
+            std::thread::sleep(crate::host::schedule::EVERY);
+        }
+    });
+}
+
+fn look_at_schedules(ctx: &Ctx, a: &Account) -> Result<(), String> {
+    let limits = limits_for(ctx, a.uid);
+    let enter = match &ctx.people {
+        Some(p) => Some(CString::new(crate::host::limits::place(p, a.uid, limits)?.into_os_string().into_encoded_bytes()).map_err(|_| "bad cgroup path")?),
+        None => None,
+    };
+    let mut cmd = Command::new(current_release(ctx).1);
+    cmd.args(["schedule", "tick"])
+        .env_clear()
+        .env("HOME", &a.home)
+        .env("USER", &a.name)
+        .env("LOGNAME", &a.name)
+        .env("SHELL", if a.shell.is_empty() { "/bin/bash" } else { &a.shell })
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
+        .envs(crate::host::limits::job_env(limits))
+        .envs(PROXY_VARS.iter().filter_map(|k| std::env::var(k).ok().map(|v| (*k, v))))
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    as_account(&mut cmd, a, enter)?;
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // A home on a disk that does not answer must not hold up the rest.
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    std::thread::spawn(move || child.wait());
+    Err("looking took over 10 s".into())
 }
 
 /// End a session: SIGTERM, which `serve` turns into ending its kernels, then
@@ -4109,6 +4170,7 @@ pub fn main(args: &[String]) -> i32 {
             crate::host::queue_thread(owner, domain, move |t| start_queued(&ctx, t))
         });
     }
+    keep_schedules(ctx.clone());
     // Every routed app kept up (supervisor.rs): only where routes are on.
     if ctx.conf.supervise && crate::server::routes::domain().is_some() {
         match crate::server::supervisor::start(&crate::server::routes::db_path(), ctx.conf.min_uid, ctx.conf.run_as.clone()) {

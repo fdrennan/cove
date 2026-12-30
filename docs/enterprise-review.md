@@ -9,7 +9,7 @@ and buyers is its own and was not verified.
 
 | The review asks for | Cove today | Evidence | Verdict |
 |---|---|---|---|
-| Scheduled reports and ETL, with alerts | No scheduler | none in `app/src`; ndexr.io/compare/ says so | **Real gap** |
+| Scheduled reports and ETL, with alerts | Yes, since 2026-12-30: Jobs › Schedules. Output, exit and commit kept, failures to a webhook. No email, no steps that depend on each other | `app/src/host/schedule.rs`, `app/src/project/cron.rs` | Closed |
 | Streamlit hosting | Yes; also Dash, Bokeh, Panel, FastAPI, Flask | `app/src/project/starters.rs`, ndexr.io/compare/posit-connect/ | Out of date |
 | Shiny for Python and Gradio | Shiny for Python and vetiver for Python are starters since 2026-12-30 (shiny 1.6.0 and vetiver 0.2.6 are in the Python 3.13.15 set). Gradio is not in the set | `app/src/project/starters.rs`; both run and driven in Chrome 2026-12-30: slider, reload on save, `/predict` | Gradio is the **real gap**, in the stack (#755 to ndexr.ndexr.io) |
 | Slurm | Batch jobs yes. No console or app on a compute node | `app/src/host/slurm.rs`, `docs/posit-brief.md` §3 | Half true |
@@ -37,8 +37,7 @@ and buyers is its own and was not verified.
 
 ## Order suggested
 
-1. **Scheduled runs with failure alerts.** The most common reason to need Posit
-   Connect. A build was under way in `/scratch/cove-sched` on 2026-12-30.
+1. ~~Scheduled runs with failure alerts~~: done 2026-12-30 (Jobs › Schedules).
 2. **Tamper-evident audit log.** Each line carries the hash of the one before,
    with a command that checks the chain. Small, and it serves Regeneron.
 3. ~~Shiny for Python~~: done 2026-12-30. **Gradio**, once #755 lands.

@@ -63,6 +63,9 @@ ureq = "3"
 # initgroups/setgid/setuid for each person's session; serve's SIGTERM.
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
 libc = "0.2"
+# When a schedule comes due in its own time zone, daylight saving included
+# (host/schedule.rs). The machine's zoneinfo, else the copy it carries.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 # Sign-in and access gates (server/auth/): ring verifies an OIDC provider's
 # ID token (RS256, ES256) and signs the page-password cookie (HMAC).
 ring = "0.17"

@@ -170,6 +170,10 @@ fn main() -> eframe::Result<()> {
         // routing its domain (server/versions.rs), from a terminal, as root.
         #[cfg(unix)]
         Some("versions") => std::process::exit(server::versions::cli(&args[2..])),
+        // `cove schedule run <project> <id>`: one run of a schedule now, as
+        // the keepers start it (host/schedule.rs).
+        #[cfg(unix)]
+        Some("schedule") => std::process::exit(host::schedule::cli(&args[2..])),
         // Compiled starters, built once for everyone (host.rs seeds).
         #[cfg(unix)]
         Some("seed") => std::process::exit(host::seed_cli(&args[2..])),
@@ -273,6 +277,12 @@ fn main() -> eframe::Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_some() && std::env::var_os("COVE_WAYLAND").is_none() {
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::set_var("GDK_BACKEND", "x11");
+    }
+    // Work on this computer: its projects' schedules run while the window is
+    // open. A server keeps its own.
+    #[cfg(unix)]
+    if matches!(backend, backend::Backend::Local) {
+        host::schedule::keeper();
     }
     let options = eframe::NativeOptions {
         renderer: renderer(),

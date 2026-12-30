@@ -144,6 +144,8 @@ pub fn main(args: &[String]) -> i32 {
     let _ = LISTEN_PORT.set(server.server_addr().to_ip().map_or(0, |a| a.port()));
     let ctx = Arc::new(Ctx { token, trusted, trust_loopback, web });
     keep_current();
+    #[cfg(unix)]
+    crate::host::schedule::keeper();
     for req in server.incoming_requests() {
         let ctx = ctx.clone();
         std::thread::spawn(move || handle(&ctx, req));

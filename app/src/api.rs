@@ -408,6 +408,16 @@ pub enum Query {
     SlurmCancel { path: String, id: String },
     /// The end of a job's output (.cove/run/jobs/<id>.log).
     SlurmLog { path: String, id: String },
+    /// What the project at `path` runs on a schedule, and how it went
+    /// (host/schedule.rs). Answers `Schedules`.
+    Schedules { path: String },
+    /// "save" `spec`, or "drop", "run", "stop" the one named `id`; "here"
+    /// lets this machine run them. Answers `Schedules` as they are after.
+    ScheduleAct { path: String, op: String, id: String, #[serde(default)] spec: Option<Schedule> },
+    ScheduleLog { path: String, id: String, at: i64 },
+    /// Where failed runs are said: a chat's incoming webhook, "" for nowhere.
+    /// Answers its host.
+    ScheduleAlerts { value: String },
     /// The requests the web server has answered for one of the person's own
     /// sites (host.rs `site_requests`): what every app - Shiny, React, Rust,
     /// Python, Julia - is doing, read from the one place all of them pass
@@ -1600,6 +1610,86 @@ pub struct Slurm {
     pub partitions: Vec<Partition>,
     /// Newest first.
     pub jobs: Vec<SlurmJob>,
+}
+
+/// A command run on a schedule, as `.cove/schedules.json` keeps it.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: String,
+    pub name: String,
+    /// Shell, run in the project's folder.
+    pub command: String,
+    /// Loaded first, as a job's (`JobSpec::modules`).
+    #[serde(default)]
+    pub modules: String,
+    /// Five cron fields, read in `zone` ("Europe/Paris").
+    pub when: String,
+    pub zone: String,
+    /// Ended after this long; 0: a day.
+    #[serde(default)]
+    pub minutes: u32,
+    pub on: bool,
+    /// Failures are said to the person's alert address.
+    #[serde(default)]
+    pub alert: bool,
+}
+
+/// One run: `ended` 0 while it goes. Unix seconds.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScheduleRun {
+    pub at: i64,
+    #[serde(default)]
+    pub ended: i64,
+    /// None: it never started, or was cut off (`note` says which).
+    #[serde(default)]
+    pub exit: Option<i32>,
+    /// "schedule", "late" (due while the machine was off) or "you".
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub note: String,
+    /// What was run, and the project's commit then, as a job's record.
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub modules: String,
+    #[serde(default)]
+    pub commit: String,
+    /// What came of its alert, when there was one.
+    #[serde(default)]
+    pub alert: String,
+    /// `at` by the schedule's clock; filled in for the page.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+}
+
+impl ScheduleRun {
+    pub fn good(&self) -> bool {
+        self.exit == Some(0)
+    }
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct ScheduleRow {
+    pub spec: Schedule,
+    /// Its next time, by its own clock; empty when it is off.
+    pub next: String,
+    /// Why it can never run: a time or zone that cannot be read.
+    pub wrong: String,
+    pub going: bool,
+    /// Newest first.
+    pub runs: Vec<ScheduleRun>,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Schedules {
+    pub rows: Vec<ScheduleRow>,
+    /// This machine runs them (the person made or allowed them here).
+    pub looked: bool,
+    /// The machine's own time zone.
+    pub zone: String,
+    /// The host alerts go to; empty: nowhere.
+    pub alerts: String,
 }
 
 /// sbatch's answer: the job's id, and anything Slurm said about the request
