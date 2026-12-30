@@ -420,10 +420,32 @@ const THREADS_KEEP: usize = 24;
 /// How long the same message counts as a repeat of the one just sent.
 const DUP_SECS: f64 = 30.0;
 
-/// `typed` is `last` sent again within DUP_SECS (case and spacing aside).
-fn is_repeat(last: &(String, f64), typed: &str, now: f64) -> bool {
+/// The same words with the same files: five came 3 to 9 minutes apart and each
+/// ran a whole turn (referral #1333, 2026-12-29).
+const DUP_FILES_SECS: f64 = 600.0;
+
+/// `said` (the words and any files) is `last` sent again within DUP_SECS, or
+/// DUP_FILES_SECS when it carries files (case and spacing aside).
+fn is_repeat(last: &(String, f64), said: &str, files: bool, now: f64) -> bool {
     let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    !last.0.is_empty() && now - last.1 < DUP_SECS && norm(&last.0) == norm(typed)
+    let within = if files { DUP_FILES_SECS } else { DUP_SECS };
+    !last.0.is_empty() && now - last.1 < within && norm(&last.0) == norm(said)
+}
+
+/// How long after a lost answer the thread is looked at: the platform's R
+/// takes 10 to 13 s to write a run down (measured 2026-12-29 and -30).
+const LOOK_SECS: f64 = 20.0;
+
+/// The run in `turns` that was asked `prompt` at `since` or later (two minutes
+/// of clock difference allowed) and is not one of `known`. Words with a / are
+/// left out: the server respells paths.
+fn begun(turns: &[AgentTurn], prompt: &str, since: i64, known: &[String]) -> Option<String> {
+    let plain = |s: &str| s.split_whitespace().filter(|w| !w.contains('/')).collect::<Vec<_>>().join(" ");
+    let words = plain(prompt);
+    if words.is_empty() {
+        return None;
+    }
+    turns.iter().rev().find(|t| t.by.is_empty() && t.at + 120 >= since && !known.contains(&t.id) && plain(&t.prompt).contains(&words)).map(|t| t.id.clone())
 }
 
 pub struct AgentPane {
@@ -1117,15 +1139,22 @@ impl AgentPane {
             true => "Here are some files for this domain.".to_owned(),
             false => typed,
         };
-        // The same words again, with nothing attached, within DUP_SECS of the
-        // first: already on its way, so it is not run twice.
+        // The same words and files again soon after the first: already on its
+        // way, so it is not run twice. Resend carries no files of its own, so
+        // it is never held to the longer time.
         let now = crate::ui::software::now_secs() as f64;
-        if (paths.is_empty() && texts.is_empty()) && is_repeat(&self.last_sent, &typed, now) {
-            self.dup_note = Some("Sent a moment ago and already running - not sent twice. Change a word to send it again.".into());
+        let with_files = !paths.is_empty() || !texts.is_empty();
+        let said = format!("{}{}", with_attachments(&typed, &paths), texts.concat());
+        if is_repeat(&self.last_sent, &said, with_files, now) {
+            self.dup_note = Some(if with_files {
+                "Already sent with the same files - not sent twice. Press Resend under that message to run it again.".into()
+            } else {
+                "Sent a moment ago and already running - not sent twice. Change a word to send it again.".into()
+            });
             return;
         }
         self.dup_note = None;
-        self.last_sent = (typed.clone(), now);
+        self.last_sent = (said, now);
         // What the mic dictated into the box goes tagged, with a note first,
         // so the agent reads dictation as dictation (spoken.rs). The pieces
         // are spent: the next message starts typed.
@@ -1465,31 +1494,72 @@ fn dispatch(st: Arc<Mutex<State>>, backend: &Backend, ctx: &egui::Context, key: 
             let mut s = st.lock().unwrap();
             if let Err(e) = &r {
                 if restarting(e) {
-                    s.resend.push((key, again, now + 3.0));
+                    s.resend.push((key, again, now + LOOK_SECS));
                     return;
                 }
             }
-            s.starting = s.starting.saturating_sub(1);
-            let ok = r.as_ref().ok().cloned();
-            if let Some(t) = s.turns.iter_mut().find(|t| t.id == key) {
-                match r {
-                    Ok(id) => t.id = id,
-                    Err(e) => {
+            match r {
+                Ok(id) => given(&mut s, &key, id),
+                Err(e) => {
+                    s.starting = s.starting.saturating_sub(1);
+                    if let Some(t) = s.turns.iter_mut().find(|t| t.id == key) {
                         t.events.push(AgentEvent { kind: "error".into(), text: e });
                         t.done = true;
                     }
                 }
             }
-            if let Some(id) = ok {
-                s.aliases.insert(key.clone(), id.clone());
-                if let Some(v) = s.shots.remove(&key) {
-                    s.shots.insert(id.clone(), v);
-                }
-                s.live.insert(id, 0);
-            }
         });
     }
 
+}
+
+/// The turn sent from here as `key` is run `id`.
+fn given(s: &mut State, key: &str, id: String) {
+    s.starting = s.starting.saturating_sub(1);
+    s.aliases.insert(key.to_owned(), id.clone());
+    if let Some(v) = s.shots.remove(key) {
+        s.shots.insert(id.clone(), v);
+    }
+    // The thread, read again meanwhile, may show and follow it already.
+    if s.turns.iter().any(|t| t.id == id) {
+        s.turns.retain(|t| t.id != key);
+        return;
+    }
+    if let Some(t) = s.turns.iter_mut().find(|t| t.id == key) {
+        t.id = id.clone();
+    }
+    s.live.insert(id, 0);
+}
+
+/// A turn whose answer was lost (a session replaced by a release while the
+/// run was starting): followed if the thread has its run, asked for again only
+/// if it has not. It was asked again unseen, and could run twice.
+fn ask_again(st: Arc<Mutex<State>>, backend: &Backend, ctx: &egui::Context, key: String, q: Query) {
+    let (domain, prompt) = match &q {
+        Query::AgentRun { domain, prompt, .. } => (domain.clone(), prompt.clone()),
+        _ => Default::default(),
+    };
+    let (b, c, now) = (backend.clone(), ctx.clone(), ctx.input(|i| i.time));
+    backend.query(Query::AgentHistory { domain }, ctx, move |r: Result<Vec<AgentTurn>, String>| {
+        {
+            let mut s = st.lock().unwrap();
+            let turns = match r {
+                Ok(t) => t,
+                Err(e) if restarting(&e) => {
+                    s.resend.push((key, q, now + 3.0));
+                    return;
+                }
+                Err(_) => Vec::new(),
+            };
+            let since = s.turns.iter().find(|t| t.id == key).map_or(i64::MAX, |t| t.at);
+            let known: Vec<String> = s.aliases.values().cloned().collect();
+            if let Some(id) = begun(&turns, &prompt, since, &known) {
+                given(&mut s, &key, id);
+                return;
+            }
+        }
+        dispatch(st, &b, &c, key, q);
+    });
 }
 
 impl AgentPane {
@@ -1509,7 +1579,7 @@ impl AgentPane {
             go.into_iter().map(|(k, q, _)| (k, q)).collect()
         };
         for (key, q) in due {
-            dispatch(self.st.clone(), backend, ctx, key, q);
+            ask_again(self.st.clone(), backend, ctx, key, q);
         }
         if !self.st.lock().unwrap().resend.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
@@ -3530,11 +3600,34 @@ mod tests {
     #[test]
     fn the_same_message_twice_in_a_moment_is_one_run() {
         let last = ("its still under a 5xx".to_owned(), 1000.0);
-        assert!(is_repeat(&last, "its still under a 5xx", 1004.0));
-        assert!(is_repeat(&last, "  Its still  under a 5xx ", 1010.0), "case and spacing aside");
-        assert!(!is_repeat(&last, "its still under a 5xx", 1031.0), "after DUP_SECS it is a new ask");
-        assert!(!is_repeat(&last, "its still under a 502", 1001.0), "a changed word sends");
-        assert!(!is_repeat(&(String::new(), 0.0), "", 1.0), "nothing sent yet");
+        assert!(is_repeat(&last, "its still under a 5xx", false, 1004.0));
+        assert!(is_repeat(&last, "  Its still  under a 5xx ", false, 1010.0), "case and spacing aside");
+        assert!(!is_repeat(&last, "its still under a 5xx", false, 1031.0), "after DUP_SECS it is a new ask");
+        assert!(!is_repeat(&last, "its still under a 502", false, 1001.0), "a changed word sends");
+        assert!(!is_repeat(&(String::new(), 0.0), "", false, 1.0), "nothing sent yet");
+    }
+
+    /// The same picture sent again minutes later is one run; another is not.
+    #[test]
+    fn the_same_files_again_are_one_run() {
+        let said = |f: &str| with_attachments("Here are some files for this domain.", &[format!("/d/x.ndexr.io/supporting_docs/{f}")]);
+        let last = (said("a.png"), 1000.0);
+        assert!(is_repeat(&last, &said("a.png"), true, 1537.0));
+        assert!(!is_repeat(&last, &said("b.png"), true, 1005.0), "another file");
+        assert!(!is_repeat(&last, &said("a.png"), true, 1601.0), "after DUP_FILES_SECS");
+        assert!(!is_repeat(&last, &said("a.png"), false, 1100.0), "Resend, which carries no files of its own");
+    }
+
+    /// A send whose answer was lost finds its run in the thread.
+    #[test]
+    fn a_lost_answer_finds_the_run_it_started() {
+        let t = |id: &str, prompt: &str, at: i64, by: &str| super::AgentTurn { id: id.into(), prompt: prompt.into(), at, by: by.into(), ..Default::default() };
+        let turns = [t("old", "fix it", 100, ""), t("r1", "[brief]\n---\nfix it in /srv/x/a.png", 5000, ""), t("r2", "other", 5010, "")];
+        assert_eq!(begun(&turns, "fix it in /home/sam/a.png", 4990, &[]), Some("r1".into()), "a path respelled");
+        assert_eq!(begun(&turns, "fix it in /home/sam/a.png", 4990, &["r1".into()]), None, "another send's run");
+        assert_eq!(begun(&turns[..1], "fix it", 4990, &[]), None, "said long before");
+        assert_eq!(begun(&[t("r3", "fix it", 5000, "ann")], "fix it", 4990, &[]), None, "someone else's");
+        assert_eq!(begun(&turns, "never sent", 4990, &[]), None);
     }
 
     /// A reply's decision line becomes the card: its question and options.

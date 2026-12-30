@@ -78,6 +78,17 @@ pub struct SettingsPane {
     record_find: String,
 }
 
+/// The text of a file that may not be there yet, "" when it is not. Looked for
+/// first: reading one that is not there answers 500 (E657b77, 2026-12-30).
+fn read_if_there(backend: &Backend, ctx: &egui::Context, path: String, cb: impl FnOnce(Result<String, String>) + Send + 'static) {
+    let (b, c) = (backend.clone(), ctx.clone());
+    backend.query(Query::Stamps { paths: vec![path.clone()] }, ctx, move |r: Result<Vec<String>, String>| match r {
+        Ok(stamps) if stamps.iter().all(|s| s.is_empty()) => cb(Ok(String::new())),
+        Ok(_) => b.query(Query::ReadFile { path }, &c, move |r: Result<FileText, String>| cb(r.map(|f| f.text))),
+        Err(e) => cb(Err(e)),
+    });
+}
+
 impl SettingsPane {
     fn read(&mut self, d: &DomainInfo, backend: &Backend, ctx: &egui::Context) {
         self.host = d.host.clone();
@@ -103,10 +114,13 @@ impl SettingsPane {
         *self.image_job.lock().unwrap() = None;
         *self.image_login.lock().unwrap() = None;
         self.image_asked = f64::NEG_INFINITY;
-        let (slot, c) = (self.vars.clone(), ctx.clone());
-        backend.query(Query::ReadFile { path: format!("{}/{VARS_AT}", d.path) }, ctx, move |r: Result<FileText, String>| {
-            // No file yet is no variables, not a failure.
-            *slot.lock().unwrap() = Some(r.map(|f| parse_vars(&f.text)).unwrap_or_default());
+        let (slot, note, c) = (self.vars.clone(), self.note.clone(), ctx.clone());
+        read_if_there(backend, ctx, format!("{}/{VARS_AT}", d.path), move |r| {
+            match r {
+                Ok(text) => *slot.lock().unwrap() = Some(parse_vars(&text)),
+                // Shown as none, the next Save would write over them.
+                Err(e) => *note.lock().unwrap() = Some(Err(format!("The variables could not be read: {e}"))),
+            }
             c.request_repaint();
         });
     }
@@ -124,8 +138,10 @@ impl SettingsPane {
         });
         // The values never go into the project's saved versions.
         let (gi, b, c) = (format!("{}/.gitignore", d.path), backend.clone(), ctx.clone());
-        backend.query(Query::ReadFile { path: gi.clone() }, ctx, move |r: Result<FileText, String>| {
-            let text = r.map(|f| f.text).unwrap_or_default();
+        read_if_there(backend, ctx, gi.clone(), move |r| {
+            // Not read (Cove restarting) is not empty: writing then would
+            // leave the project's .gitignore with this one line.
+            let Ok(text) = r else { return };
             if !text.lines().any(|l| l.trim() == VARS_AT) {
                 let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
                 b.query(Query::WriteFile { path: gi, text: format!("{text}{sep}{VARS_AT}\n") }, &c, |_: Result<FileText, String>| {});
@@ -365,7 +381,10 @@ impl SettingsPane {
             return;
         }
         if !self.loaded {
-            ui.add(crate::ui::kit::spinner::Spinner::new());
+            match self.note.lock().unwrap().as_ref() {
+                Some(Err(e)) => ui.label(RichText::new(e).size(13.0).color(theme::warn())),
+                _ => ui.add(crate::ui::kit::spinner::Spinner::new()),
+            };
             return;
         }
         let saved: Vec<(String, String)> = self.vars.lock().unwrap().clone().unwrap_or_default();
