@@ -139,10 +139,14 @@ tell() {
 # Every test, after the release rather than before it: 681 tests exist and only
 # the atlas's hold a release. In the background at the lowest priority, one run
 # at a time and at most one in six hours. A failure is filed, nothing is held.
+# A release that comes sooner waits its turn and then tests the source as it is
+# by then. It used to be skipped, so the last release of a busy day was never
+# tested (f88c91e6: out 2026-12-30 13:38, still untested nine hours later).
 all_tests() {
   exec 8>"$state/all-tests.lock"
   flock -n 8 || return 0
-  [[ -z "$(find "$state/all-tests.log" -mmin -360 2>/dev/null)" ]] || return 0
+  local left=$(( $(stat -c %Y "$state/all-tests.log" 2>/dev/null || echo 0) + 21600 - $(date +%s) ))
+  (( left <= 0 )) || sleep "$left"
   local t0=$SECONDS
   if CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$state/test-target" cargo_ test --manifest-path "$app/Cargo.toml" --bin cove -- --test-threads=4 >"$state/all-tests.log" 2>&1; then
     log "all tests passed in $((SECONDS - t0))s: $(grep -m1 '^test result' "$state/all-tests.log")"

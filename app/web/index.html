@@ -295,10 +295,10 @@
   <div class="wait">
     <div class="bar sweep" id="bar"><span></span></div>
     <p class="status" id="status">Opening Cove…</p>
-    <button type="button" class="play-btn" id="play-btn">▶ Play game.ndexr.io while Cove opens</button>
+    <button type="button" class="play-btn" id="play-btn">▶ Play helictic.com while Cove opens</button>
   </div>
 </div>
-<!-- game.ndexr.io while Cove opens (operator, 2026-11-29: "the user can push a
+<!-- helictic.com while Cove opens (game.ndexr.io until 2026-12-30; operator, 2026-11-29: "the user can push a
      button to go into game.ndexr.io ... and when cove is ready be notified").
      Over the loading screen on ndexr's own hosts (the game lets *.ndexr.io
      frame it); a new tab anywhere else. Cove keeps loading underneath, and
@@ -309,7 +309,7 @@
     <button type="button" id="play-enter" hidden>Enter Cove</button>
     <button type="button" id="play-close">Back to the loading screen</button>
   </div>
-  <iframe id="play-frame" title="game.ndexr.io" allow="fullscreen; autoplay; gamepad"></iframe>
+  <iframe id="play-frame" title="helictic.com" allow="fullscreen; autoplay; gamepad"></iframe>
 </div>
 <script>
   // What the splash says (operator, 2026-11-13: "this branding is old sauce
@@ -875,10 +875,10 @@
     return open("./cove_bg.wasm");
   }
 
-  // game.ndexr.io while Cove opens: framed where the game allows it (it lets
+  // helictic.com while Cove opens: framed where the game allows it (it lets
   // *.ndexr.io frame it), a new tab elsewhere. `playing` holds the splash
   // until the person chooses to enter.
-  const GAME = "https://game.ndexr.io/";
+  const GAME = "https://helictic.com/";
   const frameable = /(^|\.)ndexr\.io$/.test(location.hostname);
   const play = document.getElementById("play"), playNote = document.getElementById("play-note");
   const enterBtn = document.getElementById("play-enter");
@@ -888,7 +888,7 @@
     if (!frameable) {
       tabbed = true;
       window.open(GAME, "_blank", "noopener");
-      status.textContent = "game.ndexr.io opened in a new tab - this tab's title says when Cove is ready";
+      status.textContent = "helictic.com opened in a new tab - this tab's title says when Cove is ready";
       return;
     }
     playing = true;
