@@ -5739,6 +5739,14 @@ impl eframe::App for App {
             self.toast(format!("{m}: a new environment revision, recorded - R, Python and the shell restarting in it. The published one is still in the picker."), ctx);
         }
         self.follow_domain_env(ctx);
+        // The consoles follow the environment the session runs in - before the
+        // restarts below ask which consoles it brings: asked after, a switch
+        // from an R project to a Julia one restarted R, which the host refuses,
+        // and stopped Julia.
+        let module = self.settings.lock().unwrap().as_ref().map(|v| v.settings.module.clone());
+        if let Some(m) = module {
+            self.ide.set_env(&m);
+        }
         let restart: Vec<Lang> = std::mem::take(&mut *self.restart_after_save.lock().unwrap());
         // Only the consoles the new environment brings start again; the rest
         // stop - in an env/Julia project, R would otherwise come back as the
@@ -5829,11 +5837,6 @@ impl eframe::App for App {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(u) = &self.updater {
             self.release.desktop(root, ctx, u);
-        }
-        // The consoles follow the environment the session runs in.
-        let module = self.settings.lock().unwrap().as_ref().map(|v| v.settings.module.clone());
-        if let Some(m) = module {
-            self.ide.set_env(&m);
         }
         // The walkthrough reads the IDE as it is and moves on only when the
         // person has done the step (tour.rs); what its new step asks for is
