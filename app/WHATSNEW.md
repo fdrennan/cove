@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-30 03:34Z · New projects can start from Shiny for Python, or from vetiver for Python: a fitted model served as an API
 - 2026-12-29 19:05Z · Restart (⟳, the menu, Ctrl+Shift+F10) restarts the language your project has. In a Julia project it asked for R and failed
 - 2026-12-29 18:30Z · Your own Cove can sit behind `ndexr edge` or another relay that sends PROXY protocol. Run `cove setup-front --yes` once more to get the new settings
 - 2026-12-29 04:45Z · Stop and Restart work on an app that is down or still starting. The script behind them failed without a word when nothing was listening on the app's port yet
