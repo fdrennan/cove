@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2026-12-30 23:56Z · When ndexr's own models are paused, the model menu shows them as disabled and says why. A message to one stays in the box instead of failing
 - 2026-12-30 23:50Z · The game to play while Cove opens is Helictic (helictic.com), which needs no sign-in
 - 2026-12-30 08:30Z · One message to the agent is one run. A message sent while Cove was updating could run twice, and the same file sent again within ten minutes ran a whole new turn; Resend under a message still runs it again
 - 2026-12-30 04:37Z · Run a report or a script on a schedule: Jobs › Schedules. Every hour, day, weekday, week or month, in your time zone. On a server it runs with your browser closed. Each run keeps its output, and a failure can be sent to Slack, Mattermost or Teams

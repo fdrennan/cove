@@ -9,6 +9,7 @@ each time a model or the turn changes.
 
 - **Hardware:** RTX 3080 Ti, 12 GB of video memory; 30 GB RAM, about 8 GB free; 24 cores.
 - **Model server:** `ndexr-models.service`, llama-server router on 127.0.0.1:8090. Presets are in `~/.local/state/ndexr/models.ini`: one slot, a 64k context, and each model's vision projector (`mmproj`).
+- **Paused for a game (2026-12-30):** `marcescence-max` stops the service and answers on its port, 503 with `{"error":{"type":"paused","message":...},"data":[...]}`. Cove lists the models as disabled and starts no turn on them (`models.rs` `paused_in`). Anything else that takes the card can answer the same way.
 - **Models that fit:**
   - qwen3.5-9b (Q4_K_XL, 5.7 GB);
   - gemma-4-e4b (Q4_K_M, 4.7 GB);

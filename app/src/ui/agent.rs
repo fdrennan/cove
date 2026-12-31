@@ -69,12 +69,18 @@ fn refresh_offered(backend: &Backend, ctx: &egui::Context) {
 /// no such group.
 static LOCAL: std::sync::Mutex<(f64, Option<crate::api::LocalModelsView>)> = std::sync::Mutex::new((f64::NEG_INFINITY, None));
 
-/// Ask the host for the model server's list, at most once a minute.
+/// Why the model server is paused, while it is (host/localagent/models.rs).
+fn local_paused() -> Option<String> {
+    LOCAL.lock().unwrap().1.as_ref().and_then(|v| v.paused.clone())
+}
+
+/// Ask the host for the model server's list, at most every 20 s: a pause has
+/// to show soon after it starts, and go soon after it ends.
 fn refresh_local(backend: &Backend, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     {
         let mut l = LOCAL.lock().unwrap();
-        if now - l.0 < 60.0 {
+        if now - l.0 < 20.0 {
             return;
         }
         l.0 = now;
@@ -97,7 +103,8 @@ fn usable(model: &str, no_local: bool) -> bool {
     known(model) && !(no_local && model.starts_with("local:"))
 }
 
-/// "qwen · your model server": how a `local:` model is named in the picker.
+/// "qwen · your model server": how a `local:` model is named in the picker,
+/// "Disabled · qwen" while the server is paused (a phone shows the first word).
 /// "Gemini CLI · agent": how an ACP agent is named, with the model asked of
 /// it when one was.
 fn local_label(model: &str) -> Option<String> {
@@ -107,7 +114,8 @@ fn local_label(model: &str) -> Option<String> {
             None => format!("{} · agent", a.name),
         });
     }
-    model.strip_prefix("local:").map(|id| format!("{id} · your model server"))
+    let id = model.strip_prefix("local:")?;
+    Some(if local_paused().is_some() { format!("Disabled · {id}") } else { format!("{id} · your model server") })
 }
 
 /// The model picker's list: subscription models, then API ones, a heading
@@ -124,9 +132,14 @@ fn model_menu(ui: &mut egui::Ui, model: &mut String) {
         if v.models.is_empty() {
             ui.label(RichText::new(v.error.as_deref().unwrap_or("it lists no models")).size(11.0));
         }
-        for id in &v.models {
-            ui.selectable_value(model, format!("local:{id}"), RichText::new(id));
+        if let Some(why) = &v.paused {
+            ui.add(egui::Label::new(RichText::new(format!("Disabled: {why}")).size(11.0)).wrap());
         }
+        ui.add_enabled_ui(v.paused.is_none(), |ui| {
+            for id in &v.models {
+                ui.selectable_value(model, format!("local:{id}"), RichText::new(id));
+            }
+        });
     }
     for (i, (head, rows)) in models::menu(&offered()).into_iter().enumerate() {
         if i > 0 || internal.is_some() {
@@ -1125,6 +1138,11 @@ impl AgentPane {
     }
 
     fn send(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str, console_tail: &str) {
+        // The words stay in the box: nothing would run them.
+        if let Some(why) = local_paused().filter(|_| self.model.starts_with("local:")) {
+            self.dup_note = Some(crate::api::models_disabled(&why));
+            return;
+        }
         let typed = std::mem::take(&mut self.input).trim().to_owned();
         let files: Vec<Attached> = std::mem::take(&mut *self.attached.lock().unwrap());
         let paths: Vec<String> = files.iter().filter_map(|f| f.path.clone()).collect();
@@ -2280,7 +2298,10 @@ impl AgentPane {
                 // (operator's video, 2026-12-11; the likely cause, not
                 // measured). Someone with credentials
                 // gets one line pointing at the model menu, not the card.
-                if self.model.starts_with("local:") {
+                if let Some(why) = local_paused().filter(|_| self.model.starts_with("local:")) {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new(crate::api::models_disabled(&why)).size(12.5).color(theme::text_strong())).wrap());
+                } else if self.model.starts_with("local:") {
                     let note_id = egui::Id::new("agent-internal-note-hidden");
                     let has = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(HAS_CREDENTIALS))).unwrap_or(false);
                     if has || !ui.ctx().data_mut(|d| d.get_persisted::<bool>(note_id)).unwrap_or(false) {

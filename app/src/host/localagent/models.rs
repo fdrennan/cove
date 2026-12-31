@@ -52,34 +52,51 @@ pub fn key() -> Option<String> {
     std::env::var("COVE_MODELS_KEY").ok().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty())
 }
 
-/// What the server lists, asked at most every 30 s: the picker asks every
+/// The models a server lists, and why it is paused when it is.
+type Listed = (Vec<String>, Option<String>);
+
+/// What the server lists, asked at most every 10 s: the picker asks every
 /// frame it is open, and a server that is down must not stall the UI.
-static CACHE: Mutex<Option<(Instant, String, Result<Vec<String>, String>)>> = Mutex::new(None);
+static CACHE: Mutex<Option<(Instant, String, Result<Listed, String>)>> = Mutex::new(None);
 
 pub fn view() -> crate::api::LocalModelsView {
     let Some(url) = url() else {
         return crate::api::LocalModelsView::default();
     };
     let mut c = CACHE.lock().unwrap();
-    let fresh = c.as_ref().filter(|(at, u, _)| *u == url && at.elapsed() < Duration::from_secs(30)).map(|(_, _, r)| r.clone());
+    let fresh = c.as_ref().filter(|(at, u, _)| *u == url && at.elapsed() < Duration::from_secs(10)).map(|(_, _, r)| r.clone());
     let listed = fresh.unwrap_or_else(|| {
         let r = list(&url);
         *c = Some((Instant::now(), url.clone(), r.clone()));
         r
     });
     match listed {
-        Ok(models) => crate::api::LocalModelsView { url, models, error: None },
-        Err(e) => crate::api::LocalModelsView { url, models: Vec::new(), error: Some(e) },
+        Ok((models, paused)) => crate::api::LocalModelsView { url, models, error: None, paused },
+        Err(e) => crate::api::LocalModelsView { url, models: Vec::new(), error: Some(e), paused: None },
     }
+}
+
+/// Why no turn can start on the model server, asked of it now: it is paused.
+pub fn paused() -> Option<String> {
+    paused_in(&models(&url()?).ok()?)
+}
+
+/// A PAUSED SERVER SAYS SO ITSELF (operator, 2026-12-30: pause the graphics
+/// card for a game, and Cove "needs to show disabled when that is the case").
+/// Whoever takes the card answers on the server's port in its place, 503 with
+/// `{"error":{"type":"paused","message":<why>},"data":[<its models>]}`. So
+/// there is no flag file to go stale: the server's return ends the pause.
+fn paused_in(v: &serde_json::Value) -> Option<String> {
+    (v["error"]["type"] == "paused").then(|| v["error"]["message"].as_str().unwrap_or("the model server is paused").to_owned())
 }
 
 /// `GET <url>/v1/models`: the OpenAI shape, `{"data":[{"id":..}]}`. A
 /// llama-server router also lists models it has not loaded yet, each loaded
 /// on its first request.
-fn list(url: &str) -> Result<Vec<String>, String> {
+fn list(url: &str) -> Result<Listed, String> {
     let v = models(url)?;
     let ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect();
-    Ok(ordered(ids, std::env::var("COVE_MODELS_DEFAULT").ok().as_deref()))
+    Ok((ordered(ids, std::env::var("COVE_MODELS_DEFAULT").ok().as_deref()), paused_in(&v)))
 }
 
 /// The context the server gives `id`, in tokens, where it says: a
@@ -106,11 +123,13 @@ fn models(url: &str) -> Result<serde_json::Value, String> {
         req = req.header("Authorization", format!("Bearer {k}"));
     }
     let mut resp = req.call().map_err(|e| format!("the model server at {url} did not answer: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("the model server at {url} answered {}", resp.status()));
+    let status = resp.status();
+    let body = resp.body_mut().with_config().limit(4 << 20).read_to_string().map_err(|e| format!("the model server at {url} sent no model list: {e}"));
+    if !status.is_success() {
+        let said = body.ok().and_then(|b| serde_json::from_str(&b).ok()).filter(|v| paused_in(v).is_some());
+        return said.ok_or_else(|| format!("the model server at {url} answered {status}"));
     }
-    let body = resp.body_mut().with_config().limit(4 << 20).read_to_string().map_err(|e| format!("the model server at {url} sent no model list: {e}"))?;
-    serde_json::from_str(&body).map_err(|e| format!("the model server at {url} sent no model list: {e}"))
+    serde_json::from_str(&body?).map_err(|e| format!("the model server at {url} sent no model list: {e}"))
 }
 
 /// The server's models, the deployment's best first. A new thread with no
@@ -148,6 +167,26 @@ mod tests {
         assert_eq!(window(&router), Some(65536));
         assert_eq!(window(&serde_json::json!({"id":"m","max_model_len":32768})), Some(32768));
         assert_eq!(window(&serde_json::json!({"id":"m"})), None);
+    }
+
+    #[test]
+    fn a_paused_server_lists_its_models_and_says_why() {
+        use std::io::{Read, Write};
+        let answer = |status: &str, body: &str| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let r = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0; 4096]);
+                let _ = s.write_all(r.as_bytes());
+            });
+            list(&url)
+        };
+        let (ids, why) = answer("503 Service Unavailable", r#"{"error":{"type":"paused","message":"a game has the card"},"data":[{"id":"qwen"}]}"#).unwrap();
+        assert_eq!((ids, why.as_deref()), (vec!["qwen".to_owned()], Some("a game has the card")));
+        assert!(answer("503 Service Unavailable", r#"{"error":{"type":"unavailable_error","message":"Loading model"}}"#).is_err(), "busy or broken is not paused");
+        assert_eq!(answer("200 OK", r#"{"data":[{"id":"qwen"}]}"#).unwrap(), (vec!["qwen".to_owned()], None));
     }
 
     #[test]

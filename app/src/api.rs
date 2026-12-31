@@ -4069,6 +4069,15 @@ pub struct LocalModelsView {
     /// Why the list is empty when the server did not answer.
     #[serde(default)]
     pub error: Option<String>,
+    /// The server is switched off for a while, and why in its own words: the
+    /// models are listed and none can be used.
+    #[serde(default)]
+    pub paused: Option<String>,
+}
+
+/// What a person reads when they ask a paused model server for a turn.
+pub fn models_disabled(why: &str) -> String {
+    format!("ndexr's own models are disabled: {why}. Pick a Claude or ChatGPT model in the model menu, or send this again later")
 }
 
 /// Model ids as each provider lists them (Query::OfferedModels, BedrockModels);

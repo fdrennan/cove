@@ -386,6 +386,9 @@ fn run_in(runs: PathBuf, td: PathBuf, domain: &str, prompt: &str, model: &str, c
     if prompt.trim().is_empty() {
         return Err("say what you want done".into());
     }
+    if let Some(why) = models::is_local(model).then(models::paused).flatten() {
+        return Err(crate::api::models_disabled(&why));
+    }
     let dir = cwd.map(str::trim).filter(|c| Path::new(c).is_dir()).map(str::to_owned).unwrap_or_else(|| crate::host::project_dir(&crate::host::saved_settings()));
     std::fs::create_dir_all(&runs).and_then(|_| std::fs::create_dir_all(&td)).map_err(|e| e.to_string())?;
     let agent = agent_of(model);
