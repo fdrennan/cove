@@ -755,9 +755,18 @@ fn wait_for_browser(listener: &TcpListener, state: &str) -> Result<String, Strin
 }
 
 fn callback(s: &mut TcpStream, state: &str) -> Option<String> {
-    let mut buf = [0u8; 8192];
-    let n = s.read(&mut buf).ok()?;
-    let head = String::from_utf8_lossy(&buf[..n]);
+    // To the end of the headers, not one read: a request may arrive in pieces,
+    // and one answered after its first piece lost the key it carried.
+    let mut buf = Vec::new();
+    let mut piece = [0u8; 2048];
+    while buf.len() < 8192 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        match s.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&piece[..n]),
+            Err(_) => return None,
+        }
+    }
+    let head = String::from_utf8_lossy(&buf);
     let target = head.lines().next()?.strip_prefix("GET ")?.split(' ').next()?.to_owned();
     let found = parse_callback(&target, state);
     let (code, body) = match &found {

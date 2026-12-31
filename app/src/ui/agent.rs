@@ -7,6 +7,7 @@
 
 // What a message is made of before it is sent: voice, its provenance, drafts.
 pub(crate) mod drafts;
+pub(crate) mod running;
 pub(crate) mod spoken;
 pub(crate) mod voice;
 
@@ -565,6 +566,12 @@ pub struct AgentPane {
     /// selection dragged past its edge scrolls it on.
     thread_rect: egui::Rect,
     thread_off: f32,
+    /// A run picked in the list of those running: the thread scrolls to it.
+    go_turn: Option<String>,
+    /// A run stopped from that list.
+    stop_turn: Option<String>,
+    /// Where each turn ended in the thread when last drawn.
+    turn_ends: HashMap<String, f32>,
     /// The thread opens at its newest turn (operator, 2026-12-01: "each time
     /// i go to the agents tab, the scrollbar is all the way to the top"):
     /// set when the tab comes back after not being drawn, or a thread's turns
@@ -850,6 +857,9 @@ impl Default for AgentPane {
             short_pane: false,
             thread_rect: egui::Rect::NOTHING,
             thread_off: 0.0,
+            go_turn: None,
+            stop_turn: None,
+            turn_ends: Default::default(),
             jump_bottom: true,
             drawn_frame: 0,
             had_turns: false,
@@ -927,10 +937,25 @@ impl AgentPane {
             return (s.starting > 0).then(|| "starting…".to_owned());
         }
         let t = s.turns.iter().rev().find(|t| !t.done && s.live.contains_key(&t.id))?;
-        Some(t.events.iter().rev().find(|e| e.kind == "tool").map_or("thinking…".to_owned(), |e| match edit_target(&e.text) {
-            Some(f) => format!("editing {}", f.rsplitn(3, '/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/")),
-            None => format!("working · {}", e.text.split(" · ").next().unwrap_or("")),
-        }))
+        Some(running::doing(&t.events))
+    }
+
+    /// The count of agents running, which opens the list of them. A click on
+    /// one brings the thread back if it was put away and goes to that run.
+    fn running_menu(&mut self, ui: &mut egui::Ui, word: &str) {
+        let rows = {
+            let s = self.st.lock().unwrap();
+            running::rows(&s.turns, &s.live)
+        };
+        match running::menu(ui, word, &rows) {
+            Some(running::Act::Go(id)) => {
+                self.thread_folded = false;
+                self.go_turn = Some(id);
+                ui.ctx().request_repaint();
+            }
+            Some(running::Act::Stop(id)) => self.stop_turn = Some(id),
+            None => {}
+        }
     }
 
     /// Type `text` into the prompt for the person to read and send.
@@ -1765,7 +1790,7 @@ impl AgentPane {
         let going = live.len() + starting;
 
         let (mut stop_all, mut reload) = (false, false);
-        let mut stop: Option<String> = None;
+        let mut stop: Option<String> = self.stop_turn.take();
         // New thread asked from inside a turn (the thread-too-long advice).
         let mut start_anew = false;
         // The message that never got its answer, for the new thread's box.
@@ -1804,7 +1829,8 @@ impl AgentPane {
             if !live.is_empty() || going > 0 {
                 theme::strip(ui, theme::TOOL_H, theme::bg(), |ui| {
                     ui.add_space(6.0);
-                    theme::state_mark(ui, theme::State::Active, &format!("{going} running"));
+                    theme::state_mark(ui, theme::State::Active, "");
+                    self.running_menu(ui, &format!("{going} running"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(4.0);
                         if !live.is_empty() {
@@ -1851,7 +1877,8 @@ impl AgentPane {
                     stop_all = theme::tool(ui, if narrow { "■ Stop runs" } else { "■ Stop this site's runs" }, "stops every agent run going in this site's thread - not other sites, not Exec, and not the app").clicked();
                 }
                 if going > 0 {
-                    theme::state_mark(ui, theme::State::Active, &format!("{going} running"));
+                    self.running_menu(ui, &format!("{going} running"));
+                    theme::state_mark(ui, theme::State::Active, "");
                 } else {
                     ui.label(RichText::new("idle").size(11.0).color(theme::hush()));
                 }
@@ -1941,17 +1968,26 @@ impl AgentPane {
             // stays stuck to the bottom, so what arrives lands there.
             let fresh = n_turns == 0 && !loading;
             let jump = self.jump_bottom && n_turns > 0 && !loading && auto == 0.0;
-            let mut area = egui::ScrollArea::vertical().id_salt(("agent-thread", self.ns())).stick_to_bottom(auto == 0.0 && !fresh).auto_shrink([false, false]);
+            // A run picked in the list of those running: its newest lines at the
+            // bottom of the thread, once the thread is back and drawn.
+            let go = if jump || loading { None } else { self.go_turn.as_ref().and_then(|id| self.turn_ends.get(id)).copied() };
+            let mut area = egui::ScrollArea::vertical().id_salt(("agent-thread", self.ns())).stick_to_bottom(auto == 0.0 && !fresh && go.is_none()).auto_shrink([false, false]);
             if auto != 0.0 {
                 area = area.vertical_scroll_offset((self.thread_off + auto).max(0.0));
                 ctx.request_repaint();
+            } else if let Some(end) = go {
+                self.go_turn = None;
+                area = area.vertical_scroll_offset((end + 12.0 - ui.available_height()).max(0.0));
+                ctx.request_repaint();
             }
+            self.turn_ends.clear();
             let out = area.show(ui, |ui| {
                 // The thread's width, measured once: one wide thing (a long
                 // path in a table) grows egui's layout for everything after it,
                 // so every card and bubble is pinned to this instead.
                 let tw = ui.available_width();
                 ui.set_width(tw);
+                let thread_top = ui.min_rect().top();
                 let s = self.st.lock().unwrap();
                 if loading {
                     ui.horizontal(|ui| {
@@ -2290,6 +2326,7 @@ impl AgentPane {
                             }
                         });
                     });
+                    self.turn_ends.insert(t.id.clone(), ui.min_rect().bottom() - thread_top);
                 }
                 // On an internal model, the end of the thread says the
                 // larger models do more. In the thread, not over the
@@ -2815,7 +2852,12 @@ impl AgentPane {
             // still shows here.
             if self.thread_folded || self.short_pane {
                 if let Some(w) = self.doing() {
-                    theme::state_mark(ui, theme::State::Active, &w);
+                    theme::state_mark(ui, theme::State::Active, "");
+                    let n = {
+                        let s = self.st.lock().unwrap();
+                        s.live.len() + s.starting
+                    };
+                    self.running_menu(ui, &if n > 1 { format!("{n} running") } else { w });
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 }
             }

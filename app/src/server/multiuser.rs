@@ -2052,6 +2052,17 @@ fn query_name(body: &[u8]) -> Option<&str> {
     if plain { std::str::from_utf8(name).ok() } else { None }
 }
 
+/// Why a console did not restart, for the log: the host's own words, which
+/// name a module, a language or a file and never a person's code. Restart
+/// only; any other query's answer can hold what someone wrote.
+fn restart_refusal(asked: &str, answer: &[u8]) -> Option<String> {
+    if asked != "restart" {
+        return None;
+    }
+    let said: String = String::from_utf8_lossy(answer).chars().map(|c| if c.is_control() { ' ' } else { c }).take(240).collect();
+    Some(said.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
 /// A query this server answered for the person goes into their own record
 /// (host/ledger.rs), written by their session as them: root never writes in
 /// a person's home, where a link could point the write anywhere. In the
@@ -2847,6 +2858,7 @@ fn forward(req: &mut Request, port: u16, token: &str, url: &str) -> Resp {
 /// `banner`, when given, goes into an HTML answer just before `</body>`.
 fn forward_body(req: &mut Request, port: u16, token: &str, url: &str, body: Vec<u8>, banner: Option<&str>) -> Resp {
     let method = req.method().as_str().to_owned();
+    let asked = if url == "/api/q" { query_name(&body).unwrap_or("").to_owned() } else { String::new() };
     let ctype = get_header(req, "Content-Type").map(str::to_owned);
     // X-Cove is how a session knows an upload came from Cove's own page
     // (server.rs refuses one without it). It was not passed on, so every
@@ -2906,6 +2918,11 @@ fn forward_body(req: &mut Request, port: u16, token: &str, url: &str, body: Vec<
     if let Some(b) = banner.filter(|_| html_answer) {
         let at = body.windows(7).rposition(|w| w.eq_ignore_ascii_case(b"</body>")).unwrap_or(body.len());
         body.splice(at..at, b.bytes());
+    }
+    if status >= 500 {
+        if let Some(why) = restart_refusal(&asked, &body) {
+            eprintln!("multiuser: a console did not restart: {why}");
+        }
     }
     let mut r = Response::from_data(body).with_status_code(status);
     for l in lines {
@@ -4297,6 +4314,15 @@ mod tests {
         }
         let long = format!(r#"{{"q":"{}"}}"#, "x".repeat(65));
         assert_eq!(query_name(long.as_bytes()), None);
+    }
+
+    #[test]
+    fn only_a_restart_says_why_it_failed() {
+        assert_eq!(restart_refusal("restart", b"env/Julia/1.11.7 has no R\n- its consoles are Julia").as_deref(), Some("env/Julia/1.11.7 has no R - its consoles are Julia"));
+        assert_eq!(restart_refusal("eval", b"secret"), None);
+        assert_eq!(restart_refusal("", b"secret"), None);
+        assert_eq!(restart_refusal("restart", b" \n"), None);
+        assert_eq!(restart_refusal("restart", "x".repeat(900).as_bytes()).map(|s| s.len()), Some(240));
     }
 
     #[test]
