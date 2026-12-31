@@ -1,0 +1,5 @@
+# The rendered page goes to _site/, and quarto preview serves that folder only.
+# Without this file it serves the whole project: .git, .cove and the source.
+project:
+  type: default
+  output-dir: _site

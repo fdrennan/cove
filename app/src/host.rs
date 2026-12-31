@@ -6469,6 +6469,25 @@ mod tests {
         }
     }
 
+    /// quarto preview of a lone file serves the file's whole folder, so a
+    /// self-hosted project gave out its .git and .cove (#1347, 2026-12-31). A
+    /// _quarto.yml with an output folder makes it serve that folder only.
+    #[test]
+    fn a_quarto_starter_serves_its_rendered_folder_only() {
+        let mut seen = 0;
+        for id in crate::project::starters::FOLDER_STARTERS {
+            let files = super::starter_files(id);
+            let text = |name: &str| files.iter().find(|(p, _)| *p == name).map_or("", |(_, b)| *b);
+            if !files.iter().any(|(p, b)| p.ends_with("run.sh") && b.contains("quarto preview")) {
+                continue;
+            }
+            seen += 1;
+            assert!(text("_quarto.yml").lines().any(|l| l == "  output-dir: _site"), "{id}: quarto preview would serve the whole project");
+            assert!(text(".gitignore").lines().any(|l| l == "_site/"), "{id}: the rendered pages would be committed");
+        }
+        assert!(seen >= 3, "only {seen} starters run quarto preview: this test looks in the wrong place");
+    }
+
     /// The language sets a starter's env.sh loads: env/r4.6_py3.13-release
     /// joins these two (manifests/combos.txt), env/Julia/1.11.7 the third.
     const NEEDS_SETS: &[(&str, &str)] = &[("python", "Python/3.13.15"), ("r", "R/4.6.1-bioc3.23"), ("julia", "Julia/1.11.7")];
