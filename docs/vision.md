@@ -115,3 +115,22 @@ Paths are under `app/src/`.
 - executable papers.
 
 They stay here as the direction.
+
+## Cove is the backend, and any interface is a client of it (Freddy, 2026-12-31)
+
+> Cove should remain independent of Marcescence. Both the conventional Cove web interface and the
+> immersive Marcescence interface should operate against the same persistent backend, permissions
+> and project state.
+
+Work begun in a headset goes on at a laptop, and somebody joins from a phone. So:
+
+- Identity, permissions, threads, agents, files, runs and releases belong to Cove. An interface
+  keeps none of them, and Cove never needs an interface to be up.
+- What a client needs is a call or a file Cove already uses itself, not a copy made for it.
+- What Cove keeps only in the browser is lost to every other client. The model and mode picked for
+  a project are the first of these (referral 1258).
+
+First client: marcescence.com's Projects page, which lists the owner's projects, reads and writes
+their threads, and stops a run. Its ROADMAP.md has the rooms and their order. It will want from
+Cove: pictures of a running page, logs and releases, creating a project, and sharing one thread
+between people.

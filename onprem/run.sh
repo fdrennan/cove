@@ -158,6 +158,17 @@ all_tests() {
     "$(cat "$state/build-commit" 2>/dev/null): $(grep -E '^(error|test .*FAILED|test result)' "$state/all-tests.log" | head -8 | tr '\n' ';' | cut -c1-700)"
 }
 
+# cargo keeps the incremental state of every version of Cove it ever built and
+# removes none: 26 of the 33 GB in the build folder on 2026-12-30 (#1354). A
+# folder no build has touched for three days belongs to an old version.
+prune_caches() {
+  local d
+  for d in "$target/onprem/incremental" "$state/test-target/debug/incremental"; do
+    [[ -d "$d" ]] || continue
+    find "$d" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
+  done
+}
+
 build() {
   notices
   # What this build compiles, named once, at its start: the commit, and
@@ -197,6 +208,7 @@ build() {
     cp "$out" "$bin.new" && mv "$bin.new" "$bin" && touch -r "$state/build-started" "$bin.stamp"
     log "built in $((SECONDS - t0))s"
     clear_paused
+    prune_caches
     build_web
     return 0
   fi

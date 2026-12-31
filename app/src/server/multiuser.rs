@@ -1460,7 +1460,13 @@ fn on_behalf(ctx: &Ctx, owner: &str, id: &str, body: &[u8]) -> Option<Resp> {
     let answer = answer_on_behalf(ctx, owner, id, &q)?;
     Some(match answer {
         Ok(v) => Response::from_data(v.to_string().into_bytes()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
-        Err(e) => Response::from_data(e.into_bytes()).with_status_code(500),
+        Err(e) => {
+            let asked = query_name(body).unwrap_or("");
+            if let Some(why) = refusal_words(asked, e.as_bytes()) {
+                eprintln!("multiuser: {asked} refused: {why}");
+            }
+            Response::from_data(e.into_bytes()).with_status_code(500)
+        }
     })
 }
 
@@ -2052,11 +2058,12 @@ fn query_name(body: &[u8]) -> Option<&str> {
     if plain { std::str::from_utf8(name).ok() } else { None }
 }
 
-/// Why a console did not restart, for the log: the host's own words, which
-/// name a module, a language or a file and never a person's code. Restart
-/// only; any other query's answer can hold what someone wrote.
-fn restart_refusal(asked: &str, answer: &[u8]) -> Option<String> {
-    if asked != "restart" {
+/// Why a query was refused, for the log: the host's own words, which name a
+/// module, a site, an account rule or a file and never a person's code. These
+/// three only (a console that did not restart, a site not made, an agent not
+/// started); any other query's answer can hold what someone wrote.
+fn refusal_words(asked: &str, answer: &[u8]) -> Option<String> {
+    if !["restart", "create_domain", "agent_run"].contains(&asked) {
         return None;
     }
     let said: String = String::from_utf8_lossy(answer).chars().map(|c| if c.is_control() { ' ' } else { c }).take(240).collect();
@@ -2920,8 +2927,8 @@ fn forward_body(req: &mut Request, port: u16, token: &str, url: &str, body: Vec<
         body.splice(at..at, b.bytes());
     }
     if status >= 500 {
-        if let Some(why) = restart_refusal(&asked, &body) {
-            eprintln!("multiuser: a console did not restart: {why}");
+        if let Some(why) = refusal_words(&asked, &body) {
+            eprintln!("multiuser: {asked} refused: {why}");
         }
     }
     let mut r = Response::from_data(body).with_status_code(status);
@@ -4317,12 +4324,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_restart_says_why_it_failed() {
-        assert_eq!(restart_refusal("restart", b"env/Julia/1.11.7 has no R\n- its consoles are Julia").as_deref(), Some("env/Julia/1.11.7 has no R - its consoles are Julia"));
-        assert_eq!(restart_refusal("eval", b"secret"), None);
-        assert_eq!(restart_refusal("", b"secret"), None);
-        assert_eq!(restart_refusal("restart", b" \n"), None);
-        assert_eq!(restart_refusal("restart", "x".repeat(900).as_bytes()).map(|s| s.len()), Some(240));
+    fn only_the_hosts_own_refusals_say_why() {
+        assert_eq!(refusal_words("restart", b"env/Julia/1.11.7 has no R\n- its consoles are Julia").as_deref(), Some("env/Julia/1.11.7 has no R - its consoles are Julia"));
+        assert_eq!(refusal_words("create_domain", b"a.ndexr.io already exists").as_deref(), Some("a.ndexr.io already exists"));
+        assert_eq!(refusal_words("agent_run", b"say what you want done").as_deref(), Some("say what you want done"));
+        assert_eq!(refusal_words("eval", b"secret"), None);
+        assert_eq!(refusal_words("", b"secret"), None);
+        assert_eq!(refusal_words("restart", b" \n"), None);
+        assert_eq!(refusal_words("restart", "x".repeat(900).as_bytes()).map(|s| s.len()), Some(240));
     }
 
     #[test]
