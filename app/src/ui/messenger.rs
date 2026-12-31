@@ -9,6 +9,7 @@ pub(crate) mod chats;
 pub(crate) mod look;
 pub(crate) mod media;
 pub(crate) mod people;
+pub(crate) mod pictures;
 pub(crate) mod referrals;
 pub(crate) mod requests;
 
@@ -128,6 +129,8 @@ impl Shared {
 pub struct Messenger {
     /// The rail's "More" was pressed: app.rs opens the earlier window.
     pub more: bool,
+    /// Their own picture was pressed: app.rs opens the Account page.
+    pub account: bool,
     close: bool,
     tab: Tab,
     shared: Shared,
@@ -143,6 +146,7 @@ impl Messenger {
         let net = Net { backend, ctx: ctx.clone(), note: Default::default(), dirty: Arc::new(AtomicBool::new(true)) };
         Messenger {
             more: false,
+            account: false,
             close: false,
             tab: Tab::Chats,
             shared: Shared { net, inbox: Default::default(), chat: String::new(), go: None },
@@ -187,6 +191,7 @@ impl Messenger {
                 *slot.lock().unwrap() = Some(r.map(|i| (chat, i)));
             });
         }
+        pictures::fetch(ctx, &self.shared.net.backend);
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(POLL));
     }
 
@@ -291,7 +296,10 @@ impl Messenger {
             match inbox {
                 Some(i) if !i.me.is_empty() => {
                     let who = format!("Signed in as {}{}", i.me, if i.admin { " · ndexr admin" } else { "" });
-                    look::avatar(ui, &i.me, 38.0, true).on_hover_text(who);
+                    let me = look::avatar(ui, &i.me, 38.0, true).interact(egui::Sense::click());
+                    if me.on_hover_text(format!("{who}\nyour account and profile picture")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.account = true;
+                    }
                 }
                 Some(_) => {
                     ui.hyperlink_to("Name?", "https://console.ndexr.io/").on_hover_text("Pick a username at console.ndexr.io so people can find you");

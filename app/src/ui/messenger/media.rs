@@ -116,7 +116,7 @@ impl Got {
 
 /// A picture's pixels, no side longer than `max` (a phone's 4000 px photo
 /// would be 64 MB on the GPU).
-fn decode(bytes: &[u8], max: u32) -> Option<egui::ColorImage> {
+pub(super) fn decode(bytes: &[u8], max: u32) -> Option<egui::ColorImage> {
     let img = image::load_from_memory(bytes).ok()?;
     let img = if img.width() > max || img.height() > max { img.thumbnail(max, max) } else { img };
     let rgba = img.to_rgba8();

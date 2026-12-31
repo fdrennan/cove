@@ -72,6 +72,42 @@ pub enum Query {
     /// (operator, 2026-12-17: "approve immediately ... if approved
     /// automatically do it (no agent in the approval process at all)").
     RequestApprove { id: i64 },
+    /// The profile pictures of these usernames (at most `PICTURES_MAX`), for
+    /// those the viewer may see.
+    Pictures { who: Vec<String> },
+    /// The viewer's own picture, from any image file (base64).
+    PictureChoose { data: String },
+    /// Drop the picture they chose: back to Google's, or to their initials.
+    PictureDrop { google: bool },
+}
+
+/// Most pictures one question asks for.
+pub const PICTURES_MAX: usize = 40;
+/// Largest file taken as a profile picture.
+pub const PICTURE_MAX: usize = 15 << 20;
+
+/// Where a profile picture comes from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureFrom {
+    /// The person chose it in Cove.
+    Chosen,
+    /// Google's, from their sign-in.
+    Google,
+    /// None: Cove draws their initials.
+    #[default]
+    Initials,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Picture {
+    pub who: String,
+    /// A square JPEG, base64; "" for initials.
+    pub data: String,
+    pub from: PictureFrom,
+    /// The viewer's own only: Google has one to go back to.
+    pub google: bool,
 }
 
 /// Whether Cove can carry out request `trying` on an admin's yes alone.

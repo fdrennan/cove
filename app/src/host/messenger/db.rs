@@ -265,6 +265,38 @@ pub fn find(email: &str, text: &str) -> Result<Vec<Person>, String> {
     })
 }
 
+/// One account as a picture is looked up by it.
+pub struct Face {
+    pub username: String,
+    pub email: String,
+    /// The address Google gave at their last sign-in with it, or "".
+    pub google: String,
+}
+
+/// Those of `who` (lower-case usernames) whose picture `email` may see: the
+/// people they may find, and those already in their chats and groups.
+pub fn faces(email: &str, who: &[String]) -> Result<Vec<Face>, String> {
+    with(|c| {
+        Ok(c.query(
+            "select u.username, lower(u.email), \
+                    coalesce((select l.picture from logins l where lower(l.email) = lower(u.email) and l.picture <> '' order by l.time desc limit 1), '') \
+             from ndexr_users u \
+             where u.username <> '' and lower(u.username) = any($2) \
+               and (people_can($1, u.email, 'find') \
+                    or exists (select 1 from connections n where n.status = 'accepted' \
+                                 and (lower(n.from_email), lower(n.to_email)) in (($1, lower(u.email)), (lower(u.email), $1))) \
+                    or exists (select 1 from direct_messages d where d.to_group is null \
+                                 and (lower(d.from_email), lower(d.to_email)) in (($1, lower(u.email)), (lower(u.email), $1))) \
+                    or exists (select 1 from people_group_members a join people_group_members b on b.group_id = a.group_id \
+                                 where lower(a.email) = $1 and lower(b.email) = lower(u.email) and a.status = 'member' and b.status = 'member'))",
+            &[&email, &who],
+        )?
+        .iter()
+        .map(|r| Face { username: r.get(0), email: r.get(1), google: r.get(2) })
+        .collect())
+    })
+}
+
 // ── Writes ────────────────────────────────────────────────────────────────────
 
 /// Who `chat` is for a message from `email`: (to_email, to_group), or why

@@ -93,12 +93,21 @@ pub fn initials(who: &str) -> String {
     }
 }
 
-/// Initials in a coloured circle of diameter `d` at `center`, a green dot when live.
+/// `who`'s picture in a circle of diameter `d` at `center`, or their initials
+/// in a colour of their own; a green dot when live.
 pub fn paint_avatar(ui: &Ui, center: Pos2, d: f32, who: &str, live: bool, group: bool) {
     let p = ui.painter();
-    p.circle_filled(center, d / 2.0, tint(who));
-    let label = if group { "#".to_owned() } else { initials(who) };
-    p.text(center, Align2::CENTER_CENTER, label, FontId::proportional(d * 0.38), Color32::WHITE);
+    match if group { None } else { super::pictures::of(ui.ctx(), who) } {
+        Some(pic) => {
+            let r = Rect::from_center_size(center, Vec2::splat(d));
+            egui::Image::from_texture((pic, r.size())).corner_radius((d / 2.0).round() as u8).paint_at(ui, r);
+        }
+        None => {
+            p.circle_filled(center, d / 2.0, tint(who));
+            let label = if group { "#".to_owned() } else { initials(who) };
+            p.text(center, Align2::CENTER_CENTER, label, FontId::proportional(d * 0.38), Color32::WHITE);
+        }
+    }
     if live {
         let c = center + Vec2::splat(d * 0.35);
         p.circle_filled(c, d * 0.14, pane());

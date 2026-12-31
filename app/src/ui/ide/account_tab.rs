@@ -20,6 +20,7 @@ use crate::backend::Backend;
 use crate::ui::kit::icons::Glyph;
 use crate::ui::kit::{bar, theme};
 
+mod picture;
 mod record;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -46,6 +47,7 @@ pub struct AccountPane {
     machine_asked: bool,
     /// Your record: what this person did in Cove (record.rs).
     record: record::RecordPane,
+    picture: picture::PicturePane,
     /// What a card asked the app to open (app.rs account_view takes it).
     pub want: Option<Want>,
 }
@@ -236,6 +238,10 @@ impl AccountPane {
             // should look like a dashboard"): who, then the numbers, then the
             // cards two by two where there is room.
             links(ui, &v);
+            if let Some(me) = v.username.as_deref().filter(|u| !u.is_empty()) {
+                self.picture.show(ui, ctx, backend, me);
+                ui.add_space(GAP);
+            }
             tiles(ui, &v);
             ui.add_space(GAP);
             let wide = ui.available_width() > 1000.0;
@@ -797,10 +803,7 @@ fn cell_state(v: &AccountView) -> (String, Color32) {
 /// Who you are, in the page's head: a monogram, your name, your role.
 fn who(ui: &mut egui::Ui, v: &AccountView) {
     let name = v.username.clone().unwrap_or_else(|| v.email.split('@').next().unwrap_or("").to_owned());
-    let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
-    ui.painter().circle_filled(r.center(), 14.0, theme::primary());
-    let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, initial, theme::display(14.0), theme::bg());
+    crate::ui::messenger::look::avatar(ui, &name, 28.0, false);
     ui.label(RichText::new(&name).font(theme::display(16.0)).color(theme::text_strong())).on_hover_text(&v.email);
     if v.is_admin {
         badge(ui, "Admin", theme::amber());

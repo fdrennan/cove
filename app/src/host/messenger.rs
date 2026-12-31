@@ -7,6 +7,7 @@
 
 pub(crate) mod db;
 pub(crate) mod env;
+pub(crate) mod picture;
 pub(crate) mod platform;
 
 use serde_json::Value;
@@ -45,6 +46,9 @@ pub fn answer(owner: &str, q: &Query) -> Result<Value, String> {
         Query::RequestApprove { id } => v(serde_json::to_value(approve(owner, *id))),
         Query::RequestStatus { id, status } => v(serde_json::to_value(db::request_status(email, *id, status)?)),
         Query::RequestSeen { id } => v(serde_json::to_value(db::request_seen(email, *id)?)),
+        Query::Pictures { who } => v(serde_json::to_value(picture::pictures(email, who)?)),
+        Query::PictureChoose { data } => v(serde_json::to_value(picture::choose(email, data)?)),
+        Query::PictureDrop { google } => v(serde_json::to_value(picture::drop_choice(email, *google)?)),
         Query::RequestFix { id } => v(serde_json::to_value(fix(owner, email, *id)?)),
     }
 }

@@ -38,7 +38,7 @@ const READS: &[&str] = &[
 ];
 
 /// Messages' questions that only read.
-const MESSENGER_READS: &[&str] = &["inbox", "find", "file", "referrals", "requests", "request_seen"];
+const MESSENGER_READS: &[&str] = &["inbox", "find", "file", "referrals", "requests", "request_seen", "pictures"];
 
 /// Fields never written to the record: what a person wrote or keeps secret.
 const HIDDEN: &[&str] = &[

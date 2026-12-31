@@ -2291,6 +2291,10 @@ impl App {
             self.messages_open = false;
             self.inbox.open = true;
         }
+        if std::mem::take(&mut m.account) {
+            self.messages_open = false;
+            self.mode = Mode::Account;
+        }
         if !self.messages_open {
             return;
         }
