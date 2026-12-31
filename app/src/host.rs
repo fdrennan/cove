@@ -6451,6 +6451,24 @@ mod tests {
         }
     }
 
+    /// One request for `/%FF` could end any Node project: decodeURIComponent
+    /// throws and nothing caught it (#1359, 2026-12-31). log.request swaps
+    /// such an address for one that is not there, so every Node starter calls
+    /// it before it reads req.url.
+    #[test]
+    fn a_node_starter_screens_the_address_before_reading_it() {
+        let shared = super::starter_files("_node");
+        let log = shared.iter().find(|(p, _)| *p == "log.js").unwrap().1;
+        assert!(log.contains("if (!readable(req.url)) req.url ="), "_node/log.js no longer screens the address");
+        for id in crate::project::starters::FOLDER_STARTERS {
+            let files = super::starter_files(id);
+            let Some((_, js)) = files.iter().find(|(p, _)| *p == "server.js") else { continue };
+            let (_, handler) = js.split_once("createServer(").unwrap_or_else(|| panic!("{id}: server.js starts no server"));
+            let screened = handler.find("log.request(req, res)").unwrap_or_else(|| panic!("{id}: no log.request"));
+            assert!(handler.find("req.url").is_none_or(|read| screened < read), "{id}: reads req.url before log.request");
+        }
+    }
+
     /// The language sets a starter's env.sh loads: env/r4.6_py3.13-release
     /// joins these two (manifests/combos.txt), env/Julia/1.11.7 the third.
     const NEEDS_SETS: &[(&str, &str)] = &[("python", "Python/3.13.15"), ("r", "R/4.6.1-bioc3.23"), ("julia", "Julia/1.11.7")];

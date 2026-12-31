@@ -24,17 +24,31 @@ function line(level, name, parts) {
   process.stdout.write(`${stamp} ${level.padEnd(7)} [${name}] ${text}\n`);
 }
 
+// "//" is no URL, "/%FF" is no text and "/%00" is no file name: new URL(),
+// decodeURIComponent() and fs.readFile() throw on them, and a throw nobody
+// catches ends the server.
+function readable(url) {
+  try {
+    return !decodeURIComponent(new URL(url, 'http://localhost').pathname).includes('\0');
+  } catch {
+    return false;
+  }
+}
+
 function child(name) {
   const l = { child };
   for (const level of Object.keys(LEVELS)) l[level.toLowerCase()] = (...parts) => line(level, name, parts);
   // One line per request when it finishes: method, path, status, time.
   // 5xx are ERROR, 4xx WARN; the health probes Cove sends every few seconds
-  // are TRACE, so they do not bury the rest.
+  // are TRACE, so they do not bury the rest. Call it before reading req.url:
+  // an address the server could not read becomes /unreadable-address, a page
+  // that is not there, and the log keeps what was asked for.
   l.request = (req, res) => {
     const t0 = process.hrtime.bigint();
+    const path = req.url.split('?')[0];
+    if (!readable(req.url)) req.url = '/unreadable-address';
     res.on('finish', () => {
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-      const path = req.url.split('?')[0];
       const level = res.statusCode >= 500 ? 'ERROR' : res.statusCode >= 400 ? 'WARN' : path === '/health' || path === '/__live' ? 'TRACE' : 'INFO';
       line(level, name, [`${req.method} ${path} ${res.statusCode} ${ms.toFixed(0)} ms`]);
     });
