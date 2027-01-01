@@ -231,7 +231,7 @@ cove_debug() {
         libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 }
     }
 
-    fn open(rows: u16, cols: u16) -> Result<(u32, Arc<Slot>), String> {
+    fn open(id: Option<u32>, rows: u16, cols: u16) -> Result<(u32, Arc<Slot>), String> {
         let ws = winsize(rows, cols);
         let (mut m, mut s) = (0, 0);
         // SAFETY: openpty fills two fds; we own them from here on.
@@ -294,7 +294,7 @@ cove_debug() {
         }
         let child = cmd.spawn().map_err(|e| format!("could not start bash: {e}"))?;
         let mut reader = master.try_clone().map_err(|e| e.to_string())?;
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = id.unwrap_or_else(|| NEXT.fetch_add(1, Ordering::Relaxed));
         let slot = Arc::new(Slot {
             t: Mutex::new(Term {
                 master,
@@ -348,12 +348,15 @@ cove_debug() {
         if let Some(s) = found {
             return Ok((id, s, false));
         }
+        if id == super::SIGN_IN {
+            return open(Some(id), rows, cols).map(|(id, s)| (id, s, true));
+        }
         let main = MAIN.load(Ordering::Relaxed);
         let live = terms().lock().unwrap().get(&main).cloned().filter(|s| s.t.lock().unwrap().alive);
         if let Some(s) = live {
             return Ok((main, s, true));
         }
-        let (id, s) = open(rows, cols)?;
+        let (id, s) = open(None, rows, cols)?;
         MAIN.store(id, Ordering::Relaxed);
         Ok((id, s, true))
     }
@@ -363,6 +366,10 @@ cove_debug() {
     /// gets the screen as it stands, `reset`.
     pub fn read(id: u32, offset: u64, rows: u16, cols: u16) -> Result<TermChunk, String> {
         let (rows, cols) = (rows.clamp(2, 500), cols.clamp(10, 1000));
+        // A reader part way through a sign-in that has gone does not start another.
+        if id == super::SIGN_IN && offset > 0 && !terms().lock().unwrap().contains_key(&id) {
+            return Err("that terminal has ended".into());
+        }
         let (id, slot, fresh) = get(id, rows, cols)?;
         let mut t = slot.t.lock().unwrap();
         if t.size != (rows, cols) {
@@ -433,7 +440,7 @@ cove_debug() {
 
         #[test]
         fn a_program_on_the_pty_has_a_terminal() {
-            let (id, _) = open(30, 100).unwrap();
+            let (id, _) = open(None, 30, 100).unwrap();
             // A tab that has never seen it (id 0) gets the screen, reset.
             let first = read(0, 0, 30, 100).unwrap();
             assert!(first.reset);
@@ -453,7 +460,7 @@ cove_debug() {
 
         #[test]
         fn the_terminal_says_what_program_it_is_running() {
-            let (id, _) = open(24, 80).unwrap();
+            let (id, _) = open(None, 24, 80).unwrap();
             let mut c = read(id, 0, 24, 80).unwrap();
             // The shell's own prompt first: nothing in front of it.
             let until = Instant::now() + Duration::from_secs(10);
@@ -480,7 +487,7 @@ cove_debug() {
         #[test]
         #[ignore]
         fn claude_draws_its_screen() {
-            let (id, _) = open(40, 120).unwrap();
+            let (id, _) = open(None, 40, 120).unwrap();
             write(id, "claude\r").unwrap();
             let mut screen = vt100::Parser::new(40, 120, 0);
             let mut off = 0;
@@ -558,6 +565,11 @@ fn color(c: vt100::Color, default: Color32) -> Color32 {
         }
     }
 }
+
+/// The terminal Claude's sign-in runs in, out of sight (setup/claude_signin.rs):
+/// its own, so it never types into the person's. A server older than this has
+/// no such terminal and answers with the person's.
+pub const SIGN_IN: u32 = u32::MAX;
 
 /// The long-lived token `claude setup-token` prints (sk-ant-oat…), read off
 /// the screen. It is ~108 characters, so in a narrow pane it runs past the
@@ -766,6 +778,35 @@ impl TermPane {
         (screen.rows(0, cols).collect(), cols)
     }
 
+    /// A terminal nobody sees, read and typed into by Cove (`pump`).
+    pub fn hidden(id: u32, size: (u16, u16)) -> Self {
+        let client = Client { screen: vt100::Parser::new(size.0, size.1, SCROLLBACK), id, ..Default::default() };
+        TermPane { st: Arc::new(Mutex::new(client)), size, ..Default::default() }
+    }
+
+    /// It has answered at least once.
+    pub fn started(&self) -> bool {
+        self.st.lock().unwrap().started
+    }
+
+    /// The terminal it is attached to.
+    pub fn id(&self) -> u32 {
+        self.st.lock().unwrap().id
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.st.lock().unwrap().error.clone()
+    }
+
+    /// Type `text`, then Enter as a key of its own: Claude Code takes a line
+    /// end that arrives with the text as part of what was pasted.
+    pub fn type_then_enter(&mut self, text: &str) {
+        let mut s = self.st.lock().unwrap();
+        s.out.extend(text.bytes());
+        s.after = b"\r".to_vec();
+        s.after_at = 0.0;
+    }
+
     /// End this terminal; the next frame starts a fresh one.
     pub fn restart(&mut self, backend: &Backend, ctx: &egui::Context) {
         let id = {
@@ -779,7 +820,8 @@ impl TermPane {
         }
     }
 
-    fn pump(&mut self, backend: &Backend, ctx: &egui::Context) {
+    /// One frame of reading and writing.
+    pub fn pump(&mut self, backend: &Backend, ctx: &egui::Context) {
         // Keys first, one write at a time so they arrive in order.
         if !self.writing.load(Ordering::Relaxed) {
             // A line held behind a ^C: timed from when the ^C has been

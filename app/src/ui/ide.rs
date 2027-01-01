@@ -5753,8 +5753,6 @@ impl Ide {
 
     /// Settings › Info's Type menu (dotcove.rs set_type), then the status
     /// again, so the strip and Settings show the new type at once.
-    /// Type a command into the Terminal and bring it forward (setup's
-    /// `claude setup-token`).
     /// Build & Run, or Debug: the file saved, then built and run in the
     /// Terminal (operator, 2026-12-01: "Run Source being less capable on rust
     /// and needing a proper alternative for its builds/debugging").
@@ -5766,22 +5764,11 @@ impl Ide {
         self.run_in_terminal(&format!("{cmd} {}", crate::api::shell_quote(path)));
     }
 
+    /// Type a command into the Terminal and bring it forward.
     pub fn run_in_terminal(&mut self, line: &str) {
         self.term.interrupt_then_line(line);
         self.view_term = true;
         self.bring(Tab::Viewer);
-    }
-
-    /// The token `claude setup-token` printed in the Terminal, if it is on screen.
-    pub fn terminal_oauth_token(&self) -> Option<String> {
-        let (rows, cols) = self.term.screen_rows();
-        crate::ui::ide::term::oauth_token_in(&rows, cols)
-    }
-
-    /// The sign-in link `claude setup-token` printed in the Terminal.
-    pub fn terminal_signin_link(&self) -> Option<String> {
-        let (rows, cols) = self.term.screen_rows();
-        crate::ui::ide::term::signin_link_in(&rows, cols)
     }
 
     /// A Run clicked in an agent's thread: the console it ran in comes

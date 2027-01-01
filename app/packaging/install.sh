@@ -119,6 +119,15 @@ mount_stack() {
   as_root env NDEXR_CVMFS_PROXY="$flag_proxy" https_proxy="$flag_proxy" HTTPS_PROXY="$flag_proxy" http_proxy="$flag_proxy" "$tmp/ndexr" install cvmfs --yes "$@"
 }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+# Whether the mounted stack has software for this processor. use.sh alone does
+# not say: it is there for every one, and on ARM64 the installer called the
+# stack mounted while it held an x86_64 tree only (2027-01-01).
+stack_has_cpu() {
+  for t in "/opt/ndexr/stack/$(uname -m)"-*; do
+    if [ -r "$t/use.sh" ]; then return 0; fi
+  done
+  return 1
+}
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-*)                  platform=darwin ;;
@@ -145,6 +154,7 @@ if [ "$flag_server" = yes ]; then
     mount_stack || fail "the stack was not mounted (above)"
   fi
   [ -r /opt/ndexr/stack/use.sh ] || fail "/opt/ndexr/stack has no use.sh after the mount"
+  stack_has_cpu || printf '    %sThe stack has no software for this processor yet (%s)%s: Cove comes from the feed, and R, Python and Julia are not included\n' "$r" "$(uname -m)" "$n"
   # The newest Cove sets the server up: the stack's, or the feed's while the
   # stack's module trails it (operator, 2026-11-27: a new server on the
   # stack's cove/0.1.30, with the feed at 0.1.33, showed every new person
@@ -311,6 +321,9 @@ if [ "$flag_front" = yes ] && [ "$platform" != darwin ]; then
   echo
 fi
 printf '    %sStart it%s       cove   %s(%s)%s\n' "$b" "$n" "$d" "$start" "$n"
+if [ "$platform" != darwin ] && [ -r /opt/ndexr/stack/use.sh ] && ! stack_has_cpu; then
+  stack_said="mounted, but it has no software for this processor yet ($(uname -m)): R, Python and Julia are not included"
+fi
 [ -n "$stack_said" ] && printf '    %sThe stack%s      %s\n' "$b" "$n" "$stack_said"
 printf '    %sIn a browser%s   https://cove.ndexr.io\n' "$b" "$n"
 printf '    %sSource%s         https://github.com/fdrennan/cove\n\n' "$b" "$n"

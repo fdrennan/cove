@@ -69,7 +69,8 @@ src/
     manage.rs      Connections mode       inbox.rs    Messages
     golive.rs      Go live: the window, the bar control, covering what is private
     recents.rs     the Recent menu        release.rs  a newer Cove, offered
-    setup.rs       first start            tour.rs     the walkthroughs
+    setup.rs       first start; setup/claude_signin.rs signs in to Claude
+    tour.rs        the walkthroughs
     learn.rs       learn.ndexr.io's bridge (ndexr.learn/1): anchors and events
     space.rs       a headset's 3D space (docs/space.md); drawn by web/space/space.js
     front/         the public face: showcase (slides), view (Visualization

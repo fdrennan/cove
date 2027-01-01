@@ -30,8 +30,8 @@
 //!            (credentials.ndexr.io/connect.r over claude_access.r) - and the
 //!            ways to connect their own: a key already on this computer (sent
 //!            only once they tick that they want it sent), their Pro/Max
-//!            subscription (Cove runs `claude setup-token` in the Terminal and
-//!            picks the token off the screen), or a pasted key. Or not now:
+//!            subscription (setup/claude_signin.rs: Cove runs `claude
+//!            setup-token` out of sight and takes the token it prints), or a pasted key. Or not now:
 //!            the free weekly commands on ndexr's shared Claude.
 //!   Stack    where R, Python and every module come from (operator,
 //!            2026-11-13: "cove.ndexr.io desktop version and server version
@@ -50,6 +50,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+mod claude_signin;
+use claude_signin::{Act, Connect, SignIn};
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke};
 use serde::{Deserialize, Serialize};
@@ -287,27 +290,6 @@ pub enum Done {
     Closed(Option<String>),
 }
 
-/// What "Start in the Terminal" types: Claude Code installed if it is missing,
-/// then its sign-in. One line, so it reads as one step in the Terminal.
-/// `type -P`, not `command -v`: the Terminal's RC defines a `claude` shell
-/// function while Claude Code is missing (ui/ide/term.rs), and `command -v`
-/// is true for a function, so the install was skipped (2026-11-27).
-const SETUP_TOKEN: &str = "unset -f claude 2>/dev/null; type -P claude >/dev/null || [ -x \"$HOME/.local/bin/claude\" ] || curl -fsSL https://claude.ai/install.sh | bash; PATH=\"$HOME/.local/bin:$PATH\" claude setup-token";
-
-/// Watching the Terminal for `claude setup-token`'s token.
-#[derive(Default)]
-struct Helper {
-    on: bool,
-    found: Option<String>,
-    /// The token last sent to connect: a found token is connected at once, and
-    /// once only (operator, 2026-12-16: "when we paste and parse its good -
-    /// take it and run with it and dont ask the user anything else").
-    tried: Option<String>,
-    /// The sign-in link claude printed, once it is on the screen.
-    link: Option<String>,
-    started: f64,
-}
-
 pub struct Setup {
     /// What an agent's refused turn said about the person's Claude, when that
     /// is why Connect Claude is open: shown first, and the ways to connect
@@ -352,7 +334,12 @@ pub struct Setup {
     /// seconds of the window's time each time this step was first drawn.
     #[cfg(not(target_arch = "wasm32"))]
     found: Option<std::sync::Arc<std::sync::Mutex<Option<Vec<crate::host::account::FoundClaude>>>>>,
-    helper: Helper,
+    /// Signing in to Claude (claude_signin.rs), while it runs.
+    signin: SignIn,
+    /// The token last sent to connect: each is sent once, as soon as it is found.
+    tried: Option<String>,
+    /// Looked for a sign-in this tab left at Claude's page (`claude_signin::left`).
+    looked: bool,
     /// The Stack step: its setup or build job as the machine last told it,
     /// and when it and the settings were last asked.
     job: Arc<Mutex<JobView>>,
@@ -402,7 +389,9 @@ impl Default for Setup {
             consent: false,
             #[cfg(not(target_arch = "wasm32"))]
             found: None,
-            helper: Helper::default(),
+            signin: SignIn::default(),
+            tried: None,
+            looked: false,
             job: Default::default(),
             job_busy: Default::default(),
             job_asked: f64::NEG_INFINITY,
@@ -443,7 +432,6 @@ impl Setup {
         self.alone = false;
         self.reviewing = false;
         self.step = Step::Welcome;
-        self.helper = Helper::default();
         self.stack_asked = f64::NEG_INFINITY;
         self.job_asked = f64::NEG_INFINITY;
     }
@@ -481,7 +469,6 @@ impl Setup {
         self.open = true;
         self.alone = true;
         self.step = Step::Claude;
-        self.helper = Helper::default();
         self.asked_at = f64::NEG_INFINITY;
         let _ = ctx;
     }
@@ -557,7 +544,7 @@ impl Setup {
         }
     }
 
-    /// One frame: the dialog while open, the Terminal helper while it runs,
+    /// One frame: the dialog while open, Claude's sign-in while it runs,
     /// and requests to open from elsewhere.
     pub fn show(&mut self, ctx: &egui::Context, env: Env<'_>) -> Done {
         if WANT_CLAUDE.swap(false, Ordering::Relaxed) {
@@ -578,8 +565,12 @@ impl Setup {
         } else if self.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        if self.helper.on {
-            return self.helper_window(ctx, env);
+        if !std::mem::replace(&mut self.looked, true) && claude_signin::left() {
+            self.start_claude(ctx);
+            self.signin = SignIn::start(ctx);
+        }
+        if self.signin.on {
+            return self.signin_window(ctx, env);
         }
         if !self.open {
             return Done::Nothing;
@@ -1481,8 +1472,8 @@ impl Setup {
             }
         }
         // The ways to connect show in every state, installing and failed
-        // included: "Start in the Terminal" installs Claude Code itself
-        // (SETUP_TOKEN), and hiding them left a failed install with no way on.
+        // included: "Sign in to Claude" installs Claude Code itself
+        // (claude_signin.rs), and hiding them left a failed install with no way on.
         let own = status.as_ref().is_some_and(|s| s.as_ref().is_ok_and(ClaudeView::own)) && self.refused.is_none();
         if status.as_ref().is_some_and(|s| s.is_ok()) && !own {
             ui.add_space(4.0);
@@ -1555,17 +1546,12 @@ impl Setup {
                 });
             }
         }
-        // 2. Their subscription, through claude setup-token in Cove's terminal.
-        choice(ui, "Claude Pro or Max subscription", "Cove runs claude setup-token in its Terminal. You approve in the browser, and Cove picks up the token it prints - nothing to copy.", |ui| {
-            if ui.add_enabled(!busy, theme::primary_button("Start in the Terminal")).clicked() {
-                // Claude Code first if this person has none yet: Anthropic's
-                // installer, into ~/.local/bin, the same one Cove runs in the
-                // background. Typed bare, a server whose install had not
-                // finished (or not started) answered "claude: command not
-                // found" (operator, 2026-11-27, ndexrtesting.com: "says
-                // claude is not there").
-                env.ide.run_in_terminal(SETUP_TOKEN);
-                self.helper = Helper { on: true, started: ctx.input(|i| i.time), ..Default::default() };
+        // 2. Their subscription: claude setup-token, run out of sight.
+        choice(ui, "Claude Pro or Max subscription", "Sign in on Claude's own page, with any Claude account: it can have a different email from the one you use for Cove.", |ui| {
+            if ui.add_enabled(!busy, theme::primary_button("Sign in to Claude")).clicked() {
+                *self.note.lock().unwrap() = None;
+                self.tried = None;
+                self.signin = SignIn::start(ctx);
             }
         });
         // 3. Paste a key or token.
@@ -1610,9 +1596,6 @@ impl Setup {
         }
     }
 
-    // ── the Terminal helper ─────────────────────────────────────────────────
-    /// A small window over the Terminal while `claude setup-token` runs: what
-    /// to do, and the token, connected as soon as it is on the screen.
     /// A connect with no answer after 60 s - the reply lost to a server
     /// restart, as at 18:19:43 on 2026-11-27, when the connect itself had
     /// gone through at 18:19:04 - stops waiting and asks where things stand,
@@ -1630,113 +1613,58 @@ impl Setup {
         self.ask("status", String::new(), backend, ctx);
     }
 
-    fn helper_window(&mut self, ctx: &egui::Context, env: Env<'_>) -> Done {
+    /// Claude's sign-in, over everything, until it connects or is left.
+    fn signin_window(&mut self, ctx: &egui::Context, env: Env<'_>) -> Done {
         self.give_up_stuck(env.backend, ctx);
-        if self.helper.found.is_none() {
-            self.helper.found = env.ide.terminal_oauth_token();
-            // The link on screen now - a new run prints a new one.
-            self.helper.link = env.ide.terminal_signin_link();
-            ctx.request_repaint_after(std::time::Duration::from_millis(400));
-        }
-        let mut busy = self.changing.load(Ordering::Relaxed);
-        let connected = matches!(self.note.lock().unwrap().as_ref(), Some(Ok(_)));
-        // The token on screen is connected as soon as it is seen; a new one
-        // (a second setup-token run) is tried in its turn.
-        if let Some(t) = self.helper.found.clone() {
-            if !busy && !connected && self.helper.tried.as_ref() != Some(&t) {
-                self.helper.tried = Some(t.clone());
+        self.signin.tick(env.backend, ctx);
+        // The token is connected as soon as it is found (operator, 2026-12-16:
+        // "take it and run with it and dont ask the user anything else").
+        if let Some(t) = self.signin.token.clone() {
+            if !self.changing.load(Ordering::Relaxed) && self.tried.as_ref() != Some(&t) {
+                self.tried = Some(t.clone());
                 self.ask("connect", t, env.backend, ctx);
-                busy = true;
             }
         }
-        let mut close = false;
-        let mut back = false;
-        let w = 360.0f32.min(ctx.content_rect().width() - 24.0);
-        egui::Window::new(RichText::new("Connect your subscription").font(theme::display(14.0)))
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-18.0, -18.0])
-            .collapsible(false)
-            .resizable(false)
-            .default_width(w)
-            .frame(egui::Frame::window(&ctx.global_style()).fill(theme::surface_hi()).corner_radius(10).inner_margin(14))
+        let note = self.note.lock().unwrap().clone();
+        let connect = match &note {
+            _ if self.signin.token.is_none() => Connect::No,
+            _ if self.changing.load(Ordering::Relaxed) => Connect::Checking,
+            Some(Ok(_)) => Connect::Yes,
+            Some(Err(e)) => Connect::Refused(e),
+            None => Connect::Checking,
+        };
+        let connected = matches!(connect, Connect::Yes);
+        let act = theme::dialog(ctx, "cove-claude-signin")
             .show(ctx, |ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                let step = |ui: &mut egui::Ui, n: &str, done: bool, text: &str| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(if done { "✓" } else { n }).strong().color(if done { theme::ok() } else { theme::primary() }));
-                        ui.label(RichText::new(text).size(12.5).color(if done { theme::muted() } else { theme::text() }));
-                    });
-                };
-                let got = self.helper.found.is_some();
-                step(ui, "1", got || self.helper.link.is_some(), "In the Terminal, claude shows a sign-in link. Open it in your browser.");
-                if let (Some(link), false) = (&self.helper.link, got) {
-                    if ui.add(theme::primary_button("Open the sign-in page")).on_hover_text(link.as_str()).clicked() {
-                        crate::ui::kit::links::new_tab(ctx, link);
-                    }
-                }
-                step(ui, "2", got, "Approve in the browser. If it gives you a code, paste it back into the Terminal and press Enter.");
-                step(ui, "3", connected, "Cove spots the token claude prints and connects it.");
-                ui.add_space(4.0);
-                let found = self.helper.found.clone();
-                match (&found, connected) {
-                    (_, true) => {
-                        ui.label(RichText::new("Connected - your agent now runs on your subscription.").color(theme::ok()));
-                        if ui.add(theme::primary_button("Done")).clicked() {
-                            back = true;
-                        }
-                    }
-                    (Some(t), false) => {
-                        let masked = format!("{}…{}", &t[..t.len().min(14)], &t[t.len().saturating_sub(4)..]);
-                        if busy {
-                            ui.label(RichText::new(format!("Connecting your token {masked}")).color(theme::text_strong()));
-                            checking_line(ui, ctx, busy, &mut self.checking_since);
-                        } else {
-                            // Only after a refusal: the error shows below.
-                            ui.label(RichText::new(format!("Your token {masked} was not taken")).color(theme::text_strong()));
-                            if ui.add(theme::primary_button("Try again")).clicked() {
-                                self.helper.tried = None;
-                            }
-                        }
-                    }
-                    (None, false) => {
-                        ui.horizontal(|ui| {
-                            ui.add(crate::ui::kit::spinner::Spinner::new().size(12.0).color(theme::primary()));
-                            ui.label(RichText::new("Watching the Terminal for the token…").size(12.0).color(theme::muted()));
-                        });
-                        if self.helper.link.is_none() && ctx.input(|i| i.time) - self.helper.started > 25.0 {
-                            ui.label(RichText::new("No sign-in link? claude may not be installed here - Paste a key instead.").size(11.5).color(theme::text()));
-                        }
-                    }
-                }
-                if let Some(Err(e)) = self.note.lock().unwrap().as_ref() {
-                    ui.label(RichText::new(e).size(12.0).color(theme::alt()));
-                }
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    if !connected && ui.button("Back to setup").clicked() {
-                        back = true;
-                    }
-                    if ui.add(egui::Button::new(RichText::new("Close").color(theme::muted())).frame(false)).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if back {
-            self.helper.on = false;
-            self.open = true;
-            self.step = if connected && !self.alone { Step::Providers } else { Step::Claude };
-        } else if close {
-            self.helper.on = false;
-            self.open = false;
-            return Done::Closed(connected.then(|| "Claude connected".to_owned()));
+                ui.set_width(theme::dialog_width(ctx, 440.0));
+                let room = (ctx.content_rect().height() - 60.0).max(120.0);
+                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| self.signin.draw(ui, connect)).inner
+            })
+            .inner;
+        match self.signin.act(act, env.backend, ctx) {
+            Some(Act::Other) => {
+                self.signin.close(env.backend, ctx);
+                self.open = true;
+                self.step = Step::Claude;
+            }
+            Some(Act::Done) if !self.alone => {
+                self.signin.close(env.backend, ctx);
+                self.step = Step::Providers;
+            }
+            Some(_) => {
+                self.signin.close(env.backend, ctx);
+                self.open = false;
+                return Done::Closed(connected.then(|| "Claude connected".to_owned()));
+            }
+            None => {}
         }
         Done::Nothing
     }
 
-    /// Setup or its helper is on screen (app.rs hides the App tab's frame,
+    /// Setup or Claude's sign-in is on screen (app.rs hides the App tab's frame,
     /// which would swallow the pointer).
     pub fn covering(&self) -> bool {
-        self.open || self.helper.on
+        self.open || self.signin.on
     }
 }
 
