@@ -237,6 +237,35 @@ struct State {
     /// to send it again). Each goes once Cove answers (operator, 2026-11-22:
     /// "a restart is no longer scary with red text").
     resend: Vec<(String, Query, f64)>,
+    /// A model or mode picked here, on its way to the server, which keeps it
+    /// for the person's other windows (host/queue.rs `PICKED`).
+    pick_out: Option<crate::api::AgentPick>,
+    /// How many were picked here: an answer asked for before one is old.
+    pick_n: u64,
+    /// What the server last said was picked, and that for the bar to take.
+    pick_known: crate::api::AgentPick,
+    pick_in: Option<crate::api::AgentPick>,
+}
+
+impl State {
+    /// A model or a mode was picked in this window.
+    fn picked_here(&mut self, model: &str, mode: &str) {
+        let p = self.pick_out.get_or_insert_default();
+        if !model.is_empty() {
+            p.model = model.to_owned();
+        }
+        if !mode.is_empty() {
+            p.mode = mode.to_owned();
+        }
+        self.pick_n += 1;
+    }
+
+    /// The server's word on what is picked, asked for when `pick_n` was `n`.
+    fn picked_there(&mut self, p: Option<crate::api::AgentPick>, n: u64) {
+        let Some(p) = p.filter(|p| self.pick_n == n && *p != self.pick_known) else { return };
+        self.pick_known = p.clone();
+        self.pick_in = Some(p);
+    }
 }
 
 /// A failure that is Cove restarting (a release) or the network blinking, not
@@ -1281,7 +1310,7 @@ impl AgentPane {
     /// asked for while anything waits, and a turn the server started shown.
     fn poll_queue(&mut self, backend: &Backend, ctx: &egui::Context, domain: &str) {
         let now = ctx.input(|i| i.time);
-        let (due, look, behind, back) = {
+        let (due, look, behind, back, pick) = {
             let mut s = self.st.lock().unwrap();
             if s.loaded_for != domain || s.loading {
                 return;
@@ -1304,8 +1333,11 @@ impl AgentPane {
             if behind {
                 s.behind = false;
             }
-            (due, look, behind, s.refused.take())
+            (due, look, behind, s.refused.take(), s.pick_out.take())
         };
+        if let Some(p) = pick {
+            self.queue_op(backend, ctx, domain, "pick", String::new(), Some(crate::api::QueueAsk { model: p.model, mode: Some(p.mode), ..Default::default() }));
+        }
         if let Some((words, why)) = back {
             self.add_to_input(&words);
             self.dup_note = Some(why);
@@ -1324,7 +1356,8 @@ impl AgentPane {
     fn queue_op(&self, backend: &Backend, ctx: &egui::Context, domain: &str, op: &str, id: String, ask: Option<crate::api::QueueAsk>) {
         let (st, d, now) = (self.st.clone(), domain.to_owned(), ctx.input(|i| i.time));
         let list = op == "list";
-        let words = ask.as_ref().map(|a| a.text.clone());
+        let words = ask.as_ref().filter(|_| op == "add").map(|a| a.text.clone());
+        let picked = st.lock().unwrap().pick_n;
         backend.query(Query::AgentQueue { domain: d.clone(), op: op.to_owned(), id: id.clone(), ask }, ctx, move |r: Result<crate::api::QueueView, String>| {
             let mut s = st.lock().unwrap();
             if list {
@@ -1343,6 +1376,7 @@ impl AgentPane {
                         s.behind = true;
                     }
                     s.queue = v.asks;
+                    s.picked_there(v.pick, picked);
                 }
                 Err(e) => {
                     let Some(words) = words else { return };
@@ -2713,6 +2747,16 @@ impl AgentPane {
         // remain with whatever was used last for that site").
         let site = self.st.lock().unwrap().loaded_for.clone();
         let kept_id = egui::Id::new(("agent-model-for", site));
+        // Picked for it in another window, or by another client of its thread.
+        let there = self.st.lock().unwrap().pick_in.take();
+        if let Some(p) = there {
+            if usable(&p.model, NO_LOCAL.load(Ordering::Relaxed)) {
+                ui.ctx().data_mut(|d| d.insert_persisted(kept_id, p.model));
+            }
+            if let Some((m, _, _)) = MODES.iter().find(|(m, _, _)| *m == p.mode) {
+                self.mode = *m;
+            }
+        }
         let kept: Option<String> = ui.ctx().data_mut(|d| d.get_persisted(kept_id));
         self.model = kept.filter(|m| usable(m, NO_LOCAL.load(Ordering::Relaxed))).unwrap_or_else(default_model);
         let named = model_name(&self.model);
@@ -2802,6 +2846,7 @@ impl AgentPane {
                     model_menu(ui, &mut self.model);
                     if self.model != was {
                         let m = self.model.clone();
+                        self.st.lock().unwrap().picked_here(&m, "");
                         ui.ctx().data_mut(|d| d.insert_persisted(kept_id, m));
                     }
                 })
@@ -2820,6 +2865,7 @@ impl AgentPane {
             // Learn points at the modes (learn.rs): the picker while it is
             // shut, each mode while it is open.
             let mut items = Vec::new();
+            let was = self.mode;
             let picker = egui::ComboBox::from_id_salt(("agent-mode", self.ns()))
                 .width(if narrow { 52.0 } else { 70.0 })
                 .selected_text(RichText::new(mode).size(11.5))
@@ -2831,6 +2877,9 @@ impl AgentPane {
                     }
                 })
                 .response;
+            if self.mode != was {
+                self.st.lock().unwrap().picked_here("", self.mode);
+            }
             for (id, m) in [("agent.mode.ask", "ask"), ("agent.mode.plan", "plan"), ("agent.mode.auto", "build")] {
                 let at = items.iter().find(|(x, _)| *x == m).map_or(picker.rect, |(_, r)| *r);
                 crate::ui::tour::mark(ui, id, at);

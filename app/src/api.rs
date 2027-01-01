@@ -284,7 +284,8 @@ pub enum Query {
     /// Messages waiting for the run going in the domain's thread
     /// (host/queue.rs). The server keeps them and starts them, so a closed
     /// window loses none: `op` "list", "add" (`ask`), "drop", "up", "down" or
-    /// "now" (beside the run going) on message `id`. Answers a `QueueView`.
+    /// "now" (beside the run going) on message `id`. "pick" keeps `ask`'s
+    /// model and mode as the thread's choice. Answers a `QueueView`.
     AgentQueue {
         domain: String,
         op: String,
@@ -1454,6 +1455,17 @@ pub struct QueuedAsk {
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueueView {
     pub asks: Vec<QueuedAsk>,
+    /// What the person last picked in this thread, in any window.
+    #[serde(default)]
+    pub pick: Option<AgentPick>,
+}
+
+/// The model and mode picked for a project's thread; "" is not picked.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentPick {
+    pub model: String,
+    pub mode: String,
 }
 
 /// The answer to `Query::AgentThreads`: the threads, newest first, and for

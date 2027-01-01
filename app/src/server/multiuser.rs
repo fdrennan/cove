@@ -1998,7 +1998,7 @@ fn answer_on_behalf(ctx: &Ctx, owner: &str, id: &str, q: &crate::api::Query) -> 
             if !theirs {
                 Err(not_yours(&d))
             } else {
-                crate::host::queue::answer(&queue_dir(), owner, &d, op, id, ask.clone()).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                crate::host::queue::platform_answer(&queue_dir(), owner, &d, op, id, ask.clone()).and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
             }
         }
         Query::AgentPoll { id: run, offset } => {

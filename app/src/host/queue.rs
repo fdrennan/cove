@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{QueueAsk, QueueView, QueuedAsk};
+use crate::api::{AgentPick, QueueAsk, QueueView, QueuedAsk};
 
 /// Where a message's words go in its prompt (`QueueAsk::wrap`).
 pub const ASK: &str = crate::api::QUEUE_ASK;
@@ -188,8 +188,74 @@ pub fn answer(dir: &Path, owner: &str, domain: &str, op: &str, id: &str, ask: Op
                 .iter()
                 .map(|a| QueuedAsk { id: a.ask.id.clone(), text: a.ask.text.clone(), at: a.at, starting: a.now || held.contains(&a.ask.id), error: a.error.clone() })
                 .collect(),
+            pick: None,
         })
     })?
+}
+
+/// What each person last picked in a thread, in the thread's own folder:
+/// `{"<owner>": {"model": "...", "mode": "..."}}`. Another client of the
+/// thread reads it, and changes it by putting a whole new file in its place
+/// (referral #1258). Per person: on a shared project nobody else's pick
+/// turns a person's Ask into Auto.
+const PICKED: &str = "picked.json";
+
+fn picks(td: &Path) -> std::collections::BTreeMap<String, AgentPick> {
+    std::fs::read(td.join(PICKED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Keep what `owner` picked; an empty field leaves what was kept. A thread
+/// with no folder yet keeps nothing: the platform makes it, with the
+/// permissions its runs need, when the first one starts.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn keep_pick(td: &Path, owner: &str, said: AgentPick) -> Result<(), String> {
+    use std::io::Write;
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mode_ok = said.mode.is_empty() || crate::project::modes::MODES.iter().any(|(m, _, _)| *m == said.mode);
+    if !mode_ok || said.model.len() > 200 || said.model.chars().any(char::is_control) {
+        return Err("not a model and mode Cove has".to_owned());
+    }
+    if !td.is_dir() {
+        return Ok(());
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = picks(td);
+    let was = all.get(owner).cloned().unwrap_or_default();
+    let is = AgentPick {
+        model: if said.model.is_empty() { was.model.clone() } else { said.model },
+        mode: if said.mode.is_empty() { was.mode.clone() } else { said.mode },
+    };
+    if is == was {
+        return Ok(());
+    }
+    all.insert(owner.to_owned(), is);
+    let e = |e: std::io::Error| format!("the model and mode could not be kept: {e}");
+    let json = serde_json::to_vec_pretty(&all).map_err(|x| x.to_string())?;
+    // A new file, never one already there: root writes in a folder that is
+    // not root's, and a link left under this name would be written through.
+    let new = td.join(".picked.new");
+    let _ = std::fs::remove_file(&new);
+    std::fs::File::options().create_new(true).write(true).open(&new).and_then(|mut f| f.write_all(&json)).map_err(e)?;
+    std::fs::rename(&new, td.join(PICKED)).map_err(e)
+}
+
+/// `answer` for a thread on the platform, with what `owner` last picked in
+/// it. Exec's thread has no pick: finding its folder asks the platform's R.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn platform_answer(dir: &Path, owner: &str, domain: &str, op: &str, id: &str, ask: Option<QueueAsk>) -> Result<QueueView, String> {
+    let domain = domain.trim().to_ascii_lowercase();
+    let td = Path::new(super::HOST_RUNS).join("_domain").join(&domain);
+    let mut v = if op == "pick" {
+        // First, as it refuses what is not a person and a thread.
+        let v = answer(dir, owner, &domain, "list", "", None)?;
+        let a = ask.unwrap_or_default();
+        keep_pick(&td, owner, AgentPick { model: a.model, mode: a.mode.unwrap_or_default() })?;
+        v
+    } else {
+        answer(dir, owner, &domain, op, id, ask)?
+    };
+    v.pick = picks(&td).remove(owner);
+    Ok(v)
 }
 
 /// Whether run `id` is the turn holding these words: the platform's thread
@@ -524,6 +590,22 @@ mod tests {
         step(&d.0, &path, &th).unwrap();
         step(&d.0, &path, &th).unwrap();
         assert_eq!(th.asked_all().len(), 3);
+    }
+
+    #[test]
+    fn a_pick_is_kept_per_person_in_the_threads_folder() {
+        let d = dir("picked");
+        let p = |model: &str, mode: &str| AgentPick { model: model.into(), mode: mode.into() };
+        keep_pick(&d.0, "sam", p("sub-opus", "ask")).unwrap();
+        assert!(!d.0.exists(), "a thread with no folder is not given one");
+        std::fs::create_dir_all(&d.0).unwrap();
+        keep_pick(&d.0, "sam", p("sub-opus", "ask")).unwrap();
+        keep_pick(&d.0, "ann", p("", "build")).unwrap();
+        keep_pick(&d.0, "sam", p("sub-sonnet", "")).unwrap();
+        assert_eq!(picks(&d.0).remove("sam"), Some(p("sub-sonnet", "ask")), "one field leaves the other");
+        assert_eq!(picks(&d.0).remove("ann"), Some(p("", "build")), "nobody else's changes");
+        assert!(keep_pick(&d.0, "sam", p("", "everything")).is_err());
+        assert!(keep_pick(&d.0, "sam", p("a\nb", "")).is_err());
     }
 
     #[test]
