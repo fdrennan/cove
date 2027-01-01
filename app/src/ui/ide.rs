@@ -9917,6 +9917,8 @@ impl Ide {
             None
         } else if let Some(m) = crate::api::posit_mark(&text) {
             Some(crate::api::posit_mark_words(&text, m))
+        } else if !self.under.is_empty() && text == self.under {
+            Some(format!("{text} is your own domain. Type a name for a new project under it, like my-app"))
         } else if let Some(who) = held(&text).filter(|_| !hits.iter().any(|d| d.host == text)) {
             Some(format!("{text} is {who}'s - ask them to share it with you, or choose another name"))
         } else if hits.is_empty() && offers.is_empty() && !restorable && !offered.iter().any(|o| o.domain.contains(&text)) {
@@ -12886,6 +12888,11 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo], under: &str) -> Vec<String> 
     // offered as fire.<them>.ndexr.io, as the server requires (multiuser.rs
     // name_refusal; 2026-12-01, emmaarcheyea's fireindicators.ndexr.io).
     let person = own.is_some();
+    // Their own domain typed whole is not a new name, nor the start of one:
+    // mel.ndexr.io offered mel.mel.ndexr.io (2027-01-01).
+    if own.as_deref() == Some(t.as_str()) {
+        return Vec::new();
+    }
     if let Some(o) = &own {
         parents.retain(|p| p != o);
         parents.insert(0, o.clone());
@@ -13531,6 +13538,7 @@ mod tests {
         // A new account with no site yet, as the server names it.
         assert_eq!(new_domain_offers("exec", &[], "mel.ndexr.io"), vec!["exec.mel.ndexr.io"]);
         assert_eq!(new_domain_offers("exec.localhost", &[], "mel.ndexr.io"), vec!["exec.mel.ndexr.io"]);
+        assert!(new_domain_offers("mel.ndexr.io", &[], "mel.ndexr.io").is_empty(), "their own domain is not a new name");
         assert_eq!(super::local_offers("exec", &["mel.ndexr.io".to_owned()], &[]), vec!["exec.mel.ndexr.io"], "a cell or a signed-in desktop");
     }
 

@@ -87,6 +87,11 @@ pub fn misplaced(p: &StarterPolicy, host: &str, own: &[String]) -> Option<String
     if below(under) || own.iter().any(|d| below(d)) {
         return None;
     }
+    // Their own address, a new person's first try (2027-01-01): "mel.mel.ndexr.io"
+    // is no help to someone who typed mel.ndexr.io.
+    if host == under {
+        return Some(format!("{under} is your own domain, and a new project goes under it - like my-app.{under}"));
+    }
     let name = host.split('.').next().unwrap_or("");
     Some(format!("new projects go under your own domain - {name}.{under}"))
 }
@@ -187,7 +192,7 @@ mod tests {
         assert!(misplaced(&p, "fire-indicators.emmaarcheyea.ndexr.io", &own).is_none());
         assert!(misplaced(&p, "Fire-Indicators.EmmaArcheyea.ndexr.io.", &own).is_none());
         assert!(misplaced(&p, "maps.emma.example.org", &own).is_none(), "under a domain of hers");
-        assert!(misplaced(&p, "emmaarcheyea.ndexr.io", &own).is_some(), "her own domain itself is not a new project's name");
+        assert_eq!(misplaced(&p, "emmaarcheyea.ndexr.io", &own).as_deref(), Some("emmaarcheyea.ndexr.io is your own domain, and a new project goes under it - like my-app.emmaarcheyea.ndexr.io"));
         assert!(misplaced(&p, "xemmaarcheyea.ndexr.io", &own).is_some(), "a suffix that is not a label boundary");
         assert!(misplaced(&p, "fire.someoneelse.ndexr.io", &own).is_some());
         // An admin's policy has no `under`: any name.
