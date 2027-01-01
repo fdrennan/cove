@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2027-01-01 03:47Z · New projects are named under your own domain again: `name.username.ndexr.io`. People signed in to ndexr were offered `name.localhost`, which could not be published. Your cell and a desktop signed in to ndexr name them the same way
 - 2026-12-31 03:06Z · Profile pictures: people in Messages show the picture from their Google sign-in instead of initials. Choose your own on the Account page, or go back to your Google picture or your initials there
 - 2026-12-31 01:57Z · Click "2 running" in the agent's bar to see each agent at work: what it was asked, what it is doing and for how long. Click one to go to it in the thread, or stop it there. It works with the thread hidden too
 - 2026-12-30 23:56Z · When ndexr's own models are paused, the model menu shows them as disabled and says why. A message to one stays in the box instead of failing

@@ -1955,6 +1955,8 @@ pub struct Ide {
     /// Settings.domain), as the settings last said; None until they come.
     pub platform: Option<bool>,
     pub own_domains: Vec<String>,
+    /// The person's own ndexr domain (SettingsView.under).
+    pub under: String,
     /// The Logs tab's find box and its Errors-only switch: which lines show.
     log_find: String,
     log_errors: bool,
@@ -2537,6 +2539,7 @@ impl Ide {
             run_log_kind: 0,
             platform: None,
             own_domains: Vec::new(),
+            under: String::new(),
             log_find: String::new(),
             log_errors: false,
             app_status_at: f64::NEG_INFINITY,
@@ -11713,7 +11716,7 @@ impl Ide {
 
     /// The names a new project may take for what was typed.
     fn name_offers(&self, typed: &str, v: &[DomainInfo]) -> Vec<String> {
-        if self.on_platform() { new_domain_offers(typed, v) } else { local_offers(typed, &self.own_domains, v) }
+        if self.on_platform() { new_domain_offers(typed, v, &self.under) } else { local_offers(typed, &self.own_domains, v) }
     }
 
     /// The open file is what starts the project's own server: its language's
@@ -12858,7 +12861,9 @@ fn local_offers(typed: &str, domains: &[String], v: &[DomainInfo]) -> Vec<String
     out
 }
 
-fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
+/// `under`: the person's own domain as the server says it, "" for the operator
+/// (and for a server from before it was said: then the listing tells).
+fn new_domain_offers(typed: &str, v: &[DomainInfo], under: &str) -> Vec<String> {
     let t = typed.trim().trim_end_matches('.').to_ascii_lowercase();
     let label_ok = |l: &str| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !l.starts_with('-') && !l.ends_with('-');
     let labels: Vec<&str> = t.split('.').collect();
@@ -12875,6 +12880,7 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
         .find_map(|d| d.path.strip_prefix("/home/")?.split('/').next().map(str::to_owned))
         .filter(|u| u != "ubuntu" && label_ok(u))
         .map(|u| format!("{u}.ndexr.io"));
+    let own = if under.is_empty() { own } else { Some(under.to_owned()) };
     // A person (not the platform's listing): every new name goes under a site
     // of theirs - a full name of ndexr's own typed ("fire.ndexr.io") is
     // offered as fire.<them>.ndexr.io, as the server requires (multiuser.rs
@@ -12906,7 +12912,7 @@ fn new_domain_offers(typed: &str, v: &[DomainInfo]) -> Vec<String> {
     // (operator, 2026-11-19: "stories.box didnt show up with biomarker.ndexr.io
     // with it"). The words typed split into the new name and the start of the
     // site it goes under, the longest start first.
-    let mut under = parents.clone();
+    let mut under = parents.clone(); // every site of theirs, top ones first
     let mut below: Vec<String> = v.iter().map(|d| d.host.clone()).filter(|h| !under.contains(h)).collect();
     below.sort();
     under.extend(below);
@@ -13498,30 +13504,34 @@ mod tests {
     fn a_new_name_gets_the_persons_top_domains() {
         let d = |h: &str| -> DomainInfo { serde_json::from_value(serde_json::json!({ "host": h, "path": format!("/home/jamie/domains/{h}") })).unwrap() };
         let v = vec![d("jamie.ndexr.io"), d("suno.jamie.ndexr.io"), d("chocolate.ndexr.io")];
-        assert_eq!(new_domain_offers("studio", &v), vec!["studio.jamie.ndexr.io", "studio.chocolate.ndexr.io"]);
-        assert_eq!(new_domain_offers("studio.jam", &v), vec!["studio.jamie.ndexr.io"]);
+        assert_eq!(new_domain_offers("studio", &v, ""), vec!["studio.jamie.ndexr.io", "studio.chocolate.ndexr.io"]);
+        assert_eq!(new_domain_offers("studio.jam", &v, ""), vec!["studio.jamie.ndexr.io"]);
         // what exists is not offered again; a full new name is offered as typed
-        assert_eq!(new_domain_offers("suno", &v), vec!["suno.chocolate.ndexr.io"]);
+        assert_eq!(new_domain_offers("suno", &v, ""), vec!["suno.chocolate.ndexr.io"]);
         // a full name not under one of theirs: its first word, under theirs
-        assert_eq!(new_domain_offers("fire-indicators.ndexr.io", &v), vec!["fire-indicators.jamie.ndexr.io", "fire-indicators.chocolate.ndexr.io"]);
-        assert_eq!(new_domain_offers("x.koodle.io", &v)[0], "x.jamie.ndexr.io");
-        assert_eq!(new_domain_offers("x.suno.jamie.ndexr.io", &v), vec!["x.suno.jamie.ndexr.io"]);
-        assert!(new_domain_offers("bad name", &v).is_empty());
+        assert_eq!(new_domain_offers("fire-indicators.ndexr.io", &v, ""), vec!["fire-indicators.jamie.ndexr.io", "fire-indicators.chocolate.ndexr.io"]);
+        assert_eq!(new_domain_offers("x.koodle.io", &v, "")[0], "x.jamie.ndexr.io");
+        assert_eq!(new_domain_offers("x.suno.jamie.ndexr.io", &v, ""), vec!["x.suno.jamie.ndexr.io"]);
+        assert!(new_domain_offers("bad name", &v, "").is_empty());
         // Under a site that is not a top one: its start, after the new name.
         let bio = vec![d("jamie.ndexr.io"), d("biomarker.ndexr.io"), d("box.biomarker.ndexr.io")];
-        assert_eq!(new_domain_offers("stories.box", &bio), vec!["stories.box.biomarker.ndexr.io"]);
-        assert_eq!(new_domain_offers("stories.box.bio", &bio)[0], "stories.box.biomarker.ndexr.io");
-        assert_eq!(new_domain_offers("stories.bio", &bio), vec!["stories.biomarker.ndexr.io"]);
-        assert_eq!(new_domain_offers("stories.box.biomarker.ndexr.io", &bio), vec!["stories.box.biomarker.ndexr.io"]);
+        assert_eq!(new_domain_offers("stories.box", &bio, ""), vec!["stories.box.biomarker.ndexr.io"]);
+        assert_eq!(new_domain_offers("stories.box.bio", &bio, "")[0], "stories.box.biomarker.ndexr.io");
+        assert_eq!(new_domain_offers("stories.bio", &bio, ""), vec!["stories.biomarker.ndexr.io"]);
+        assert_eq!(new_domain_offers("stories.box.biomarker.ndexr.io", &bio, ""), vec!["stories.box.biomarker.ndexr.io"]);
         // their own <user>.ndexr.io is a parent before they have it
         let w = vec![d("chocolate.ndexr.io")];
-        assert_eq!(new_domain_offers("lab", &w), vec!["lab.jamie.ndexr.io", "lab.chocolate.ndexr.io"]);
+        assert_eq!(new_domain_offers("lab", &w, ""), vec!["lab.jamie.ndexr.io", "lab.chocolate.ndexr.io"]);
         // The platform's listing (the operator): ndexr.io first, then the owner folder's domain.
         let op = |h: &str, owner: &str| -> DomainInfo { serde_json::from_value(serde_json::json!({ "host": h, "path": format!("/home/ubuntu/ndexr/src/domains/{owner}/{h}") })).unwrap() };
         let all = vec![op("100days.ndexr.io", "drennanfreddy"), op("admin.ndexr.io", "fdrennan"), op("drennanfreddy.ndexr.io", "drennanfreddy")];
-        assert_eq!(&new_domain_offers("rix", &all)[..2], ["rix.ndexr.io", "rix.drennanfreddy.ndexr.io"]);
+        assert_eq!(&new_domain_offers("rix", &all, "")[..2], ["rix.ndexr.io", "rix.drennanfreddy.ndexr.io"]);
         let taken = vec![op("rix.ndexr.io", "drennanfreddy"), op("drennanfreddy.ndexr.io", "drennanfreddy")];
-        assert_eq!(new_domain_offers("rix", &taken)[0], "rix.drennanfreddy.ndexr.io");
+        assert_eq!(new_domain_offers("rix", &taken, "")[0], "rix.drennanfreddy.ndexr.io");
+        // A new account with no site yet, as the server names it.
+        assert_eq!(new_domain_offers("exec", &[], "mel.ndexr.io"), vec!["exec.mel.ndexr.io"]);
+        assert_eq!(new_domain_offers("exec.localhost", &[], "mel.ndexr.io"), vec!["exec.mel.ndexr.io"]);
+        assert_eq!(super::local_offers("exec", &["mel.ndexr.io".to_owned()], &[]), vec!["exec.mel.ndexr.io"], "a cell or a signed-in desktop");
     }
 
     #[test]

@@ -2221,6 +2221,9 @@ fn start_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str
         // Who signed in - the ndexr username the session's agent runs as
         // (host.rs agent_run), whatever account the session runs under.
         .env("COVE_OWNER", owner)
+        // Whose domain their projects are named under (host.rs names_under):
+        // their account cannot see that this is the platform.
+        .envs((crate::server::has_platform() && platform_uid() != Some(a.uid)).then(|| (crate::host::UNDER, format!("{owner}.ndexr.io"))))
         .env("COVE_SEED", seed)
         .env("COVE_TOKEN", &token)
         .env("COVE_UPDATE_SECS", "0")

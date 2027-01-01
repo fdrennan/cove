@@ -2024,6 +2024,12 @@ pub struct SettingsView {
     /// under `settings.domain` and start where they are.
     #[serde(default)]
     pub platform: bool,
+    /// The person's own ndexr domain, `<username>.ndexr.io` (host.rs
+    /// `names_under`): their new projects are named under it, in a browser, a
+    /// cell and a signed-in desktop alike. Empty for the operator, who names
+    /// sites straight under ndexr.io, and where there is no ndexr account.
+    #[serde(default)]
+    pub under: String,
     /// The name this Cove's server is reached at (the request's Host, or the
     /// proxy's X-Forwarded-Host): cove.example.org. Empty when reached by an
     /// address or as localhost.
@@ -2037,12 +2043,18 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    /// The domains new projects are named under, the primary first: the one
-    /// this Cove is reached at (`primary_domain`), then those passed in
-    /// Settings.domains. Empty: none - names are `<name>.localhost`.
+    /// The first of `domains`, "" when there is none.
+    pub fn primary(&self) -> String {
+        if self.under.is_empty() { primary_domain(&self.served_as) } else { self.under.clone() }
+    }
+
+    /// The domains new projects are named under, the primary first: the
+    /// person's own at ndexr (`under`), else the one this Cove is reached at
+    /// (`primary_domain`), then those passed in Settings.domains. Empty: none
+    /// - names are `<name>.localhost`.
     pub fn domains(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for d in std::iter::once(primary_domain(&self.served_as)).chain(self.settings.domains.iter().cloned()) {
+        for d in std::iter::once(self.primary()).chain(self.settings.domains.iter().cloned()) {
             let d = d.trim().trim_matches('.').to_ascii_lowercase();
             if !d.is_empty() && !out.contains(&d) {
                 out.push(d);

@@ -211,7 +211,7 @@ pub fn answer(q: &Query) -> Result<Value, String> {
                 "" => crate::project::starters::SHINY_CHAOS,
                 s => s,
             };
-            let starter = if crate::server::has_platform() { starter } else { crate::project::starters::off_platform(starter) };
+            let starter = if on_ndexr() { starter } else { crate::project::starters::off_platform(starter) };
             // The host decides, not the client's guess (`parent`, the folder
             // of the open project): every new project goes to one folder.
             let _ = parent;
@@ -1704,12 +1704,58 @@ pub fn stack_view() -> StackView {
     }
 }
 
+/// The domain `cove multiuser` names for a person's session on ndexr's
+/// platform, `<username>.ndexr.io` (multiuser.rs spawn).
+pub(crate) const UNDER: &str = "COVE_PROJECTS_UNDER";
+
+/// This Cove's projects are ndexr's to register, route and serve: the platform
+/// itself, or a person's session on it. `server::has_platform` is not the
+/// question: it is whether this account can READ the platform's checkout, and
+/// only the operator's can (/home/ubuntu is 0750). Every other person's
+/// session took itself for a computer of its own and offered exec.localhost
+/// (ellisonm656, 2027-01-01).
+pub(crate) fn on_ndexr() -> bool {
+    crate::server::has_platform() || std::env::var(UNDER).is_ok_and(|u| !u.is_empty())
+}
+
+/// The person's own ndexr domain, which new projects are named under: said by
+/// `cove multiuser`, by the cell, or by the last sign-in on this computer.
+/// Empty on the platform itself (the operator) and without an account.
+fn names_under() -> String {
+    let said = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    under_of(crate::server::has_platform(), said(UNDER), said("NDEXR_CELL_OWNER"), account::personal_domain)
+}
+
+fn under_of(platform: bool, session: Option<String>, cell: Option<String>, signed_in: fn() -> Option<String>) -> String {
+    if platform {
+        return String::new();
+    }
+    session.or_else(|| cell.map(|o| format!("{o}.ndexr.io"))).or_else(signed_in).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod under_tests {
+    #[test]
+    fn everybody_with_an_account_has_a_domain_of_their_own() {
+        let u = super::under_of;
+        fn none() -> Option<String> {
+            None
+        }
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(u(true, None, None, none), "", "the operator names sites under ndexr.io itself");
+        assert_eq!(u(false, s("mel.ndexr.io"), None, none), "mel.ndexr.io", "a session on the platform");
+        assert_eq!(u(false, None, s("mel"), none), "mel.ndexr.io", "a cell");
+        assert_eq!(u(false, None, None, || Some("mel.ndexr.io".into())), "mel.ndexr.io", "a desktop signed in");
+        assert_eq!(u(false, None, None, none), "", "nobody signed in: .localhost");
+    }
+}
+
 fn settings_view() -> SettingsView {
     let saved: Option<Settings> = std::fs::read(settings_file()).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()).map(Settings::one_module);
     let settings = saved.clone().unwrap_or_default();
     let stacks_here = stacks::PROFILES.iter().filter(|p| stacks::mounted(p)).map(|p| p.key.to_owned()).collect();
     let stack_in_use = stacks::chosen(&settings.stack_source).key.to_owned();
-    SettingsView { chosen: saved.is_some(), settings, stack: stack::view(), platform: crate::server::has_platform(), served_as: crate::server::served_as(), stacks_here, stack_in_use }
+    SettingsView { chosen: saved.is_some(), settings, stack: stack::view(), platform: on_ndexr(), under: names_under(), served_as: crate::server::served_as(), stacks_here, stack_in_use }
 }
 
 /// A session `cove multiuser` starts arrives with its environment and
@@ -3083,7 +3129,7 @@ include!(concat!(env!("OUT_DIR"), "/starter_files.rs"));
 /// from `language`, `kind` and `health`. The verbs come from
 /// templates/starters/_port and _<language>, never over a starter's own file.
 fn app_contract(laid: &mut Vec<(String, String)>, language: &str, kind: &str, health: &str) -> Result<(), String> {
-    app_contract_on(laid, language, kind, health, crate::server::has_platform())
+    app_contract_on(laid, language, kind, health, on_ndexr())
 }
 
 /// app_contract, for a Cove with ndexr's platform behind it or without. A
@@ -3365,6 +3411,9 @@ placed <- function(h, email, done = character()) {
       return(paste0(h, " is under ", up, ", which belongs to someone else - only its owner makes names under it"))
     }
   }
+  # Their username's own domain is theirs before anything registered it; one
+  # somebody else holds was refused above (2027-01-01).
+  if (nzchar(owner) && endsWith(h, paste0(".", tolower(owner), ".ndexr.io"))) return("")
   if (admin) return("")
   if (n <= 2L) return(paste0(h, ": a name of your own is bought from Projects first - type it there to see its price"))
   apex <- paste(tail(labels, 2L), collapse = ".")

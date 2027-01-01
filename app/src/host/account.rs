@@ -91,6 +91,25 @@ fn key_file() -> Option<PathBuf> {
     Some(base.join("ndexr/api_key"))
 }
 
+/// ~/.config/ndexr/personal-domain: the domain of whoever last signed in here,
+/// so that projects are named under it offline too.
+fn domain_file() -> Option<PathBuf> {
+    Some(key_file()?.with_file_name("personal-domain"))
+}
+
+/// The signed-in person's own domain; None when nobody is signed in here.
+pub fn personal_domain() -> Option<String> {
+    find_key()?;
+    let d = std::fs::read_to_string(domain_file()?).ok()?.trim().to_owned();
+    (!d.is_empty()).then_some(d)
+}
+
+/// `https://code.<personal domain>` (/v1/whoami) -> the domain.
+fn domain_of(cell: &str) -> Option<&str> {
+    let d = cell.strip_prefix("https://code.")?.trim_end_matches('/');
+    (d.contains('.') && d.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))).then_some(d)
+}
+
 fn valid(k: &str) -> bool {
     k.starts_with("ndxr_") && k.len() < 200 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -132,7 +151,13 @@ fn whoami(key: &str) -> Who {
         Ok(r) if r.status == 200 => {
             let v = r.text().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).unwrap_or_default();
             match v["email"].as_str() {
-                Some(e) => Who::Email(e.to_owned(), v["cell"].as_str().filter(|c| c.starts_with("https://")).map(str::to_owned)),
+                Some(e) => {
+                    let cell = v["cell"].as_str().filter(|c| c.starts_with("https://")).map(str::to_owned);
+                    if let (Some(d), Some(f)) = (cell.as_deref().and_then(domain_of), domain_file()) {
+                        let _ = std::fs::write(f, format!("{d}\n"));
+                    }
+                    Who::Email(e.to_owned(), cell)
+                }
                 None => Who::Offline("api.ndexr.io answered without an email".into()),
             }
         }
@@ -299,7 +324,7 @@ pub fn check(acct: Shared, ctx: eframe::egui::Context) {
 }
 
 pub fn sign_out(acct: &Shared) {
-    if let Some(f) = key_file() {
+    for f in [key_file(), domain_file()].into_iter().flatten() {
         let _ = std::fs::remove_file(f);
     }
     let on_cell = acct.lock().unwrap().on_cell.clone();
