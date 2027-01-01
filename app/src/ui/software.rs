@@ -1232,6 +1232,9 @@ pub struct SoftwarePane {
     /// The public view (view.rs): no Manifests (it asks a session), nothing
     /// that runs.
     pub public: bool,
+    /// An ndexr admin's page (ide.rs set_admin): the build machines are asked
+    /// for. The public view never sets it.
+    pub admin: bool,
     /// EasyBuild modules' easyconfigs, by "name/version", once asked; and
     /// the version picked to read, by item.
     easyconfigs: Arc<Mutex<HashMap<String, Result<crate::api::EasyconfigView, String>>>>,
@@ -1323,6 +1326,7 @@ impl Default for SoftwarePane {
     fn default() -> Self {
         SoftwarePane {
             public: false,
+            admin: false,
             easyconfigs: Default::default(),
             ec_asked: Default::default(),
             ec_pick: Default::default(),

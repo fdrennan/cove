@@ -726,8 +726,8 @@ impl SoftwarePane {
             return;
         }
         self.live_asked = now;
-        // The machines, for an admin (a refusal leaves the Queue as it was).
-        if !self.public {
+        // The machines, for an admin.
+        if self.admin {
             let slot = self.boxes.clone();
             backend.query(crate::api::Query::Boxes, ctx, move |r: Result<Vec<crate::api::BoxView>, String>| {
                 *slot.lock().unwrap() = Some(r);

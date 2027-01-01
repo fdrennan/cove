@@ -8174,6 +8174,12 @@ impl Ide {
         software.where_builds_are(ui, ctx, backend);
     }
 
+    /// Whether the person is an ndexr admin, as Messages has it (app.rs, each
+    /// frame): the software pane asks for the build machines only then.
+    pub fn set_admin(&mut self, yes: bool) {
+        self.software.admin = yes;
+    }
+
     /// Builds mode's pane: the whole stack, what it has and how it got built.
     pub fn stack(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.software(ui, ctx, crate::ui::software::STACK);

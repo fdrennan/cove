@@ -522,6 +522,10 @@ pub struct App {
     connect_owner: Option<String>,
     /// 0 last changed, 1 name, 2 created newest first, 3 created oldest first.
     connect_sort: u8,
+    /// The person is an ndexr admin, as Messages last said (set each frame).
+    /// What the server answers admins only is asked behind this: anyone
+    /// else's asking was a refusal, logged as a failed request each time.
+    admin: bool,
     /// The serving path for the atlas's serving column (Query::Serving, an
     /// admin's only): the last answer and when it was asked.
     serving: std::sync::Arc<std::sync::Mutex<Option<crate::api::Serving>>>,
@@ -789,6 +793,7 @@ impl App {
             connect_whose: 0,
             connect_owner: None,
             connect_sort: 0,
+            admin: false,
             go_boxes: Default::default(),
             go_boxes_at: f64::NEG_INFINITY,
             vitals: Default::default(),
@@ -4729,7 +4734,12 @@ impl App {
     /// 30 s, and while an action runs its job every 2 s and the list every
     /// 10 s, until it has finished - so Start is watched, not just sent. Go
     /// asks too: the list answering at all is what shows its recap (admins).
+    /// Only an admin's page asks: a new person who opened Builds was refused
+    /// twice every half minute (2027-01-01).
     fn poll_boxes(&mut self, ctx: &egui::Context) {
+        if !self.admin {
+            return;
+        }
         let now = ctx.input(|i| i.time);
         if now - self.go_boxes_at > 30.0 {
             self.go_boxes_at = now;
@@ -4954,7 +4964,7 @@ impl App {
     fn vitals_chip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Only an admin's: asked of anyone else, the refusal was an error in
         // the browser's console at every start. Messages says who is one.
-        if !self.inbox.view().is_some_and(|v| v.admin) {
+        if !self.admin {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -5581,10 +5591,10 @@ impl App {
         let who = self.probe.lock().unwrap().as_ref().and_then(|p| p.home.trim_end_matches('/').rsplit('/').next().map(str::to_owned)).unwrap_or_default();
         let current = self.ide.domain.as_ref().map(|d| d.host.clone());
         // How these domains are served, once a minute: each apex's DNS and
-        // address, every target nginx hands them to (serving.rs). Refused to
-        // anyone but an admin; then asked again only every ten minutes.
+        // address, every target nginx hands them to (serving.rs). An admin's
+        // only; one that fails is asked again after ten minutes.
         let now = ctx.input(|i| i.time);
-        if let Some(Ok(doms)) = &domains {
+        if let Some(Ok(doms)) = domains.as_ref().filter(|_| self.admin) {
             let every = if self.serving.lock().unwrap().is_some() { 60.0 } else { 600.0 };
             if !doms.is_empty() && now - self.serving_at > every {
                 self.serving_at = now;
@@ -5919,6 +5929,8 @@ impl eframe::App for App {
             }
         }
         self.inbox.ui(ctx, &self.backend);
+        self.admin = self.inbox.view().is_some_and(|v| v.admin);
+        self.ide.set_admin(self.admin);
         self.messages_window(ctx);
         self.bar_window(ctx);
         #[cfg(target_os = "linux")]
