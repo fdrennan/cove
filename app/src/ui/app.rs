@@ -4977,9 +4977,11 @@ impl App {
         let free_share = if v.disk_total > 0 { v.disk_free as f64 / v.disk_total as f64 } else { 1.0 };
         let hot = v.cpu_pct > 90.0 || v.mem_pct > 90.0 || free_share < 0.10;
         let text = format!("CPU {:.0}% · Mem {:.0}% · {:.0} GB free", v.cpu_pct, v.mem_pct, gb(v.disk_free));
+        let swap = v.swap_pct.map_or(String::new(), |s| format!(" · swap {s:.0}% in use"));
+        let gpu = if v.gpus.is_empty() { String::new() } else { format!(" · GPU: {}", v.gpus.join(", ")) };
         theme::tool_sep(ui);
         ui.label(RichText::new(text).monospace().size(11.0).color(if hot { theme::warn() } else { theme::text() })).on_hover_text(format!(
-            "this machine: {} cores, {:.0}% busy · memory {:.0}% in use · disk {:.0} GB free of {:.0} GB ({:.0}% used)",
+            "this machine: {} cores, {:.0}% busy · memory {:.0}% in use{swap} · disk {:.0} GB free of {:.0} GB ({:.0}% used){gpu}",
             v.cores,
             v.cpu_pct,
             v.mem_pct,

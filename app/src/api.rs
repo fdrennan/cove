@@ -2291,6 +2291,10 @@ pub struct Vitals {
     pub disk_free: u64,
     pub disk_total: u64,
     pub cores: u32,
+    /// Swap in use, 0-100; None where the machine has none.
+    pub swap_pct: Option<f64>,
+    /// Its NVIDIA cards by name, as the driver lists them; empty: none seen.
+    pub gpus: Vec<String>,
 }
 
 /// One build machine as Builds shows it to an admin.
