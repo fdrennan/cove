@@ -2136,30 +2136,7 @@ fn unchunk(b: &[u8]) -> Vec<u8> {
 /// with its own settings and cache folders and the module and project asked
 /// for, on a free loopback port.
 fn new_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str, kind: Kind) -> Result<String, String> {
-    if crate::server::has_platform() {
-        wake_cell(owner);
-    }
     start_session(ctx, owner, name, module, project, kind, None)
-}
-
-/// Ask for the person's cell while their session starts: one that stopped for
-/// idling takes half a minute to answer, and until now it was first asked for
-/// by their App pane (2027-01-01, a new person's first page: 36 s of
-/// "starting"). ndexr-cell-agent answers 404 for somebody without a cell.
-/// Nothing waits for it, and a failure changes nothing: the pane asks too.
-fn wake_cell(owner: &str) {
-    if !valid_user(owner) {
-        return;
-    }
-    let owner = owner.to_owned();
-    std::thread::spawn(move || {
-        let Ok(mut s) = TcpStream::connect_timeout(&([127, 0, 0, 1], 9097u16).into(), Duration::from_secs(1)) else { return };
-        let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-        let ask = format!("GET /wake?user={owner} HTTP/1.1\r\nHost: 127.0.0.1:9097\r\nConnection: close\r\n\r\n");
-        if s.write_all(ask.as_bytes()).is_ok() {
-            let _ = s.read(&mut [0u8; 256]);
-        }
-    });
 }
 
 /// Start a session; `again` is (id, port, token) of one being started anew on

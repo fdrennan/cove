@@ -29,6 +29,47 @@ pub fn take(id: &str) -> Option<Result<String, String>> {
     })
 }
 
+/// A Paste button on a touch screen, and what was pasted through it. The real
+/// button steps aside while anything covers this one, or it is scrolled away.
+pub fn button(ui: &mut egui::Ui, id: &str, size: egui::Vec2) -> Option<Result<String, String>> {
+    if !wanted() {
+        return None;
+    }
+    let r = ui.add_sized(size, egui::Button::new("Paste")).rect;
+    let ctx = ui.ctx().clone();
+    let on_top = ctx.layer_id_at(r.center()).is_none_or(|l| l == ui.layer_id());
+    if on_top && ui.clip_rect().contains_rect(r) && !ctx.any_popup_open() {
+        place(&ctx, id, r);
+    }
+    take(id)
+}
+
+/// A one-line field with Paste beside it on a touch screen. True when its text
+/// changed; `enter` says Enter was pressed in it.
+pub fn field(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, secret: bool, enter: &mut bool) -> bool {
+    let mut changed = false;
+    let mut failed = None;
+    ui.horizontal(|ui| {
+        let side = if wanted() { 70.0 + ui.spacing().item_spacing.x } else { 0.0 };
+        let edit = egui::TextEdit::singleline(text).id_salt(id).hint_text(hint).password(secret).font(egui::FontId::monospace(14.0)).vertical_align(egui::Align::Center);
+        let r = ui.add_sized([(ui.available_width() - side).max(80.0), 40.0], edit);
+        changed = r.changed();
+        *enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        match button(ui, id, egui::vec2(70.0, 40.0)) {
+            Some(Ok(t)) => {
+                *text = t;
+                changed = true;
+            }
+            Some(Err(e)) => failed = Some(e),
+            None => {}
+        }
+    });
+    if let Some(e) = failed {
+        ui.label(e);
+    }
+    changed
+}
+
 /// After every frame: buttons not placed this frame step aside.
 pub fn end_frame() {
     let _ = imp::call("end", &[]);

@@ -674,10 +674,13 @@
           got.push([id, "KEYS"]);
           return;
         }
-        if (!navigator.clipboard || !navigator.clipboard.readText) { got.push([id, "ERROR:this browser does not let a page read the clipboard"]); return; }
+        // A browser that keeps the clipboard from pages still pastes into a
+        // field of its own: this one is the browser's, with its Paste menu.
+        function ask() { var t = window.prompt("Paste here, then OK"); if (t) got.push([id, t]); }
+        if (!navigator.clipboard || !navigator.clipboard.readText) { ask(); return; }
         navigator.clipboard.readText()
-          .then(function (t) { got.push([id, t]); })
-          .catch(function (err) { got.push([id, "ERROR:" + (err && err.message || err)]); });
+          .then(function (t) { if (t) got.push([id, t]); else ask(); })
+          .catch(ask);
       });
       document.body.appendChild(b);
       btns[id] = b;

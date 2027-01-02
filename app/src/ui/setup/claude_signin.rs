@@ -78,12 +78,12 @@ fn read(rows: &[String], cols: u16, run: Option<u64>) -> Option<Read> {
 
 /// The code as Claude's page gives it, and nothing that a terminal would take
 /// for a key press: a copied line end or an escape.
-fn clean(code: &str) -> String {
+pub(crate) fn clean(code: &str) -> String {
     code.chars().filter(|c| c.is_ascii_graphic()).collect()
 }
 
 /// A whole code, `code#state`: connects as it is pasted, with no second tap.
-fn whole(code: &str) -> bool {
+pub(crate) fn whole(code: &str) -> bool {
     clean(code).split_once('#').is_some_and(|(a, b)| a.len() >= 20 && b.len() >= 20)
 }
 
@@ -306,27 +306,8 @@ impl SignIn {
                     }
                 });
                 say(ui, "2. Claude gives you a code. Copy it and paste it here.");
-                let mut pasted = false;
-                match paste::take(PASTE) {
-                    Some(Ok(t)) => {
-                        self.code = t;
-                        pasted = true;
-                    }
-                    Some(Err(e)) => say(ui, &e),
-                    None => {}
-                }
-                let touch = paste::wanted();
                 let mut enter = false;
-                ui.horizontal(|ui| {
-                    let side = if touch { 78.0 } else { 0.0 };
-                    let r = ui.add_sized([(ui.available_width() - side).max(80.0), 40.0], egui::TextEdit::singleline(&mut self.code).id_salt("claude-code").hint_text("Your code").font(egui::FontId::monospace(14.0)).vertical_align(egui::Align::Center));
-                    pasted |= r.changed();
-                    enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if touch {
-                        let b = ui.add_sized([70.0, 40.0], egui::Button::new("Paste"));
-                        paste::place(&ctx, PASTE, b.rect);
-                    }
-                });
+                let pasted = paste::field(ui, PASTE, &mut self.code, "Your code", false, &mut enter);
                 let any = !clean(&self.code).is_empty();
                 if wide(ui, any, "Connect") || (enter && any) || (pasted && whole(&self.code)) {
                     act = Some(Act::Send);

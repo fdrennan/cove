@@ -708,11 +708,37 @@ pub struct TermPane {
     sel: Option<((u16, u16), (u16, u16))>,
     /// Wheel movement not yet a whole line.
     wheel: f32,
+    /// Claude's sign-in in this terminal, and the output it was read at.
+    claude: Claude,
+    claude_at: (u64, (u16, u16)),
+    code: String,
+    /// The token the person has answered about: not offered again.
+    answered: Option<String>,
+}
+
+/// Where a `claude` sign-in on the screen stands.
+#[derive(Default, Clone, PartialEq, Debug)]
+enum Claude {
+    #[default]
+    No,
+    /// It waits for the code; its page's link, when all of it is on screen.
+    Code(Option<String>),
+    /// `claude setup-token` printed a token.
+    Token(String),
+}
+
+fn claude_in(rows: &[String], cols: u16) -> Claude {
+    if let Some(t) = oauth_token_in(rows, cols) {
+        return Claude::Token(t);
+    }
+    // Waiting only while the prompt is the last thing said.
+    let last = rows.iter().rev().filter(|r| !r.trim().is_empty()).take(4).any(|r| r.contains("Paste code here"));
+    if last { Claude::Code(signin_link_in(rows, cols)) } else { Claude::No }
 }
 
 impl Default for TermPane {
     fn default() -> Self {
-        TermPane { st: Default::default(), reading: Default::default(), writing: Default::default(), size: (24, 80), sel: None, wheel: 0.0 }
+        TermPane { st: Default::default(), reading: Default::default(), writing: Default::default(), size: (24, 80), sel: None, wheel: 0.0, claude: Claude::No, claude_at: Default::default(), code: String::new(), answered: None }
     }
 }
 
@@ -901,11 +927,84 @@ impl TermPane {
         });
     }
 
+    /// Over the screen while `claude` in it waits for a code, or has printed a
+    /// token: a field a phone can paste into, and the token taken for Cove
+    /// (Freddy, 2027-01-02: "user was unable to paste code into terminal from
+    /// phone").
+    fn claude_strip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let at = (self.st.lock().unwrap().offset, self.size);
+        if at != self.claude_at {
+            self.claude_at = at;
+            let (rows, cols) = self.screen_rows();
+            self.claude = claude_in(&rows, cols);
+        }
+        let claude = match &self.claude {
+            Claude::No => return,
+            Claude::Token(t) if self.answered.as_ref() == Some(t) => return,
+            c => c.clone(),
+        };
+        egui::Frame::new().fill(theme::surface_hi()).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            match claude {
+                Claude::Code(link) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Claude is waiting for your sign-in code").strong().size(13.0).color(theme::text_strong()));
+                        if let Some(l) = link {
+                            if ui.button("Open Claude's page").clicked() {
+                                crate::ui::kit::links::new_tab(ctx, l);
+                            }
+                        }
+                    });
+                    let mut enter = false;
+                    let pasted = crate::ui::kit::paste::field(ui, "term-claude-code", &mut self.code, "Paste the code here", false, &mut enter);
+                    use crate::ui::setup::claude_signin::{clean, whole};
+                    let any = !clean(&self.code).is_empty();
+                    if ui.add_enabled(any, theme::primary_button("Send the code")).clicked() || (enter && any) || (pasted && whole(&self.code)) {
+                        let code = clean(&std::mem::take(&mut self.code));
+                        self.type_then_enter(&code);
+                    }
+                }
+                Claude::Token(t) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Claude gave you a token").strong().size(13.0).color(theme::text_strong()));
+                        if ui.add(theme::primary_button("Connect Cove's agent with it")).clicked() {
+                            crate::ui::setup::connect_token(t.clone());
+                            self.answered = Some(t.clone());
+                        }
+                        if ui.button("Not now").clicked() {
+                            self.answered = Some(t);
+                        }
+                    });
+                }
+                Claude::No => {}
+            }
+        });
+    }
+
+    /// Text pasted into the program, bracketed when it asked for that.
+    fn paste(&self, t: &str) {
+        let t = t.replace("\r\n", "\r").replace('\n', "\r");
+        let mut s = self.st.lock().unwrap();
+        if s.screen.screen().bracketed_paste() {
+            s.out.extend(format!("\x1b[200~{t}\x1b[201~").bytes());
+        } else {
+            s.out.extend(t.bytes());
+        }
+    }
+
     /// The terminal, filling `ui`.
     pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, backend: &Backend) {
         let font = FontId::monospace(FONT);
         let (cw, rh) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
         let (cw, rh) = (cw.max(5.0), rh.max(8.0));
+        self.claude_strip(ui, ctx);
+        // Touch screens: the browser's own Paste never comes up over the
+        // terminal (paste.rs).
+        if crate::ui::kit::paste::wanted() {
+            if let Some(Ok(t)) = crate::ui::kit::paste::button(ui, "terminal", egui::vec2(70.0, 34.0)) {
+                self.paste(&t);
+            }
+        }
         let avail = ui.available_rect_before_wrap();
         let (rect, _) = ui.allocate_exact_size(avail.size(), Sense::hover());
         // The area answers to the same id the focus is asked for. Allocated
@@ -1172,6 +1271,43 @@ mod tests {
         let url = format!("https://claude.com/cai/oauth/authorize?code=true&client_id={}", "x".repeat(60));
         let rows = vec!["Browser didn't open? Use the url below".to_owned(), String::new(), url[..40].to_owned(), url[40..80].to_owned(), url[80..].to_owned(), String::new(), " Paste code here if prompted >".to_owned()];
         assert_eq!(signin_link_in(&rows, 40).as_deref(), Some(url.as_str()));
+    }
+
+    #[test]
+    fn a_claude_sign_in_on_the_screen_is_caught() {
+        let rows = |t: &str| t.lines().map(str::to_owned).collect::<Vec<_>>();
+        let wait = "Use the URL below\nhttps://claude.ai/oauth/authorize?a=b\n\n Paste code here if prompted > ";
+        assert_eq!(claude_in(&rows(wait), 80), Claude::Code(Some("https://claude.ai/oauth/authorize?a=b".into())));
+        // Ended and left behind on the screen: nothing waits.
+        assert_eq!(claude_in(&rows(&format!("{wait}\n^C\n$ ls\na\nb\n$ ")), 80), Claude::No);
+        let t = format!("sk-ant-oat01-{}", "a".repeat(95));
+        assert_eq!(claude_in(&rows(&format!("Your token:\n{t}\n$ ")), 200), Claude::Token(t));
+        assert_eq!(claude_in(&rows("$ "), 80), Claude::No);
+    }
+
+    /// A phone's 44 columns: the link is read whole off the real screen.
+    /// Run by hand as `the_real_sign_in` is (setup/claude_signin.rs).
+    #[test]
+    #[ignore = "needs the network and Claude Code"]
+    fn the_real_link_is_whole_on_a_phone() {
+        let run = |cols: u16| {
+            let mut c = pty::read(SIGN_IN, 0, 40, cols).unwrap();
+            let mut p = vt100::Parser::new(40, cols, 0);
+            pty::write(SIGN_IN, "claude setup-token\r").unwrap();
+            for _ in 0..240 {
+                p.process(c.data.as_bytes());
+                let rows: Vec<String> = p.screen().rows(0, cols).collect();
+                if let Claude::Code(Some(l)) = claude_in(&rows, cols) {
+                    pty::kill(SIGN_IN);
+                    return l;
+                }
+                c = pty::read(SIGN_IN, c.offset, 40, cols).unwrap();
+            }
+            panic!("no link at {cols}: {}", p.screen().contents());
+        };
+        let (wide, phone) = (run(500), run(44));
+        // Each link is its own; a whole one is as long as another.
+        assert_eq!(phone.len(), wide.len(), "{phone}");
     }
 
     #[test]

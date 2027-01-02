@@ -51,7 +51,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-mod claude_signin;
+pub(crate) mod claude_signin;
 use claude_signin::{Act, Connect, SignIn};
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke};
@@ -281,6 +281,14 @@ pub fn connect_button(ui: &mut egui::Ui, text: &str, fresh: bool) {
         }
         WANT_CLAUDE.store(true, Ordering::Relaxed);
     }
+}
+
+/// A token `claude setup-token` printed in the person's own Terminal, which
+/// they asked Cove to use (term.rs).
+static WANT_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn connect_token(token: String) {
+    *WANT_TOKEN.lock().unwrap() = Some(token);
 }
 
 /// What a frame of setup asks app.rs to do.
@@ -550,6 +558,11 @@ impl Setup {
         if WANT_CLAUDE.swap(false, Ordering::Relaxed) {
             self.start_claude(ctx);
             self.refused = WHY_CLAUDE.lock().unwrap().take();
+        }
+        let token = WANT_TOKEN.lock().unwrap().take();
+        if let Some(t) = token {
+            self.start_claude(ctx);
+            self.ask("connect", t, env.backend, ctx);
         }
         if WANT_SIGN_IN.swap(false, Ordering::Relaxed) {
             #[cfg(not(target_arch = "wasm32"))]
@@ -1556,17 +1569,15 @@ impl Setup {
         });
         // 3. Paste a key or token.
         choice(ui, "Paste an API key or token", "An Anthropic API key (sk-ant-api…) from console.anthropic.com, or a token from claude setup-token (sk-ant-oat…). Checked with Anthropic before it is kept.", |ui| {
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 110.0).max(140.0);
-                ui.add(egui::TextEdit::singleline(&mut self.paste).password(true).hint_text("sk-ant-…").desired_width(w));
-                let ok = self.paste.trim().starts_with("sk-ant-");
-                // A whole key pasted connects at once; the button is for one
-                // typed by hand or cut short.
-                if (whole_key(&self.paste) && !busy) || ui.add_enabled(ok && !busy, theme::primary_button(if busy { "Checking…" } else { "Connect" })).clicked() {
-                    let t = std::mem::take(&mut self.paste).trim().to_owned();
-                    self.ask("connect", t, env.backend, ctx);
-                }
-            });
+            let mut enter = false;
+            crate::ui::kit::paste::field(ui, "claude-key", &mut self.paste, "sk-ant-…", true, &mut enter);
+            let ok = self.paste.trim().starts_with("sk-ant-") && !busy;
+            // A whole key pasted connects at once; the button is for one
+            // typed by hand or cut short.
+            if (whole_key(&self.paste) && !busy) || ui.add_enabled(ok, theme::primary_button(if busy { "Checking…" } else { "Connect" })).clicked() || (enter && ok) {
+                let t = std::mem::take(&mut self.paste).trim().to_owned();
+                self.ask("connect", t, env.backend, ctx);
+            }
             checking_line(ui, ctx, busy, &mut self.checking_since);
             if ui.link("Get an API key at console.anthropic.com").clicked() {
                 crate::ui::kit::links::new_tab(ctx, "https://console.anthropic.com/settings/keys");

@@ -5,6 +5,7 @@ when it shipped (UTC). Cove shows the lines between the build a person was on
 and the one they move to (release.rs, multiuser.rs `release.json`). Add a line
 when you ship something someone will see; leave out what they will not.
 
+- 2027-01-02 00:07Z · Pasting on a phone: the Terminal and the Claude key field have a Paste button. When Claude in the Terminal waits for a sign-in code, a field to paste it into appears above, and a token it prints connects to Cove with one tap
 - 2027-01-01 21:28Z · Connect your Claude subscription without the Terminal, on a phone too: a button opens Claude's sign-in page, and you paste the code it gives you into Cove. Any Claude account works, with a different email from your Cove sign-in if you like
 - 2027-01-01 18:50Z · For ndexr admins: hover over the CPU and memory figures to see how much swap is in use and which graphics cards the machine has
 - 2027-01-01 09:58Z · The model and mode you pick for a project are kept on the server, so they are the same in every window and on every device you open it from
