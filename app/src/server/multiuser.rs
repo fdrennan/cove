@@ -847,6 +847,35 @@ fn start_queued(ctx: &Ctx, t: &crate::host::queue::Turn) -> Result<String, Strin
     Ok(run)
 }
 
+/// Requests being answered. A release restarts this server, and one that ended
+/// in the middle of an answer was a 502 in someone's page (referral #1370).
+static ANSWERING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held while a request is answered; let go when its thread ends, however it ends.
+struct Answering;
+
+impl Answering {
+    fn start() -> Answering {
+        ANSWERING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Answering
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        ANSWERING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Wait until nothing is being answered, `most` at the longest. New requests
+/// are still taken meanwhile, so waiting costs nobody an answer.
+fn finish_answers(most: Duration) {
+    let until = Instant::now() + most;
+    while ANSWERING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn save_sessions(ctx: &Ctx) {
     let rows: Vec<serde_json::Value> = ctx
         .sessions
@@ -4221,9 +4250,14 @@ pub fn main(args: &[String]) -> i32 {
         // The server going down leaves every session running, written down,
         // for the next one to take back (`adopt`) - a build of the working
         // tree restarts it, and that must not end anyone's work. A person's
-        // Quit, admin Stop and the idle reaper still end sessions.
+        // Quit, admin Stop and the idle reaper still end sessions. Answers in
+        // progress are finished first (a session being started among them),
+        // well inside the unit's TimeoutStopSec=20.
         let ctx = ctx.clone();
-        crate::server::on_term(move || save_sessions(&ctx));
+        crate::server::on_term(move || {
+            finish_answers(Duration::from_secs(5));
+            save_sessions(&ctx)
+        });
     }
     // A server `cove setup-server` set up keeps that setup as this Cove
     // ships it: the launcher, the feed job and KillMode=process (stack.rs).
@@ -4262,7 +4296,12 @@ pub fn main(args: &[String]) -> i32 {
     let _ = crate::server::LISTEN_PORT.set(server.server_addr().to_ip().map_or(0, |a| a.port()));
     for req in server.incoming_requests() {
         let ctx = ctx.clone();
-        std::thread::spawn(move || handle(&ctx, req));
+        // A websocket lasts as long as its page is open: never waited for.
+        let answering = (!req.headers().iter().any(|h| h.field.equiv("Upgrade"))).then(Answering::start);
+        std::thread::spawn(move || {
+            let _answering = answering;
+            handle(&ctx, req)
+        });
     }
     0
 }
@@ -4293,6 +4332,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// A restart waits for an answer in progress, and not for ever.
+    #[test]
+    fn answers_in_progress_are_finished_first() {
+        let held = Answering::start();
+        let t = Instant::now();
+        finish_answers(Duration::from_millis(60));
+        assert!(t.elapsed() >= Duration::from_millis(60), "it gave up before its time with an answer in progress");
+        let answer = std::thread::spawn(move || {
+            let _held = held;
+            std::thread::sleep(Duration::from_millis(60));
+        });
+        let t = Instant::now();
+        finish_answers(Duration::from_secs(20));
+        assert!(t.elapsed() < Duration::from_secs(20), "the answer ended and it still waited");
+        answer.join().unwrap();
+    }
 
     #[test]
     fn the_config_is_strict() {
