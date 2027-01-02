@@ -1,6 +1,6 @@
 {
-  "at": "2027-01-01T06:06:14Z",
-  "cove_commit": "b749f58e",
+  "at": "2027-01-02T07:29:36Z",
+  "cove_commit": "c1b904c4",
   "counts": {
     "pass": 13,
     "fail": 0,
@@ -61,12 +61,12 @@
       "duty": "No line of RStudio's, Inlet's, quarto-dev/quarto's or Positron's code, text or CSS is in Cove (read for behaviour only)",
       "gate": true,
       "status": "pass",
-      "evidence": "110804 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "evidence": "111362 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "check": "cove.not-derivative",
       "product": "cove",
-      "summary": "110804 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
+      "summary": "111362 Cove lines (>= 20 chars) against 795021 distinct RStudio + Inlet + restricted Quarto/Positron lines; 94 allow-listed generic lines; no other match",
       "details": {
-        "cove_lines": 110804,
+        "cove_lines": 111362,
         "reference_lines": 795021,
         "allow_listed": 94,
         "matches": []

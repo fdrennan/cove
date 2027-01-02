@@ -86,3 +86,5 @@ at	cove_commit	scope	pass	fail	skip	failed
 2026-12-30T06:09:06Z	fcedaa1e	full	13	0	0	
 2026-12-31T06:04:58Z	f2297a91	full	13	0	0	
 2027-01-01T06:06:14Z	b749f58e	full	13	0	0	
+2027-01-02T06:05:11Z	b1609351	full	12	1	0	inlet.records-match-install
+2027-01-02T07:29:36Z	c1b904c4	full	13	0	0	

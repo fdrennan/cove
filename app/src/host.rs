@@ -4831,27 +4831,43 @@ pub fn claude_lookup(owner: &str) -> Option<(String, String, String)> {
 /// r/billing/tier.r (live Stripe subscription, comped, or admin) and the cap
 /// for it from billing's pricing.r. Cove states neither number itself.
 const PLAN_R: &str = r#"
-args <- commandArgs(TRUE); owner <- args[[length(args)]]
-out <- function(x) { cat(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null")); quit(status = 0) }
+owners <- commandArgs(TRUE)
 options(box.path = Sys.getenv("NDEXR_SRC"))
 box::use(pg = r/connections/postgres, tr = r/billing/tier, pricing = domains/fdrennan/`billing.ndexr.io`/pricing)
-email <- tryCatch({
+email_of <- function(owner) {
   con <- pg$connection_postgres_direct(); on.exit(pool::poolReturn(con), add = TRUE)
   r <- DBI::dbGetQuery(con, "SELECT email FROM ndexr_users WHERE lower(username) = lower($1) LIMIT 1", params = list(owner))
   if (nrow(r)) r$email[[1]] else ""
-}, error = function(e) out(list(error = paste0("the database did not answer (", conditionMessage(e), ") - try again in a minute"))))
-if (!nzchar(email)) out(list(error = paste0("no ndexr account named ", owner)))
-plan <- tryCatch(tr$tier(email), error = function(e) out(list(error = conditionMessage(e))))
-cap <- pricing$storage_cap_for(email, plan)
-out(list(plan = plan, cap = if (is.na(cap)) 0 else cap))
+}
+# One person's failure leaves out that person; the others are still answered.
+failed <- ""
+plan_of <- function(owner) tryCatch({
+  email <- email_of(owner)
+  if (nzchar(email)) {
+    plan <- tr$tier(email)
+    cap <- pricing$storage_cap_for(email, plan)
+    list(plan = plan, cap = if (is.na(cap)) 0 else cap)
+  }
+}, error = function(e) { failed <<- conditionMessage(e); NULL })
+plans <- lapply(stats::setNames(owners, owners), plan_of)
+plans <- plans[!vapply(plans, is.null, logical(1))]
+cat(jsonlite::toJSON(if (length(plans) || !nzchar(failed)) list(plans = plans) else list(error = failed), auto_unbox = TRUE, null = "null"))
 "#;
 
-/// `owner`'s (plan, storage cap in bytes; 0 = none) for `cove multiuser`'s
-/// storage keeper, or None when it could not be asked.
+/// Each of `owners`' (plan, storage cap in bytes; 0 = none) for `cove
+/// multiuser`'s storage keeper, from one R process: starting one takes about
+/// 7 s, the questions almost nothing. Someone it could not answer for is left
+/// out; Err when that is everyone.
 #[cfg(unix)]
-pub fn plan_lookup(owner: &str) -> Option<(String, u64)> {
-    let v = platform_r_as(owner, "plan.R", PLAN_R, &[], 30).ok()?;
-    Some((v["plan"].as_str()?.to_owned(), v["cap"].as_f64().unwrap_or(0.0) as u64))
+pub fn plan_lookup(owners: &[&str]) -> Result<std::collections::HashMap<String, (String, u64)>, String> {
+    let Some((last, rest)) = owners.split_last() else { return Ok(Default::default()) };
+    let v = platform_r_as(last, "plan.R", PLAN_R, rest, 120)?;
+    Ok(v["plans"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(o, p)| Some((o.clone(), (p["plan"].as_str()?.to_owned(), p["cap"].as_f64().unwrap_or(0.0) as u64))))
+        .collect())
 }
 
 /// Speech to text for every agent box (operator, 2026-10-15: "All agents need

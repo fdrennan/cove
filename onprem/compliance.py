@@ -21,11 +21,14 @@ docs/ideas-and-licences.md, they do not establish legal compliance.
 import datetime
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,9 +77,20 @@ def check(id, tool, duty, gate=False):
     return wrap
 
 
-def fetch(url, limit=None):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cove-compliance"}), timeout=60) as r:
-        return r.status, r.read(limit) if limit else r.read()
+def fetch(url, limit=None, tries=3):
+    """A dropped connection says nothing about a licence, so it is tried again
+    (2027-01-02: one reset among some 20 downloads failed the day's report).
+    An HTTP answer, 404 included, is the evidence and is never asked twice."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cove-compliance"}), timeout=60) as r:
+                return r.status, r.read(limit) if limit else r.read()
+        except urllib.error.HTTPError:
+            raise
+        except (OSError, http.client.HTTPException):
+            if not left:
+                raise
+            time.sleep(5)
 
 
 def sha(b):

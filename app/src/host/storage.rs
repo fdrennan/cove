@@ -334,22 +334,41 @@ pub mod keep {
     pub fn keeper(people: impl Fn() -> Vec<Person> + Send + 'static) {
         std::thread::spawn(move || {
             let mut known: HashMap<String, Known> = HashMap::new();
+            let mut said = String::new();
             loop {
-                for p in people() {
+                let all = people();
+                // Everyone due is asked about at once. An R process each, one
+                // after another, never paused (61 accounts, 2027-01-02).
+                let due: Vec<&str> = all
+                    .iter()
+                    .filter(|p| known.get(&p.owner).and_then(|k| k.asked).is_none_or(|t| t.elapsed() > Duration::from_secs(600)))
+                    .map(|p| p.owner.as_str())
+                    .collect();
+                // A failed lookup keeps the last answer; with none, no cap - a
+                // database blip must not lock anyone out. Said once per reason.
+                let plans = match crate::host::plan_lookup(&due) {
+                    Ok(plans) => plans,
+                    Err(e) => {
+                        if e != said {
+                            eprintln!("multiuser: no plans or storage caps, the last ones stand: {e}");
+                            said = e;
+                        }
+                        HashMap::new()
+                    }
+                };
+                for p in &all {
                     // A restart keeps the grace clock: start from the last answer.
                     let k = known.entry(p.owner.clone()).or_insert_with(|| Known {
                         view: super::of(&p.owner).map(|v| StorageView { grace_left: 0, ..v }).unwrap_or_default(),
                         ..Default::default()
                     });
                     let mut changed = false;
-                    if k.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                    if due.contains(&p.owner.as_str()) {
                         k.asked = Some(Instant::now());
-                        // A failed lookup keeps the last answer; with none, no
-                        // cap - a database blip must not lock anyone out.
-                        if let Some((plan, cap)) = crate::host::plan_lookup(&p.owner) {
-                            changed |= plan != k.view.plan || cap != k.view.cap;
-                            k.view.plan = plan;
-                            k.view.cap = cap;
+                        if let Some((plan, cap)) = plans.get(&p.owner) {
+                            changed |= *plan != k.view.plan || *cap != k.view.cap;
+                            k.view.plan = plan.clone();
+                            k.view.cap = *cap;
                         }
                     }
                     let platform_home = Path::new(crate::host::PLATFORM_DOMAINS).starts_with(&p.home);
