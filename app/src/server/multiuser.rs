@@ -2058,6 +2058,12 @@ fn query_name(body: &[u8]) -> Option<&str> {
     if plain { std::str::from_utf8(name).ok() } else { None }
 }
 
+/// Whether a query that got no answer may be sent a second time: these only
+/// read, so asking twice does nothing twice (host.rs `answer`).
+fn asks_again(asked: &str) -> bool {
+    ["probe", "settings", "modules", "list_domains", "app_status"].contains(&asked)
+}
+
 /// Why a query was refused, for the log: the host's own words, which name a
 /// module, a site, an account rule or a file and never a person's code. These
 /// three only (a console that did not restart, a site not made, an agent not
@@ -2136,7 +2142,30 @@ fn unchunk(b: &[u8]) -> Vec<u8> {
 /// with its own settings and cache folders and the module and project asked
 /// for, on a free loopback port.
 fn new_session(ctx: &Ctx, owner: &str, name: &str, module: &str, project: &str, kind: Kind) -> Result<String, String> {
+    if crate::server::has_platform() {
+        wake_cell(owner);
+    }
     start_session(ctx, owner, name, module, project, kind, None)
+}
+
+/// Ask for the person's cell while their session starts: one that stopped for
+/// idling takes half a minute to answer, and until now it was first asked for
+/// by their App pane (2027-01-01, a new person's first page: 36 s of
+/// "starting"). ndexr-cell-agent answers 404 for somebody without a cell.
+/// Nothing waits for it, and a failure changes nothing: the pane asks too.
+fn wake_cell(owner: &str) {
+    if !valid_user(owner) {
+        return;
+    }
+    let owner = owner.to_owned();
+    std::thread::spawn(move || {
+        let Ok(mut s) = TcpStream::connect_timeout(&([127, 0, 0, 1], 9097u16).into(), Duration::from_secs(1)) else { return };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+        let ask = format!("GET /wake?user={owner} HTTP/1.1\r\nHost: 127.0.0.1:9097\r\nConnection: close\r\n\r\n");
+        if s.write_all(ask.as_bytes()).is_ok() {
+            let _ = s.read(&mut [0u8; 256]);
+        }
+    });
 }
 
 /// Start a session; `again` is (id, port, token) of one being started anew on
@@ -2393,6 +2422,18 @@ fn end_proc(p: &mut Proc) {
 /// R, Python and the terminal start fresh; agents run in scopes of their own
 /// and carry on.
 fn update_session(ctx: &Ctx, user: &str, id: &str) -> Result<String, String> {
+    // start_session needs the person's Claude, which is an R process when it
+    // is not held (8 to 27 s on 2027-01-01, with the session already ended).
+    // Asked here, the old process answers meanwhile.
+    let pid = ctx.sessions.lock().unwrap().get(id).filter(|s| s.owner == user && s.kind == Kind::Ide).map(|s| s.child.pid());
+    if let Some(pid) = pid {
+        let _ = claude_for(user);
+        // A second press, or another browser, updated it while this one asked.
+        let done = ctx.sessions.lock().unwrap().get(id).is_some_and(|s| s.child.pid() != pid);
+        if done {
+            return Ok(id.to_owned());
+        }
+    }
     let s = ctx.sessions.lock().unwrap().remove(id).ok_or("no such session")?;
     if s.owner != user || s.kind != Kind::Ide {
         let ok = s.owner == user;
@@ -2879,16 +2920,6 @@ fn forward_body(req: &mut Request, port: u16, token: &str, url: &str, body: Vec<
     // request as it was (Accept, its own cookies …) and answers with
     // redirects and cookies of its own.
     let viewer = url.starts_with("/port/");
-    // A session started a moment ago may not listen yet.
-    let until = Instant::now() + Duration::from_secs(15);
-    let mut s = loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(s) => break s,
-            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return html(502, page("session", format!("<main><p>This session is not answering: {}</p><p><a href=/>Back</a></p></main>", esc(&e.to_string())))),
-        }
-    };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(660)));
     let mut head = if viewer {
         let mine = get_header(req, "Cookie").unwrap_or("").split(';').map(str::trim).filter(|c| !c.is_empty() && !c.starts_with(&format!("{COOKIE}="))).collect::<Vec<_>>().join("; ");
         let cookie = if mine.is_empty() { format!("cove={token}") } else { format!("cove={token}; {mine}") };
@@ -2903,11 +2934,34 @@ fn forward_body(req: &mut Request, port: u16, token: &str, url: &str, body: Vec<
         head.push_str(&format!("X-Cove: {v}\r\n"));
     }
     head.push_str("\r\n");
-    if s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body)).is_err() {
-        return html(502, "<p>the session did not take the request</p>".into());
-    }
-    let mut raw = Vec::new();
-    let _ = s.read_to_end(&mut raw);
+    // A session started a moment ago may not listen yet, and one being updated
+    // (`update_session`) ends with requests in flight: a read is asked again
+    // of the process that takes its place, on the same port and token.
+    let until = Instant::now() + Duration::from_secs(15);
+    let raw = loop {
+        let mut s = match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => s,
+            Err(_) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            Err(e) => return html(502, page("session", format!("<main><p>This session is not answering: {}</p><p><a href=/>Back</a></p></main>", esc(&e.to_string())))),
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(660)));
+        let sent = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body)).is_ok();
+        let mut raw = Vec::new();
+        if sent {
+            let _ = s.read_to_end(&mut raw);
+        }
+        if raw.is_empty() && asks_again(&asked) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        if !sent {
+            return html(502, "<p>the session did not take the request</p>".into());
+        }
+        break raw;
+    };
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return html(502, "<p>the session gave no answer</p>".into()) };
     let head = String::from_utf8_lossy(&raw[..split]).into_owned();
     let mut lines = head.split("\r\n");
@@ -4324,6 +4378,14 @@ mod tests {
         }
         let long = format!(r#"{{"q":"{}"}}"#, "x".repeat(65));
         assert_eq!(query_name(long.as_bytes()), None);
+    }
+
+    #[test]
+    fn only_reads_are_asked_again() {
+        assert!(asks_again("probe") && asks_again("app_status"));
+        for once in ["eval", "restart", "stop", "agent_run", "save_settings", "app_action", ""] {
+            assert!(!asks_again(once), "{once} must not be sent twice");
+        }
     }
 
     #[test]
