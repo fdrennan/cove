@@ -5761,8 +5761,8 @@ impl eframe::App for App {
         // from an R project to a Julia one restarted R, which the host refuses,
         // and stopped Julia.
         let module = self.settings.lock().unwrap().as_ref().map(|v| v.settings.module.clone());
-        if let Some(m) = module {
-            self.ide.set_env(&m);
+        if let Some(m) = &module {
+            self.ide.set_env(m);
         }
         let restart: Vec<Lang> = std::mem::take(&mut *self.restart_after_save.lock().unwrap());
         // Only the consoles the new environment brings start again; the rest
@@ -5773,7 +5773,7 @@ impl eframe::App for App {
                 // No toast: it came on every project switch and covered the
                 // status bar (operator's video, 2026-12-03); the console
                 // itself says it is starting.
-                self.ide.restart(lang, ctx);
+                self.ide.restart_in(lang, module.clone(), ctx);
             } else {
                 self.ide.stop_console(lang, ctx);
             }

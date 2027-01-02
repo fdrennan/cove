@@ -2926,6 +2926,12 @@ impl Ide {
     }
 
     pub fn restart(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.restart_in(lang, None, ctx);
+    }
+
+    /// The restart after a save: only while the session is still in `saved`,
+    /// the environment that save put in effect (api.rs Restart).
+    pub fn restart_in(&mut self, lang: Lang, saved: Option<String>, ctx: &egui::Context) {
         let lang = lang.session();
         if lang == Lang::Shell {
             self.restart_terminal(ctx);
@@ -2944,7 +2950,7 @@ impl Ide {
         self.pkg_asked[ix(lang)] = false;
         self.consoles[ix(lang)].asked = f64::NEG_INFINITY;
         let errors = self.errors.clone();
-        self.backend.query(Query::Restart { lang }, ctx, move |r: Result<KernelView, String>| {
+        self.backend.query(Query::Restart { lang, saved }, ctx, move |r: Result<KernelView, String>| {
             if let Err(e) = r {
                 Ide::fail(&errors, format!("restart {}: {e}", lang.word()));
             }

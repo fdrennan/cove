@@ -81,7 +81,15 @@ pub enum Query {
     Assist { lang: Lang, ask: String, context: String },
     Interrupt { lang: Lang },
     /// Kill and start clean, in the interpreter the settings name now.
-    Restart { lang: Lang },
+    /// `saved`: the environment a save just put in effect, when the restart
+    /// follows one rather than a person's click. If the session has moved to
+    /// another since (a second browser on it opened another project), that
+    /// save does its own restarts and this one is skipped.
+    Restart {
+        lang: Lang,
+        #[serde(default)]
+        saved: Option<String>,
+    },
     /// Kill and leave stopped: a console the environment does not bring.
     Stop { lang: Lang },
     /// One of a kernel's plots, as base64 PNG.

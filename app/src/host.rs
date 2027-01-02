@@ -104,8 +104,10 @@ pub fn answer(q: &Query) -> Result<Value, String> {
         Query::RunTests { path } => serde_json::to_value(toolchain::test(&resolve(path)?, "test")?),
         Query::Assist { lang, ask, context } => serde_json::to_value(assist(*lang, ask, context)?),
         Query::Interrupt { lang } => serde_json::to_value(kernel::interrupt(*lang)?),
-        Query::Restart { lang } => {
-            kernel::restart(*lang)?;
+        Query::Restart { lang, saved } => {
+            if saved.as_ref().is_none_or(|m| *m == saved_settings().module) {
+                kernel::restart(*lang)?;
+            }
             serde_json::to_value(kernel::poll(*lang, usize::MAX))
         }
         Query::Plot { lang, n } => serde_json::to_value(PlotData { png_b64: b64_encode(&kernel::plot(*lang, *n)?) }),
